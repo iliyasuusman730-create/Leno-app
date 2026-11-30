@@ -10,7 +10,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ChatDetailScreen
-import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.MainScreenContainer
 import com.example.ui.screens.ProtectAccountScreen
 import com.example.ui.screens.SplashScreen
@@ -25,6 +24,18 @@ fun LenoNavGraph(
 ) {
     val currentUser by viewModel.currentUser.collectAsState()
     val isFetchingUserData by viewModel.isFetchingUserData.collectAsState()
+    val pendingOpenChatPartnerId by viewModel.pendingOpenChatPartnerId.collectAsState()
+
+    androidx.compose.runtime.LaunchedEffect(pendingOpenChatPartnerId, currentUser) {
+        val targetId = pendingOpenChatPartnerId
+        if (!targetId.isNullOrBlank() && currentUser != null) {
+            viewModel.markChatRead(targetId)
+            navController.navigate(Screen.ChatDetail.createRoute(targetId)) {
+                launchSingleTop = true
+            }
+            viewModel.clearPendingOpenChat()
+        }
+    }
 
     androidx.compose.runtime.LaunchedEffect(Unit) {
         viewModel.loggedOutEvent.collect {
@@ -147,12 +158,6 @@ fun LenoNavGraph(
             )
         }
 
-        composable(route = Screen.LiveChat.route) {
-            ChatScreen(
-                onBack = { navController.popBackStack() }
-            )
-        }
-
         composable(
             route = "support-chat/{chatId}",
             arguments = listOf(
@@ -160,23 +165,7 @@ fun LenoNavGraph(
             )
         ) { backStackEntry ->
             val chatId = backStackEntry.arguments?.getString("chatId") ?: ""
-            val isOwner = viewModel.currentUser.value?.isOwner == true || viewModel.currentUser.value?.isAdmin == true
-            SupportChatScreen(
-                viewModel = viewModel,
-                chatId = chatId,
-                onBack = { navController.popBackStack() },
-                isOwnerMode = isOwner
-            )
-        }
-
-        composable(
-            route = "/support-chat/{chatId}",
-            arguments = listOf(
-                navArgument("chatId") { type = NavType.StringType }
-            )
-        ) { backStackEntry ->
-            val chatId = backStackEntry.arguments?.getString("chatId") ?: ""
-            val isOwner = viewModel.currentUser.value?.isOwner == true || viewModel.currentUser.value?.isAdmin == true
+            val isOwner = currentUser?.isOwner == true || currentUser?.isAdmin == true
             SupportChatScreen(
                 viewModel = viewModel,
                 chatId = chatId,

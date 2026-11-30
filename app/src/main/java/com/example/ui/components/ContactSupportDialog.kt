@@ -32,7 +32,6 @@ import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Send
-import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -94,7 +93,11 @@ fun ContactSupportDialog(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val isOwnerOrAdmin = currentUser?.isAdmin == true || currentUser?.isOwner == true
-    val openSupportChats by viewModel.openSupportChats.collectAsState()
+    val openSupportChats by if (isOwnerOrAdmin) {
+        viewModel.openSupportChats.collectAsState()
+    } else {
+        remember { mutableStateOf(emptyList()) }
+    }
 
     // Tabs differentiation: Owner/Admin has Complaints Inbox as primary tab
     val tabTitles = if (isOwnerOrAdmin) {
@@ -142,14 +145,14 @@ fun ContactSupportDialog(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(
                             shape = CircleShape,
-                            color = LenoPrimaryVeryLight,
+                            color = MaterialTheme.colorScheme.primaryContainer,
                             modifier = Modifier.size(42.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.HeadsetMic,
                                     contentDescription = "Contact Support",
-                                    tint = LenoPrimaryDark,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -167,7 +170,7 @@ fun ContactSupportDialog(
                                 OfficialVerifiedBadge(size = 14.dp)
                             }
                             Text(
-                                text = if (isOwnerOrAdmin) "Owner Complaints Inbox • Two-Way Replies" else "Leno Help Desk • Free Beta",
+                                text = if (isOwnerOrAdmin) "Owner Complaints Inbox • Two-Way Replies" else "Leno Help Desk • Live Support",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -176,7 +179,7 @@ fun ContactSupportDialog(
 
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
@@ -222,7 +225,7 @@ fun ContactSupportDialog(
                                     text = title,
                                     fontSize = 13.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) LenoPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         )
@@ -386,7 +389,7 @@ private fun OwnerComplaintsInboxTab(
     ) {
         Surface(
             shape = RoundedCornerShape(12.dp),
-            color = LenoPrimaryVeryLight,
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -398,7 +401,7 @@ private fun OwnerComplaintsInboxTab(
                 Text(
                     text = "You are in Owner Mode. Read all user complaints, send direct replies, or open the real-time chat.",
                     fontSize = 12.sp,
-                    color = LenoPrimaryDark,
+                    color = MaterialTheme.colorScheme.onSurface,
                     lineHeight = 16.sp
                 )
             }
@@ -417,14 +420,14 @@ private fun OwnerComplaintsInboxTab(
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = LenoPrimaryVeryLight,
+                        color = MaterialTheme.colorScheme.primaryContainer,
                         modifier = Modifier.size(54.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Default.CheckCircle,
                                 contentDescription = null,
-                                tint = LenoPrimary,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(28.dp)
                             )
                         }
@@ -626,8 +629,8 @@ private fun UserComplaintFormTab(
     ) {
         Card(
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = LenoPrimaryVeryLight),
-            border = BorderStroke(1.dp, LenoPrimaryLight),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
@@ -647,7 +650,7 @@ private fun UserComplaintFormTab(
                             text = "Leno Support & Complaints",
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp,
-                            color = LenoPrimaryDark
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = "Send your complaint directly to the owner/support team",
@@ -677,8 +680,8 @@ private fun UserComplaintFormTab(
                         val isSelected = cat == complaintCategory
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = if (isSelected) LenoPrimary else Color.White,
-                            border = BorderStroke(1.dp, if (isSelected) LenoPrimary else Color(0xFFD1D5DB)),
+                            color = if (isSelected) LenoPrimary else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, if (isSelected) LenoPrimary else MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier
                                 .weight(1f)
                                 .clickable { onCategorySelected(cat) }
@@ -687,7 +690,7 @@ private fun UserComplaintFormTab(
                                 text = cat,
                                 fontSize = 10.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) Color.White else Color.Black,
+                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 modifier = Modifier.padding(vertical = 6.dp, horizontal = 2.dp),
                                 maxLines = 1
@@ -704,8 +707,8 @@ private fun UserComplaintFormTab(
                         val isSelected = cat == complaintCategory
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = if (isSelected) LenoPrimary else Color.White,
-                            border = BorderStroke(1.dp, if (isSelected) LenoPrimary else Color(0xFFD1D5DB)),
+                            color = if (isSelected) LenoPrimary else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, if (isSelected) LenoPrimary else MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier
                                 .weight(1f)
                                 .clickable { onCategorySelected(cat) }
@@ -714,7 +717,7 @@ private fun UserComplaintFormTab(
                                 text = cat,
                                 fontSize = 10.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) Color.White else Color.Black,
+                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 modifier = Modifier.padding(vertical = 6.dp, horizontal = 2.dp),
                                 maxLines = 1
@@ -740,7 +743,7 @@ private fun UserComplaintFormTab(
                         Text(
                             text = "Describe your issue, report an error, or ask a question. The team will read and reply directly.",
                             fontSize = 12.sp,
-                            color = Color.Gray
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     },
                     modifier = Modifier
@@ -748,10 +751,10 @@ private fun UserComplaintFormTab(
                         .height(100.dp),
                     shape = RoundedCornerShape(12.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color.White,
-                        unfocusedContainerColor = Color.White,
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
                         focusedBorderColor = LenoPrimary,
-                        unfocusedBorderColor = Color(0xFFD1D5DB)
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
                     )
                 )
 
@@ -824,8 +827,8 @@ private fun SupportChannelOverviewCard(
 ) {
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = LenoPrimaryVeryLight),
-        border = BorderStroke(1.dp, LenoPrimaryLight),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
@@ -851,7 +854,7 @@ private fun SupportChannelOverviewCard(
                             text = "Leno Official Support",
                             fontWeight = FontWeight.Bold,
                             fontSize = 16.sp,
-                            color = LenoPrimaryDark
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         OfficialVerifiedBadge(size = 14.dp)
@@ -941,8 +944,8 @@ private fun FaqListTab() {
 private fun HotlineTab(onGoToChat: () -> Unit) {
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = LenoPrimaryVeryLight),
-        border = BorderStroke(1.dp, LenoPrimaryLight),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -970,7 +973,7 @@ private fun HotlineTab(onGoToChat: () -> Unit) {
                 text = "Leno Beta Support",
                 fontWeight = FontWeight.Bold,
                 fontSize = 17.sp,
-                color = LenoPrimaryDark
+                color = MaterialTheme.colorScheme.onSurface
             )
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -1071,14 +1074,4 @@ private fun FaqItemCard(
             }
         }
     }
-}
-
-@Composable
-fun OfficialVerifiedBadge(size: androidx.compose.ui.unit.Dp = 14.dp) {
-    Icon(
-        imageVector = Icons.Default.Verified,
-        contentDescription = "Verified Official",
-        tint = LenoPrimary,
-        modifier = Modifier.size(size)
-    )
 }

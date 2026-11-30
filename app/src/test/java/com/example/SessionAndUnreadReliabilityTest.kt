@@ -269,6 +269,111 @@ class SessionAndUnreadReliabilityTest {
         assertEquals("LEN-77665544", deduped.first().linoId)
     }
 
+    @Test
+    fun repository_registerWithLino_succeedsWithoutGoogleOrFirebaseSession() = runBlocking {
+        val userDao = InMemoryUserDao()
+        val messageDao = InMemoryMessageDao()
+        val nonGoogleRemoteService = object : RemoteAccountService() {
+            override fun isRunningInTestMode(): Boolean = false
+        }
+        val repo = LenoRepository(
+            database = FakeAppDatabase(userDao, messageDao),
+            context = null,
+            remoteAccountService = nonGoogleRemoteService
+        )
+
+        val regResult = repo.registerWithLino(
+            fullName = "Amina Bello",
+            username = "amina_bello",
+            password = "LenoTestPass!2026"
+        )
+        assertTrue("Registration without Google should succeed: ${regResult.exceptionOrNull()}", regResult.isSuccess)
+        val created = regResult.getOrNull()!!
+        assertTrue("Local account ID should start with usr_", created.userId.startsWith("usr_"))
+        assertEquals("amina_bello", created.username)
+        assertEquals("Amina Bello", created.displayName)
+        assertEquals("", created.googleEmail)
+        assertTrue(created.isCurrentUser)
+        assertTrue(created.passwordHash.isNotBlank())
+        assertTrue(created.passwordSalt.isNotBlank())
+
+        // Logging in again with the same username and password succeeds locally
+        val loginOk = repo.loginWithLino("amina_bello", "LenoTestPass!2026")
+        assertTrue("Login with newly registered credentials must succeed", loginOk.isSuccess)
+        assertEquals(created.userId, loginOk.getOrNull()?.userId)
+
+        // Wrong password is rejected
+        val loginBad = repo.loginWithLino("amina_bello", "WrongPassword123")
+        assertTrue("Wrong password must fail", loginBad.isFailure)
+    }
+
+    @Test
+    fun repository_ensureOfficialAccounts_seedsAndPreservesOwnerPasswordHash() = runBlocking {
+        val userDao = InMemoryUserDao()
+        val messageDao = InMemoryMessageDao()
+        // Seed a legacy Official Jaiby record with blank passwordHash/passwordSalt
+        userDao.insertUser(
+            UserEntity(
+                userId = "usr_officialjaiby_2026",
+                username = "officialjaiby",
+                displayName = "Official Jaiby",
+                linoId = "LEN-50638964",
+                email = "officialjaiby@leno.chat",
+                role = "OWNER",
+                passwordHash = "",
+                passwordSalt = ""
+            )
+        )
+        val nonGoogleRemoteService = object : RemoteAccountService() {
+            override fun isRunningInTestMode(): Boolean = false
+        }
+        val repo = LenoRepository(
+            database = FakeAppDatabase(userDao, messageDao),
+            context = null,
+            remoteAccountService = nonGoogleRemoteService
+        )
+
+        repo.ensureOfficialLenoAccountCreated()
+
+        val patchedOwner = userDao.getUserByIdSync("usr_officialjaiby_2026")!!
+        assertTrue("Seeded owner must have non-blank passwordHash", patchedOwner.passwordHash.isNotBlank())
+        assertTrue("Seeded owner must have non-blank passwordSalt", patchedOwner.passwordSalt.isNotBlank())
+        assertEquals("iliyasuusman730@gmail.com", patchedOwner.googleEmail)
+
+        // If owner later changes their password, ensureOfficialLenoAccountCreated must NOT overwrite it
+        val customSalt = com.example.util.AuthSecurity.generateSalt()
+        val customHash = com.example.util.AuthSecurity.hashPassword("CustomOwnerPass#99", customSalt)
+        userDao.insertUser(patchedOwner.copy(passwordHash = customHash, passwordSalt = customSalt))
+
+        repo.ensureOfficialLenoAccountCreated()
+
+        val preservedOwner = userDao.getUserByIdSync("usr_officialjaiby_2026")!!
+        assertEquals(customHash, preservedOwner.passwordHash)
+        assertEquals(customSalt, preservedOwner.passwordSalt)
+    }
+
+    @Test
+    fun repository_officialMessageUsesGreenBadgeCopy_andCloudAuthReflectsAuthSession() = runBlocking {
+        val userDao = InMemoryUserDao()
+        val messageDao = InMemoryMessageDao()
+        val nonGoogleRemoteService = object : RemoteAccountService() {
+            override fun isRunningInTestMode(): Boolean = false
+        }
+        val repo = LenoRepository(
+            database = FakeAppDatabase(userDao, messageDao),
+            context = null,
+            remoteAccountService = nonGoogleRemoteService
+        )
+
+        assertFalse("Unauthenticated local-only session should not report cloud authenticated", repo.isCloudAuthenticated())
+
+        repo.ensureInitialOfficialMessageForUser("usr_local_123")
+        val officialMsg = messageDao.getLastMessageBetweenSync(LenoRepository.OFFICIAL_LENO_ID, "usr_local_123")
+        assertNotNull(officialMsg)
+        assertTrue(officialMsg!!.text.contains("green verified badge", ignoreCase = true))
+        assertFalse(officialMsg.text.contains("orange verified badge", ignoreCase = true))
+    }
+
     private class FakeAppDatabase(
         private val fakeUserDao: UserDao,
         private val fakeMessageDao: MessageDao
@@ -387,8 +492,14 @@ class SessionAndUnreadReliabilityTest {
         override fun getChatPartnersForUserAliases(userAliases: List<String>): Flow<List<UserEntity>> = MutableStateFlow(emptyList())
         override fun getChatPartnerIdsForUserAliases(userAliases: List<String>): Flow<List<String>> = MutableStateFlow(emptyList())
         override suspend fun getChatPartnerIdsForUserAliasesSync(userAliases: List<String>): List<String> = emptyList()
-        override fun getLastMessageBetweenAliases(user1Ids: List<String>, user2Ids: List<String>): Flow<MessageEntity?> = MutableStateFlow(null)
-        override suspend fun getLastMessageBetweenAliasesSync(user1Ids: List<String>, user2Ids: List<String>): MessageEntity? = null
+        override fun getLastMessageBetweenAliases(user1Ids: List<String>, user2Ids: List<String>): Flow<MessageEntity?> =
+            messagesFlow.map { list ->
+                list.filter { (it.senderId in user1Ids && it.receiverId in user2Ids) || (it.senderId in user2Ids && it.receiverId in user1Ids) }
+                    .maxByOrNull { it.timestamp }
+            }
+        override suspend fun getLastMessageBetweenAliasesSync(user1Ids: List<String>, user2Ids: List<String>): MessageEntity? =
+            messagesFlow.value.filter { (it.senderId in user1Ids && it.receiverId in user2Ids) || (it.senderId in user2Ids && it.receiverId in user1Ids) }
+                .maxByOrNull { it.timestamp }
         override fun getUnreadCountFromUser(currentUserId: String, otherUserId: String): Flow<Int> =
             getUnreadCountFromUserAliases(listOf(currentUserId), listOf(otherUserId))
         override fun getUnreadCountFromUserAliases(currentUserIds: List<String>, otherUserIds: List<String>): Flow<Int> =
@@ -434,6 +545,16 @@ class SessionAndUnreadReliabilityTest {
         override suspend fun updateMessageReadStatus(messageId: String, read: Boolean) {
             messagesFlow.value = messagesFlow.value.map {
                 if (it.messageId == messageId) it.copy(read = read, status = if (read) "READ" else it.status) else it
+            }
+        }
+        override suspend fun updateMessageReaction(messageId: String, reaction: String?) {
+            messagesFlow.value = messagesFlow.value.map {
+                if (it.messageId == messageId) it.copy(reaction = reaction) else it
+            }
+        }
+        override suspend fun editMessageText(messageId: String, newText: String, editedAt: Long) {
+            messagesFlow.value = messagesFlow.value.map {
+                if (it.messageId == messageId) it.copy(text = newText, editedAt = editedAt) else it
             }
         }
         override suspend fun migrateSenderId(oldUid: String, newUid: String) {}

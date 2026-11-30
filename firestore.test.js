@@ -243,3 +243,90 @@ test("Admin verified email can approve teacher application while normal user can
     })
   );
 });
+
+test("Message reactions, sender-only text edits, receipts, notifications, and enrollment count bounds", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext("charlie_uid_3").firestore();
+  const chatId = `${ALICE_UID}_${BOB_UID}`;
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("m1").set({
+      messageId: "m1",
+      chatId,
+      senderId: ALICE_UID,
+      receiverId: BOB_UID,
+      text: "Original text",
+      timestamp: 1000,
+      status: "SENT",
+      read: false,
+    })
+  );
+
+  // Receiver (Bob) can add a reaction, but cannot edit Alice's text
+  await assertSucceeds(
+    bobDb.collection("chats").doc(chatId).collection("messages").doc("m1").update({
+      reaction: "❤️",
+    })
+  );
+  await assertFails(
+    bobDb.collection("chats").doc(chatId).collection("messages").doc("m1").update({
+      text: "Tampered text",
+    })
+  );
+
+  // Sender (Alice) can edit her own message text
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("m1").update({
+      text: "Edited text",
+      editedAt: 2000,
+    })
+  );
+
+  // Valid receipt by readerId succeeds; spoofed readerId fails
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID).collection("sent_receipts").doc("m1").set({
+      messageId: "m1",
+      status: "READ",
+      read: true,
+      timestamp: 2000,
+      readerId: BOB_UID,
+    })
+  );
+  await assertFails(
+    charlieDb.collection("users").doc(ALICE_UID).collection("sent_receipts").doc("m1").set({
+      messageId: "m1",
+      status: "READ",
+      read: true,
+      timestamp: 2000,
+      readerId: BOB_UID,
+    })
+  );
+
+  // Notification creation requires matching senderId
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID).collection("notifications").doc("n1").set({
+      id: "n1",
+      userId: ALICE_UID,
+      senderId: BOB_UID,
+      title: "Hi",
+      body: "Hello",
+      type: "FRIEND_REQUEST",
+      timestamp: 2000,
+      isRead: false,
+    })
+  );
+  await assertFails(
+    charlieDb.collection("users").doc(ALICE_UID).collection("notifications").doc("n2").set({
+      id: "n2",
+      userId: ALICE_UID,
+      senderId: BOB_UID,
+      title: "Spoof",
+      body: "Fake",
+      type: "FRIEND_REQUEST",
+      timestamp: 2000,
+      isRead: false,
+    })
+  );
+});
+

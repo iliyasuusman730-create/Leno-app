@@ -93,6 +93,8 @@ fun SupportChatScreen(
     isOwnerMode: Boolean = false
 ) {
     val currentUser by viewModel.currentUser.collectAsState()
+    val userSettings by viewModel.userSettings.collectAsState()
+    val lowDataActive = userSettings?.lowDataMode == true
     val messages by viewModel.listenToSupportMessages(chatId).collectAsState(initial = emptyList())
     val listState = rememberLazyListState()
     var inputText by remember { mutableStateOf("") }
@@ -120,14 +122,14 @@ fun SupportChatScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(
                             shape = CircleShape,
-                            color = LenoPrimaryVeryLight,
+                            color = MaterialTheme.colorScheme.primaryContainer,
                             modifier = Modifier.size(38.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.HeadsetMic,
                                     contentDescription = "Support",
-                                    tint = LenoPrimaryDark,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -136,7 +138,7 @@ fun SupportChatScreen(
                         Column {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = if (isOwnerMode) "Support Chat (Owner Reply)" else "Leno Beta Support",
+                                    text = if (isOwnerMode) "Support Chat (Owner Reply)" else "Leno Support",
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
@@ -150,7 +152,7 @@ fun SupportChatScreen(
                                 )
                             }
                             Text(
-                                text = "Free Beta • Real-time Chat Support",
+                                text = "Real-time Platform Support",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -170,19 +172,20 @@ fun SupportChatScreen(
                     }
                 },
                 actions = {
-                    // Low Data Mode Badge
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.padding(end = 12.dp)
-                    ) {
-                        Text(
-                            text = "Low Data",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+                    if (lowDataActive) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.padding(end = 12.dp)
+                        ) {
+                            Text(
+                                text = "Low Data",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -261,7 +264,7 @@ fun SupportChatScreen(
                         },
                         enabled = inputText.isNotBlank(),
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .background(
                                 color = if (inputText.isNotBlank()) LenoPrimary else MaterialTheme.colorScheme.surfaceVariant,
                                 shape = CircleShape
@@ -272,7 +275,7 @@ fun SupportChatScreen(
                             imageVector = Icons.Default.Send,
                             contentDescription = "Send Message",
                             tint = if (inputText.isNotBlank()) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
@@ -284,9 +287,9 @@ fun SupportChatScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Beta Banner
+            // Live Support Banner
             Surface(
-                color = LenoPrimaryVeryLight,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDark) 0.35f else 0.75f),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -296,14 +299,14 @@ fun SupportChatScreen(
                     Icon(
                         imageVector = Icons.Default.HeadsetMic,
                         contentDescription = null,
-                        tint = LenoPrimaryDark,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "We are in FREE Beta — Chat support is live. Low-data mode enabled.",
+                        text = "Leno Support is live — message our team anytime." + if (lowDataActive) " Low-data mode active." else "",
                         fontSize = 11.sp,
-                        color = com.example.ui.theme.LenoBlack,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                         lineHeight = 15.sp
                     )
                 }
@@ -322,21 +325,21 @@ fun SupportChatScreen(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = LenoPrimaryVeryLight,
+                            color = MaterialTheme.colorScheme.primaryContainer,
                             modifier = Modifier.size(64.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.Chat,
                                     contentDescription = null,
-                                    tint = LenoPrimary,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(32.dp)
                                 )
                             }
                         }
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
-                            text = "Welcome to Leno Beta Support!",
+                            text = "Welcome to Leno Support!",
                             fontWeight = FontWeight.Bold,
                             fontSize = 16.sp,
                             color = MaterialTheme.colorScheme.onSurface

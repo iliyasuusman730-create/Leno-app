@@ -30,34 +30,43 @@ class MessageBackupStore(context: Context) {
         private const val KEY_MESSAGES = "backup_messages_v1"
         private const val KEY_PARTNERS = "backup_partners_v1"
         private const val MAX_MESSAGES = 1000
-    }
-
-    private fun statusRank(status: String, read: Boolean): Int {
-        if (read || status.equals("READ", ignoreCase = true)) return 4
-        return when (status.uppercase()) {
-            "DELIVERED" -> 3
-            "SENT" -> 2
-            "SENDING" -> 1
-            else -> 0
+        internal fun statusRank(status: String, read: Boolean): Int {
+            if (read || status.equals("READ", ignoreCase = true)) return 4
+            return when (status.uppercase()) {
+                "DELIVERED" -> 3
+                "SENT" -> 2
+                "SENDING" -> 1
+                else -> 0
+            }
         }
-    }
 
-    private fun mergeMonotonic(existing: MessageEntity?, incoming: MessageEntity): MessageEntity {
-        val normIncomingRead = incoming.read || incoming.isRead || incoming.status.equals("READ", ignoreCase = true)
-        val normIncomingStatus = if (normIncomingRead) "READ" else incoming.status.uppercase()
-        val normalizedIncoming = incoming.copy(status = normIncomingStatus, read = normIncomingRead)
-        if (existing == null) return normalizedIncoming
+        internal fun mergeMonotonic(existing: MessageEntity?, incoming: MessageEntity): MessageEntity {
+            val normIncomingRead = incoming.read || incoming.isRead || incoming.status.equals("READ", ignoreCase = true)
+            val normIncomingStatus = if (normIncomingRead) "READ" else incoming.status.uppercase()
+            val normalizedIncoming = incoming.copy(status = normIncomingStatus, read = normIncomingRead)
+            if (existing == null) return normalizedIncoming
 
-        val existingRead = existing.read || existing.isRead || existing.status.equals("READ", ignoreCase = true)
-        val mergedRead = existingRead || normIncomingRead
-        val existingRank = statusRank(existing.status, existingRead)
-        val incomingRank = statusRank(normIncomingStatus, normIncomingRead)
-        val finalStatus = when {
-            mergedRead -> "READ"
-            existingRank > incomingRank -> existing.status.uppercase()
-            else -> normIncomingStatus
+            val existingRead = existing.read || existing.isRead || existing.status.equals("READ", ignoreCase = true)
+            val mergedRead = existingRead || normIncomingRead
+            val existingRank = statusRank(existing.status, existingRead)
+            val incomingRank = statusRank(normIncomingStatus, normIncomingRead)
+            val finalStatus = when {
+                mergedRead -> "READ"
+                existingRank > incomingRank -> existing.status.uppercase()
+                else -> normIncomingStatus
+            }
+            val useExistingEdit = (existing.editedAt ?: 0L) > (normalizedIncoming.editedAt ?: 0L)
+            return normalizedIncoming.copy(
+                text = if (useExistingEdit) existing.text else normalizedIncoming.text,
+                editedAt = if (useExistingEdit) existing.editedAt else (normalizedIncoming.editedAt ?: existing.editedAt),
+                reaction = normalizedIncoming.reaction ?: existing.reaction,
+                replyToMessageId = normalizedIncoming.replyToMessageId ?: existing.replyToMessageId,
+                replyToText = normalizedIncoming.replyToText ?: existing.replyToText,
+                replyToSenderName = normalizedIncoming.replyToSenderName ?: existing.replyToSenderName,
+                status = finalStatus,
+                read = mergedRead
+            )
         }
-        return normalizedIncoming.copy(status = finalStatus, read = mergedRead)
     }
 
     /**
@@ -162,6 +171,42 @@ class MessageBackupStore(context: Context) {
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to update message status in backup: ${e.message}")
+        }
+    }
+
+    @Synchronized
+    fun updateMessageReaction(messageId: String, reaction: String?) {
+        if (messageId.isBlank()) return
+        try {
+            val current = getAllMessagesInternal()
+            var modified = false
+            val updated = current.map { msg ->
+                if (msg.messageId == messageId) {
+                    modified = true
+                    msg.copy(reaction = reaction)
+                } else msg
+            }
+            if (modified) saveMessagesInternal(updated)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to update reaction in backup: ${e.message}")
+        }
+    }
+
+    @Synchronized
+    fun editMessageText(messageId: String, newText: String, editedAt: Long) {
+        if (messageId.isBlank()) return
+        try {
+            val current = getAllMessagesInternal()
+            var modified = false
+            val updated = current.map { msg ->
+                if (msg.messageId == messageId) {
+                    modified = true
+                    msg.copy(text = newText, editedAt = editedAt)
+                } else msg
+            }
+            if (modified) saveMessagesInternal(updated)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to edit message text in backup: ${e.message}")
         }
     }
 
@@ -386,7 +431,12 @@ class MessageBackupStore(context: Context) {
                         timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
                         status = obj.optString("status", "SENT"),
                         read = obj.optBoolean("read", obj.optString("status").equals("READ", ignoreCase = true)),
-                        isSystemMessage = obj.optBoolean("isSystemMessage", false)
+                        isSystemMessage = obj.optBoolean("isSystemMessage", false),
+                        reaction = if (obj.has("reaction") && !obj.isNull("reaction")) obj.getString("reaction") else null,
+                        replyToMessageId = if (obj.has("replyToMessageId") && !obj.isNull("replyToMessageId")) obj.getString("replyToMessageId") else null,
+                        replyToText = if (obj.has("replyToText") && !obj.isNull("replyToText")) obj.getString("replyToText") else null,
+                        replyToSenderName = if (obj.has("replyToSenderName") && !obj.isNull("replyToSenderName")) obj.getString("replyToSenderName") else null,
+                        editedAt = if (obj.has("editedAt") && !obj.isNull("editedAt")) obj.getLong("editedAt") else null
                     )
                 )
             }
@@ -412,6 +462,11 @@ class MessageBackupStore(context: Context) {
                 put("status", m.status)
                 put("read", m.read || m.isRead)
                 put("isSystemMessage", m.isSystemMessage)
+                put("reaction", m.reaction)
+                put("replyToMessageId", m.replyToMessageId)
+                put("replyToText", m.replyToText)
+                put("replyToSenderName", m.replyToSenderName)
+                put("editedAt", m.editedAt)
             }
             array.put(obj)
         }

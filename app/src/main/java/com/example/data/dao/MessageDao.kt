@@ -196,6 +196,12 @@ interface MessageDao {
     @Query("UPDATE messages SET read = :read, status = CASE WHEN :read = 1 THEN 'READ' ELSE status END WHERE messageId = :messageId")
     suspend fun updateMessageReadStatus(messageId: String, read: Boolean)
 
+    @Query("UPDATE messages SET reaction = :reaction WHERE messageId = :messageId")
+    suspend fun updateMessageReaction(messageId: String, reaction: String?)
+
+    @Query("UPDATE messages SET text = :newText, editedAt = :editedAt WHERE messageId = :messageId")
+    suspend fun editMessageText(messageId: String, newText: String, editedAt: Long)
+
     @Query("UPDATE messages SET senderId = :newUid WHERE senderId = :oldUid")
     suspend fun migrateSenderId(oldUid: String, newUid: String)
 

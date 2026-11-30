@@ -157,8 +157,8 @@ fun EditClassDialog(
                 // Rule notice: Locked Subject
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = LenoPrimaryVeryLight,
-                    border = BorderStroke(1.dp, LenoPrimaryLight),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -177,7 +177,7 @@ fun EditClassDialog(
                                 text = "Teaching Subject: ${classItem.subject}",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp,
-                                color = LenoPrimary
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = "Locked to your verified teacher profile to ensure subject expertise.",

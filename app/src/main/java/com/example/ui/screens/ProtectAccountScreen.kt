@@ -243,7 +243,7 @@ fun ProtectAccountScreen(
                                         text = "✓",
                                         fontSize = 18.sp,
                                         fontWeight = FontWeight.Black,
-                                        color = successGreen
+                                        color = textPrimary
                                     )
                                 }
                                 Spacer(modifier = Modifier.height(4.dp))
@@ -271,7 +271,7 @@ fun ProtectAccountScreen(
                                 text = "$completedPillars / 3 checks active",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = successGreen
+                                color = textPrimary
                             )
                         }
                         Spacer(modifier = Modifier.height(6.dp))
@@ -423,7 +423,7 @@ fun ProtectAccountScreen(
                                 text = "G",
                                 fontSize = 22.sp,
                                 fontWeight = FontWeight.Black,
-                                color = if (isGoogleConnected) successGreen else com.example.ui.theme.LenoInfo
+                                color = textPrimary
                             )
                         }
 
@@ -443,7 +443,7 @@ fun ProtectAccountScreen(
                                         text = "✓ Connected",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = successGreen
+                                        color = textPrimary
                                     )
                                 }
                             }
@@ -528,7 +528,7 @@ fun ProtectAccountScreen(
                             Text(
                                 text = "Connected for sign-in & recovery",
                                 fontSize = 12.sp,
-                                color = successGreen,
+                                color = textSecondary,
                                 fontWeight = FontWeight.SemiBold
                             )
 
@@ -613,7 +613,7 @@ fun ProtectAccountScreen(
                                         text = "✓ Connected",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = successGreen
+                                        color = textPrimary
                                     )
                                 }
                             }
@@ -664,7 +664,7 @@ fun ProtectAccountScreen(
                             Text(
                                 text = "Connected for recovery",
                                 fontSize = 12.sp,
-                                color = successGreen,
+                                color = textSecondary,
                                 fontWeight = FontWeight.SemiBold
                             )
 
@@ -775,7 +775,7 @@ fun ProtectAccountScreen(
                                 },
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = com.example.ui.theme.LenoMonoFont,
                                 letterSpacing = 1.5.sp,
                                 color = textPrimary,
                                 modifier = Modifier.testTag("backup_recovery_code_value")
@@ -955,7 +955,7 @@ fun ProtectAccountScreen(
                             Text(
                                 text = if (isPinEnabled) "4–6 digit PIN lock is active on launch" else "Lock Leno with a private 4–6 digit PIN",
                                 fontSize = 12.sp,
-                                color = if (isPinEnabled) successGreen else textSecondary
+                                color = textSecondary
                             )
                         }
                         Switch(

@@ -120,9 +120,11 @@ fun AuthScreen(
     var passwordInput by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
 
-    // Step 4: Generated Leno ID
+    // Step 4: Generated Leno ID & Backup Recovery Code
     var generatedLinoId by remember { mutableStateOf("") }
     var isCopied by remember { mutableStateOf(false) }
+    var generatedRecoveryCode by remember { mutableStateOf("") }
+    var isRecoveryCopied by remember { mutableStateOf(false) }
 
     // Login screen inputs
     var loginIdentifierInput by remember { mutableStateOf("") }
@@ -181,56 +183,19 @@ fun AuthScreen(
         pass: String,
         onRegistered: (com.example.data.entity.UserEntity?) -> Unit
     ) {
-        if (!com.example.util.NetworkUtils.isNetworkAvailable(context)) {
-            errorMessage = "No internet connection detected. Please connect to mobile data or Wi-Fi to register."
-            return
-        }
         isLoading = true
         errorMessage = null
-        val activeFbUser = try {
-            com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
-        } catch (_: Throwable) {
-            null
-        }
-        if (activeFbUser != null) {
-            viewModel.registerWithLino(
-                fullName = name,
-                username = uname,
-                password = pass
-            ) { res ->
-                isLoading = false
-                if (res.isSuccess) {
-                    onRegistered(res.getOrNull())
-                } else {
-                    errorMessage = res.exceptionOrNull()?.message ?: "Registration failed."
-                }
+        viewModel.registerWithLino(
+            fullName = name,
+            username = uname,
+            password = pass
+        ) { res ->
+            isLoading = false
+            if (res.isSuccess) {
+                onRegistered(res.getOrNull())
+            } else {
+                errorMessage = res.exceptionOrNull()?.message ?: "Registration failed."
             }
-        } else {
-            com.example.util.GoogleAuthHelper.launchGoogleSignIn(
-                context = context,
-                scope = coroutineScope,
-                onAuthSuccess = { _ ->
-                    viewModel.registerWithLino(
-                        fullName = name,
-                        username = uname,
-                        password = pass
-                    ) { res ->
-                        isLoading = false
-                        if (res.isSuccess) {
-                            onRegistered(res.getOrNull())
-                        } else {
-                            errorMessage = res.exceptionOrNull()?.message ?: "Registration failed."
-                        }
-                    }
-                },
-                onAuthError = { errMsg ->
-                    isLoading = false
-                    errorMessage = errMsg
-                },
-                onAuthCancelled = {
-                    isLoading = false
-                }
-            )
         }
     }
 
@@ -326,7 +291,8 @@ fun AuthScreen(
                         contentDescription = "Leno Logo",
                         modifier = Modifier
                             .size(46.dp)
-                            .clip(CircleShape),
+                            .clip(CircleShape)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), CircleShape),
                         contentScale = ContentScale.Crop
                     )
                     Spacer(modifier = Modifier.width(10.dp))
@@ -462,10 +428,6 @@ fun AuthScreen(
                                     ),
                                     keyboardActions = KeyboardActions(
                                         onNext = {
-                                            if (!com.example.util.NetworkUtils.isNetworkAvailable(context)) {
-                                                errorMessage = "No internet connection detected. Please connect to mobile data or Wi-Fi to register."
-                                                return@KeyboardActions
-                                            }
                                             if (fullNameInput.trim().isNotBlank()) {
                                                 errorMessage = null
                                                 currentStep = OnboardingStep.STEP_2_USERNAME
@@ -549,10 +511,6 @@ fun AuthScreen(
                                     ),
                                     keyboardActions = KeyboardActions(
                                         onNext = {
-                                            if (!com.example.util.NetworkUtils.isNetworkAvailable(context)) {
-                                                errorMessage = "No internet connection detected. Please connect to mobile data or Wi-Fi to register."
-                                                return@KeyboardActions
-                                            }
                                             val cleanUser = usernameInput.trim()
                                             if (cleanUser.length < 3) {
                                                 errorMessage = "Username must be at least 3 characters."
@@ -678,6 +636,8 @@ fun AuthScreen(
                                                 pass = passwordInput.trim()
                                             ) { createdUser ->
                                                 generatedLinoId = createdUser?.linoId ?: "LEN-${(10000000..99999999).random()}"
+                                                generatedRecoveryCode = createdUser?.recoveryCode.orEmpty()
+                                                isRecoveryCopied = false
                                                 currentStep = OnboardingStep.STEP_4_LINO_ID
                                             }
                                         }
@@ -753,7 +713,7 @@ fun AuthScreen(
                                         .padding(horizontal = 8.dp),
                                     shape = RoundedCornerShape(22.dp),
                                     color = inputBg,
-                                    border = BorderStroke(1.dp, com.example.ui.theme.LenoBorderDefault)
+                                    border = BorderStroke(1.dp, inputBorder)
                                 ) {
                                     Column(
                                         modifier = Modifier
@@ -766,7 +726,7 @@ fun AuthScreen(
                                             text = generatedLinoId.ifBlank { "LEN-728491" },
                                             fontSize = 34.sp,
                                             fontWeight = FontWeight.Black,
-                                            fontFamily = FontFamily.Monospace,
+                                            fontFamily = com.example.ui.theme.LenoMonoFont,
                                             color = textPrimary,
                                             letterSpacing = 4.sp,
                                             modifier = Modifier.testTag("generated_lino_id_text")
@@ -786,11 +746,11 @@ fun AuthScreen(
                                     },
                                     shape = RoundedCornerShape(16.dp),
                                     colors = ButtonDefaults.outlinedButtonColors(
-                                        contentColor = if (isCopied) com.example.ui.theme.LenoSuccess else com.example.ui.theme.LenoPrimary
+                                        contentColor = textPrimary
                                     ),
                                     border = BorderStroke(
                                         1.dp,
-                                        if (isCopied) com.example.ui.theme.LenoSuccess else com.example.ui.theme.LenoBorderDefault
+                                        if (isCopied) com.example.ui.theme.LenoSuccess else inputBorder
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth(0.7f)
@@ -800,13 +760,15 @@ fun AuthScreen(
                                     Icon(
                                         imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
                                         contentDescription = "Copy Leno ID",
+                                        tint = if (isCopied) com.example.ui.theme.LenoSuccess else textPrimary,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = if (isCopied) "Copied ID ✓" else "Copy Leno ID",
                                         fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        color = textPrimary
                                     )
                                 }
 
@@ -820,6 +782,82 @@ fun AuthScreen(
                                     lineHeight = 22.sp,
                                     modifier = Modifier.padding(horizontal = 16.dp)
                                 )
+
+                                if (generatedRecoveryCode.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(18.dp))
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 8.dp)
+                                            .testTag("step4_recovery_code_card"),
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = inputBg,
+                                        border = BorderStroke(1.dp, inputBorder)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Text(
+                                                text = "Backup Recovery Code",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = textPrimary
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = generatedRecoveryCode,
+                                                fontSize = 18.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontFamily = com.example.ui.theme.LenoMonoFont,
+                                                color = textPrimary,
+                                                letterSpacing = 1.5.sp,
+                                                modifier = Modifier.testTag("generated_recovery_code_text")
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = "Save this code so you can reset your password anytime without Gmail.",
+                                                fontSize = 12.sp,
+                                                color = textSecondary,
+                                                textAlign = TextAlign.Center,
+                                                lineHeight = 16.sp
+                                            )
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                            OutlinedButton(
+                                                onClick = {
+                                                    clipboardManager.setText(AnnotatedString(generatedRecoveryCode))
+                                                    isRecoveryCopied = true
+                                                    Toast.makeText(context, "Recovery code copied!", Toast.LENGTH_SHORT).show()
+                                                },
+                                                shape = RoundedCornerShape(12.dp),
+                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = textPrimary),
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (isRecoveryCopied) com.example.ui.theme.LenoSuccess else inputBorder
+                                                ),
+                                                modifier = Modifier
+                                                    .height(40.dp)
+                                                    .testTag("copy_recovery_code_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isRecoveryCopied) Icons.Default.Check else Icons.Default.ContentCopy,
+                                                    contentDescription = "Copy Recovery Code",
+                                                    tint = if (isRecoveryCopied) com.example.ui.theme.LenoSuccess else textPrimary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = if (isRecoveryCopied) "Copied Code ✓" else "Copy Recovery Code",
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = textPrimary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
 
                             // -------------------------------------------------------------
@@ -1240,10 +1278,6 @@ fun AuthScreen(
                     OnboardingStep.STEP_1_NAME -> {
                         Button(
                             onClick = {
-                                if (!com.example.util.NetworkUtils.isNetworkAvailable(context)) {
-                                    errorMessage = "No internet connection detected. Please connect to mobile data or Wi-Fi to register."
-                                    return@Button
-                                }
                                 if (fullNameInput.trim().isBlank()) {
                                     errorMessage = "Please enter your full name."
                                     return@Button
@@ -1287,7 +1321,7 @@ fun AuthScreen(
                                 .testTag("step1_google_continue_button")
                         ) {
                             Icon(
-                                painter = painterResource(id = R.drawable.ic_leno_sparkle),
+                                painter = painterResource(id = R.drawable.ic_google_g),
                                 contentDescription = "Google",
                                 tint = Color.Unspecified,
                                 modifier = Modifier.size(20.dp)
@@ -1301,7 +1335,15 @@ fun AuthScreen(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Optional: connect Google for faster sign-in & cloud sync",
+                            fontSize = 12.sp,
+                            color = textSecondary,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1334,10 +1376,6 @@ fun AuthScreen(
                     OnboardingStep.STEP_2_USERNAME -> {
                         Button(
                             onClick = {
-                                if (!com.example.util.NetworkUtils.isNetworkAvailable(context)) {
-                                    errorMessage = "No internet connection detected. Please connect to mobile data or Wi-Fi to register."
-                                    return@Button
-                                }
                                 val cleanUser = usernameInput.trim()
                                 if (cleanUser.isBlank()) {
                                     errorMessage = "Please enter a username."
@@ -1403,6 +1441,8 @@ fun AuthScreen(
                                     pass = passwordInput.trim()
                                 ) { createdUser ->
                                     generatedLinoId = createdUser?.linoId ?: "LEN-${(10000000..99999999).random()}"
+                                    generatedRecoveryCode = createdUser?.recoveryCode.orEmpty()
+                                    isRecoveryCopied = false
                                     currentStep = OnboardingStep.STEP_4_LINO_ID
                                 }
                             },
@@ -1553,7 +1593,7 @@ fun AuthScreen(
                                 .testTag("google_login_button")
                         ) {
                             Icon(
-                                painter = painterResource(id = R.drawable.ic_leno_sparkle),
+                                painter = painterResource(id = R.drawable.ic_google_g),
                                 contentDescription = "Google",
                                 tint = Color.Unspecified,
                                 modifier = Modifier.size(20.dp)
@@ -1711,7 +1751,7 @@ fun AuthScreen(
                                 .testTag("google_recover_button")
                         ) {
                             Icon(
-                                painter = painterResource(id = R.drawable.ic_leno_sparkle),
+                                painter = painterResource(id = R.drawable.ic_google_g),
                                 contentDescription = "Google",
                                 tint = Color.Unspecified,
                                 modifier = Modifier.size(20.dp)

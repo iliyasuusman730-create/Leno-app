@@ -635,7 +635,7 @@ fun AppSecurityLockOverlay(
                                     text = (user.displayName.ifBlank { user.username }.firstOrNull() ?: 'L').uppercaseChar().toString(),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = LenoPrimary
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }

@@ -16,7 +16,6 @@ import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.navigation.compose.rememberNavController
 import com.example.ui.components.AppSecurityLockOverlay
-import com.example.ui.components.CallOverlay
 import com.example.ui.navigation.LenoNavGraph
 import com.example.ui.theme.LenoTheme
 import com.example.util.ThemeMode
@@ -46,18 +45,16 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.DARK -> true
                 ThemeMode.LIGHT -> false
             }
-            val callState by viewModel.callState.collectAsState()
             val currentUser by viewModel.currentUser.collectAsState()
             val isAppLocked by viewModel.isAppLocked.collectAsState()
 
             LenoTheme(darkTheme = isDark) {
                 val navController = rememberNavController()
 
-                val activePartnerId by viewModel.activeChatPartnerId.collectAsState()
-                LaunchedEffect(activePartnerId) {
+                LaunchedEffect(Unit) {
                     val partnerId = intent?.getStringExtra("chat_partner_id")
                     if (!partnerId.isNullOrEmpty()) {
-                        viewModel.openChat(partnerId)
+                        viewModel.requestOpenChatFromNotification(partnerId)
                         intent.removeExtra("chat_partner_id")
                     }
                 }
@@ -75,15 +72,6 @@ class MainActivity : ComponentActivity() {
                         onForgotPinLogout = { viewModel.logout() }
                     )
                 }
-
-                CallOverlay(
-                    callState = callState,
-                    onAcceptCall = { viewModel.acceptIncomingCall() },
-                    onDeclineCall = { viewModel.declineIncomingCall() },
-                    onEndCall = { viewModel.endCall() },
-                    onToggleMute = { viewModel.toggleMute() },
-                    onToggleSpeaker = { viewModel.toggleSpeaker() }
-                )
             }
         }
     }
@@ -98,7 +86,8 @@ class MainActivity : ComponentActivity() {
         val partnerId = intent?.getStringExtra("chat_partner_id")
         if (!partnerId.isNullOrEmpty()) {
             try {
-                viewModel.openChat(partnerId)
+                viewModel.requestOpenChatFromNotification(partnerId)
+                intent.removeExtra("chat_partner_id")
             } catch (_: Exception) {}
         }
     }

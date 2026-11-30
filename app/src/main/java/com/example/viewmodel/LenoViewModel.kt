@@ -2,13 +2,13 @@ package com.example.viewmodel
 
 import android.app.Activity
 import android.app.Application
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AppDatabase
 import com.example.data.LenoRepository
 import com.example.data.entity.BlockReportEntity
-import com.example.data.entity.CallEntity
 import com.example.data.entity.ClassEntity
 import com.example.data.entity.ClassQuestionEntity
 import com.example.data.entity.EnrollmentEntity
@@ -22,8 +22,8 @@ import com.example.data.entity.UserSettingsEntity
 import com.example.data.model.TeacherApplicationItem
 import com.example.data.model.SupportChatItem
 import com.example.data.model.SupportMessageItem
+import com.example.data.service.FirebaseStorageService
 import com.example.data.service.RemoteAccountService
-import com.example.util.CallAudioHelper
 import com.example.util.SecurityEvent
 import com.example.util.ThemeMode
 import com.google.firebase.firestore.ListenerRegistration
@@ -51,29 +51,12 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
-sealed class CallState {
-    object Idle : CallState()
-    data class Outgoing(
-        val partner: UserEntity,
-        val statusText: String = "Calling...",
-        val isRinging: Boolean = false
-    ) : CallState()
-    data class Incoming(val caller: UserEntity) : CallState()
-    data class Connected(
-        val partner: UserEntity,
-        val durationSeconds: Int = 0,
-        val isMuted: Boolean = false,
-        val isSpeakerOn: Boolean = false,
-        val isIncoming: Boolean = false
-    ) : CallState()
-}
-
 class LenoViewModel @JvmOverloads constructor(
     application: Application = com.example.LenoApplication.instance ?: Application()
 ) : AndroidViewModel(application) {
     private val database = AppDatabase.getDatabase(application)
     val repository = LenoRepository(database, application)
-    private val callAudioHelper = CallAudioHelper(application)
+    private val avatarStorageService = FirebaseStorageService()
 
     val currentUser: StateFlow<UserEntity?> = repository.currentUser.stateIn(
         scope = viewModelScope,
@@ -95,8 +78,18 @@ class LenoViewModel @JvmOverloads constructor(
     private val _loggedOutEvent = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val loggedOutEvent: SharedFlow<Unit> = _loggedOutEvent.asSharedFlow()
 
-    private val _callState = MutableStateFlow<CallState>(CallState.Idle)
-    val callState: StateFlow<CallState> = _callState.asStateFlow()
+    private val _pendingOpenChatPartnerId = MutableStateFlow<String?>(null)
+    val pendingOpenChatPartnerId: StateFlow<String?> = _pendingOpenChatPartnerId.asStateFlow()
+
+    fun requestOpenChatFromNotification(partnerId: String) {
+        if (partnerId.isNotBlank()) {
+            _pendingOpenChatPartnerId.value = partnerId
+        }
+    }
+
+    fun clearPendingOpenChat() {
+        _pendingOpenChatPartnerId.value = null
+    }
 
     private val _themeMode = MutableStateFlow<ThemeMode>(
         repository.sessionManager?.getThemeMode() ?: ThemeMode.LIGHT
@@ -115,27 +108,11 @@ class LenoViewModel @JvmOverloads constructor(
     private var interactiveSessionBypassLockUserId: String? = null
     private var hasCheckedStartupLockForUserId: String? = null
 
-    private var callTimerJob: Job? = null
-    private var callConnectJob: Job? = null
-    private var activeCallListener: ListenerRegistration? = null
-    private var incomingCallsListener: ListenerRegistration? = null
     private var incomingMessagesListener: ListenerRegistration? = null
     private var sentReceiptsListener: ListenerRegistration? = null
     private var userChatsListener: ListenerRegistration? = null
     private var activeChatMessagesListener: ListenerRegistration? = null
-    private var currentCloudCallId: String? = null
     private var authStateListener: com.google.firebase.auth.FirebaseAuth.AuthStateListener? = null
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val userCalls: StateFlow<List<CallEntity>> = currentUser
-        .flatMapLatest { user ->
-            if (user != null) repository.getCallsForUser(user.userId)
-            else flowOf(emptyList())
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = emptyList()
-        )
 
     val allUsers: StateFlow<List<UserEntity>> = repository.allUsers.stateIn(
         scope = viewModelScope,
@@ -238,14 +215,6 @@ class LenoViewModel @JvmOverloads constructor(
     val adminDirectoryUsers: StateFlow<List<UserEntity>> = _adminDirectoryUsers.asStateFlow()
 
     val lessonSeenByMap: StateFlow<Map<String, Set<String>>> = repository.lessonSeenByMap
-
-    // Real-time open support chats for Owner Console
-    val openSupportChats: StateFlow<List<SupportChatItem>> = repository.listenToOpenSupportChats()
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = emptyList()
-        )
 
 
     val searchQuery = MutableStateFlow("")
@@ -452,15 +421,41 @@ class LenoViewModel @JvmOverloads constructor(
     private val _notification = MutableStateFlow<String?>(null)
     val notification: StateFlow<String?> = _notification.asStateFlow()
 
+    private val _isCloudAuthenticated = MutableStateFlow(repository.isCloudAuthenticated())
+    val isCloudAuthenticated: StateFlow<Boolean> = _isCloudAuthenticated.asStateFlow()
+
+    // Real-time open support chats for Owner/Admin Console (requires cloud auth + admin/owner role)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val openSupportChats: StateFlow<List<SupportChatItem>> = combine(
+        currentUser,
+        isCloudAuthenticated
+    ) { user, cloudAuth ->
+        Pair(user, cloudAuth)
+    }.flatMapLatest { (user, cloudAuth) ->
+        if (user != null && cloudAuth && (user.isAdmin || user.isOwner)) {
+            repository.listenToOpenSupportChats()
+        } else {
+            flowOf(emptyList())
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
     init {
         try {
             repository.activeChatPartnerIdSupplier = { activeChatPartnerId.value }
             authStateListener = repository.registerAuthStateListener { authUid ->
+                _isCloudAuthenticated.value = repository.isCloudAuthenticated()
                 viewModelScope.launch {
                     try {
                         if (!repository.isAuthTransitionInProgress && authUid != null) {
-                            if (currentUser.value == null || currentUser.value?.userId != authUid) {
+                            val activeUser = currentUser.value
+                            if (activeUser == null || activeUser.userId != authUid) {
                                 repository.syncCurrentUserFromFirebase()
+                            } else {
+                                attachCloudListenersForUser(activeUser)
                             }
                         }
                     } catch (e: Exception) {
@@ -490,7 +485,7 @@ class LenoViewModel @JvmOverloads constructor(
                 .map { it?.isAdmin == true || it?.isOwner == true }
                 .distinctUntilChanged()
                 .collect { isAdminOrOwner ->
-                    if (isAdminOrOwner) {
+                    if (isAdminOrOwner && repository.isCloudAuthenticated()) {
                         startTeacherApplicationsMonitor()
                     }
                 }
@@ -499,6 +494,7 @@ class LenoViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             try {
                 currentUser.distinctUntilChangedBy { it?.userId }.collect { user ->
+                    _isCloudAuthenticated.value = repository.isCloudAuthenticated()
                     if (user != null) {
                         try {
                             val pinEnabled = repository.isSecurityPinEnabled(user.userId)
@@ -517,102 +513,7 @@ class LenoViewModel @JvmOverloads constructor(
                             }
 
                             repository.ensureInitialOfficialMessageForUser(user.userId)
-                            // Start real-time Firestore incoming call listener
-                            incomingCallsListener?.remove()
-                            incomingCallsListener = repository.remoteAccountService.listenIncomingCalls(user.userId) { offer ->
-                                if (_callState.value is CallState.Idle) {
-                                    currentCloudCallId = offer.callId
-                                    val caller = UserEntity(
-                                        userId = offer.callerId,
-                                        username = offer.callerUsername,
-                                        displayName = offer.callerName,
-                                        avatarUrl = offer.callerAvatar,
-                                        isOnline = true
-                                    )
-                                    receiveIncomingCall(caller)
-                                    // Acknowledge receipt to caller
-                                    viewModelScope.launch {
-                                        repository.remoteAccountService.updateCallStatus(offer.callId, "RINGING")
-                                    }
-                                }
-                            }
-
-                            // Start real-time Firestore incoming messages listener
-                            incomingMessagesListener?.remove()
-                            incomingMessagesListener = repository.remoteAccountService.listenToIncomingMessages(user.userId) { msg ->
-                                viewModelScope.launch {
-                                    val isChatActive = activeChatPartnerId.value == msg.senderId
-                                    repository.handleIncomingMessage(msg, isChatActive)
-                                }
-                            }
-
-                            // Start real-time Firestore sent receipts listener
-                            sentReceiptsListener?.remove()
-                            sentReceiptsListener = repository.remoteAccountService.listenToSentReceipts(user.userId) { msgId, status ->
-                                viewModelScope.launch {
-                                    repository.handleSentReceipt(msgId, status, user.userId)
-                                }
-                            }
-
-                            // Start real-time Firestore user chats listener
-                            userChatsListener?.remove()
-                            userChatsListener = repository.remoteAccountService.listenToUserChats(user.userId) { _, otherUserId ->
-                                viewModelScope.launch {
-                                    repository.syncRemoteChatMessages(otherUserId)
-                                }
-                            }
-
-                            // Start real-time Firestore user document listener so permissions and role update immediately without restart
-                            userDocumentListener?.remove()
-                            userDocumentListener = repository.listenToUserDocument(user.userId) { updatedRemoteUser ->
-                                viewModelScope.launch {
-                                    repository.handleRemoteUserDocumentUpdate(updatedRemoteUser)
-                                }
-                            }
-
-                            // Start real-time Firestore classes listener
-                            classesListener?.remove()
-                            classesListener = repository.listenToRemoteClasses { }
-
-                            // Start real-time Firestore enrollments listener
-                            enrollmentsListener?.remove()
-                            enrollmentsListener = repository.listenToUserEnrollments(user.userId) { }
-
-                            // Start real-time contacts, friend requests, notifications, lesson progress & certificates listeners
-                            contactsListener?.remove()
-                            contactsListener = repository.listenToContacts(user.userId)
-
-                            incomingFriendRequestsListener?.remove()
-                            incomingFriendRequestsListener = repository.listenToIncomingFriendRequests(user.userId)
-
-                            outgoingFriendRequestsListener?.remove()
-                            outgoingFriendRequestsListener = repository.listenToOutgoingFriendRequests(user.userId)
-
-                            notificationsListener?.remove()
-                            notificationsListener = repository.listenToUserNotifications(user.userId)
-
-                            lessonProgressListener?.remove()
-                            lessonProgressListener = repository.listenToUserLessonProgress(user.userId)
-
-                            userCertificatesListener?.remove()
-                            userCertificatesListener = repository.listenToUserCertificates(user.userId)
-
-                            if (allUsersListener == null) {
-                                allUsersListener = repository.listenToAllUsers()
-                            }
-
-                            // Initial background sync for all historical user chats, contacts, users, classes, and enrollments
-                            viewModelScope.launch {
-                                repository.syncAllRemoteUsersIntoRoom()
-                                repository.syncAllUserChatsAndMessages(user.userId)
-                                repository.syncRemoteContactsIntoRoom(user.userId)
-                                repository.syncClassesFromRemote()
-                                repository.syncEnrollmentsFromRemote(user.userId)
-                            }
-
-                            if (user.isAdmin || user.isOwner) {
-                                startTeacherApplicationsMonitor()
-                            }
+                            attachCloudListenersForUser(user)
                         } catch (e: Exception) {
                             Log.w("LenoViewModel", "Notice syncing user resources: ${e.message}")
                         }
@@ -653,8 +554,6 @@ class LenoViewModel @JvmOverloads constructor(
                         _isMonitoringApplications.value = false
                         userDocumentListener?.remove()
                         userDocumentListener = null
-                        incomingCallsListener?.remove()
-                        incomingCallsListener = null
                         incomingMessagesListener?.remove()
                         incomingMessagesListener = null
                         sentReceiptsListener?.remove()
@@ -672,6 +571,84 @@ class LenoViewModel @JvmOverloads constructor(
             } catch (e: Exception) {
                 Log.w("LenoViewModel", "Notice in currentUser collector: ${e.message}")
             }
+        }
+    }
+
+    private fun attachCloudListenersForUser(user: UserEntity) {
+        if (!repository.isCloudAuthenticated()) {
+            _isCloudAuthenticated.value = false
+            return
+        }
+        _isCloudAuthenticated.value = true
+
+        incomingMessagesListener?.remove()
+        incomingMessagesListener = repository.remoteAccountService.listenToIncomingMessages(user.userId) { msg ->
+            viewModelScope.launch {
+                val isChatActive = activeChatPartnerId.value == msg.senderId
+                repository.handleIncomingMessage(msg, isChatActive)
+            }
+        }
+
+        sentReceiptsListener?.remove()
+        sentReceiptsListener = repository.remoteAccountService.listenToSentReceipts(user.userId) { msgId, status ->
+            viewModelScope.launch {
+                repository.handleSentReceipt(msgId, status, user.userId)
+            }
+        }
+
+        userChatsListener?.remove()
+        userChatsListener = repository.remoteAccountService.listenToUserChats(user.userId) { _, otherUserId ->
+            viewModelScope.launch {
+                repository.syncRemoteChatMessages(otherUserId)
+            }
+        }
+
+        userDocumentListener?.remove()
+        userDocumentListener = repository.listenToUserDocument(user.userId) { updatedRemoteUser ->
+            viewModelScope.launch {
+                repository.handleRemoteUserDocumentUpdate(updatedRemoteUser)
+            }
+        }
+
+        classesListener?.remove()
+        classesListener = repository.listenToRemoteClasses { }
+
+        enrollmentsListener?.remove()
+        enrollmentsListener = repository.listenToUserEnrollments(user.userId) { }
+
+        contactsListener?.remove()
+        contactsListener = repository.listenToContacts(user.userId)
+
+        incomingFriendRequestsListener?.remove()
+        incomingFriendRequestsListener = repository.listenToIncomingFriendRequests(user.userId)
+
+        outgoingFriendRequestsListener?.remove()
+        outgoingFriendRequestsListener = repository.listenToOutgoingFriendRequests(user.userId)
+
+        notificationsListener?.remove()
+        notificationsListener = repository.listenToUserNotifications(user.userId)
+
+        lessonProgressListener?.remove()
+        lessonProgressListener = repository.listenToUserLessonProgress(user.userId)
+
+        userCertificatesListener?.remove()
+        userCertificatesListener = repository.listenToUserCertificates(user.userId)
+
+        if (allUsersListener == null) {
+            allUsersListener = repository.listenToAllUsers()
+        }
+
+        viewModelScope.launch {
+            repository.syncFcmToken(user.userId)
+            repository.syncAllRemoteUsersIntoRoom()
+            repository.syncAllUserChatsAndMessages(user.userId)
+            repository.syncRemoteContactsIntoRoom(user.userId)
+            repository.syncClassesFromRemote()
+            repository.syncEnrollmentsFromRemote(user.userId)
+        }
+
+        if (user.isAdmin || user.isOwner) {
+            startTeacherApplicationsMonitor()
         }
     }
 
@@ -708,43 +685,45 @@ class LenoViewModel @JvmOverloads constructor(
             }
         }
 
-        viewModelScope.launch {
-            repository.fetchAndSyncUserProfile(partnerId)
-        }
-
-        if (partnerId != LenoRepository.OFFICIAL_LENO_ID) {
-            activeChatPartnerListener = repository.listenToUserDocument(partnerId) { updatedPartner ->
-                viewModelScope.launch {
-                    repository.handleRemoteUserDocumentUpdate(updatedPartner)
-                }
+        if (repository.isCloudAuthenticated()) {
+            viewModelScope.launch {
+                repository.fetchAndSyncUserProfile(partnerId)
             }
-        }
 
-        if (myId != null && partnerId != LenoRepository.OFFICIAL_LENO_ID) {
-            val chatId = repository.remoteAccountService.getChatId(myId, partnerId)
-            activeChatTypingListener = repository.listenToChatTyping(myId, partnerId) { partnerIsTyping ->
-                val current = _typingStatusMap.value.toMutableMap()
-                if (partnerIsTyping) {
-                    current[partnerId] = true
-                } else {
-                    current.remove(partnerId)
-                }
-                _typingStatusMap.value = current
-            }
-            activeChatMessagesListener = repository.remoteAccountService.listenToChatMessagesWithRemovals(chatId) { remoteMsgs, removedIds ->
-                viewModelScope.launch {
-                    if (removedIds.isNotEmpty()) {
-                        repository.deleteMessagesByIdsLocally(removedIds)
+            if (partnerId != LenoRepository.OFFICIAL_LENO_ID) {
+                activeChatPartnerListener = repository.listenToUserDocument(partnerId) { updatedPartner ->
+                    viewModelScope.launch {
+                        repository.handleRemoteUserDocumentUpdate(updatedPartner)
                     }
-                    if (remoteMsgs.isNotEmpty()) {
-                        val readMsgs = remoteMsgs.map { msg ->
-                            if (msg.senderId != myId) msg.copy(status = "READ", read = true) else msg
+                }
+            }
+
+            if (myId != null && partnerId != LenoRepository.OFFICIAL_LENO_ID) {
+                val chatId = repository.remoteAccountService.getChatId(myId, partnerId)
+                activeChatTypingListener = repository.listenToChatTyping(myId, partnerId) { partnerIsTyping ->
+                    val current = _typingStatusMap.value.toMutableMap()
+                    if (partnerIsTyping) {
+                        current[partnerId] = true
+                    } else {
+                        current.remove(partnerId)
+                    }
+                    _typingStatusMap.value = current
+                }
+                activeChatMessagesListener = repository.remoteAccountService.listenToChatMessagesWithRemovals(chatId) { remoteMsgs, removedIds ->
+                    viewModelScope.launch {
+                        if (removedIds.isNotEmpty()) {
+                            repository.deleteMessagesByIdsLocally(removedIds)
                         }
-                        repository.insertMessages(readMsgs)
-                        remoteMsgs.forEach { msg ->
-                            if (msg.senderId != myId && (!msg.isRead || !msg.status.equals("READ", ignoreCase = true))) {
-                                repository.updateMessageStatus(msg.messageId, "READ")
-                                repository.remoteAccountService.markMessageReadInRemote(chatId, msg.messageId, msg.senderId)
+                        if (remoteMsgs.isNotEmpty()) {
+                            val readMsgs = remoteMsgs.map { msg ->
+                                if (msg.senderId != myId) msg.copy(status = "READ", read = true) else msg
+                            }
+                            repository.insertMessages(readMsgs)
+                            remoteMsgs.forEach { msg ->
+                                if (msg.senderId != myId && (!msg.isRead || !msg.status.equals("READ", ignoreCase = true))) {
+                                    repository.updateMessageStatus(msg.messageId, "READ")
+                                    repository.remoteAccountService.markMessageReadInRemote(chatId, msg.messageId, msg.senderId)
+                                }
                             }
                         }
                     }
@@ -835,7 +814,10 @@ class LenoViewModel @JvmOverloads constructor(
         text: String,
         imageUrl: String? = null,
         audioUrl: String? = null,
-        audioDurationSeconds: Int = 0
+        audioDurationSeconds: Int = 0,
+        replyToMessageId: String? = null,
+        replyToText: String? = null,
+        replyToSenderName: String? = null
     ) {
         val me = currentUser.value
         val myId = me?.userId ?: repository.getCurrentUserIdSync() ?: return
@@ -855,13 +837,29 @@ class LenoViewModel @JvmOverloads constructor(
                 text = text.trim(),
                 imageUrl = imageUrl,
                 audioUrl = audioUrl,
-                audioDurationSeconds = audioDurationSeconds
+                audioDurationSeconds = audioDurationSeconds,
+                replyToMessageId = replyToMessageId,
+                replyToText = replyToText,
+                replyToSenderName = replyToSenderName
             )
         }
     }
 
+    fun reactToMessage(messageId: String, emoji: String) {
+        viewModelScope.launch {
+            repository.reactToMessage(messageId, emoji)
+        }
+    }
+
+    fun editMessage(messageId: String, newText: String) {
+        viewModelScope.launch {
+            repository.editMessage(messageId, newText)
+        }
+    }
+
     suspend fun uploadChatImageFile(file: File, chatId: String = ""): String? {
-        val result = repository.uploadChatImageFile(file, chatId)
+        val lowData = userSettings.value?.lowDataMode == true
+        val result = repository.uploadChatImageFile(file, chatId, lowDataMode = lowData)
         return result.getOrNull()
     }
 
@@ -1073,7 +1071,8 @@ class LenoViewModel @JvmOverloads constructor(
     ) {
         val myId = currentUser.value?.userId ?: return
         viewModelScope.launch {
-            val result = repository.updateProfile(myId, displayName, username, bio, avatarUrl, statusMessage, phoneNumber)
+            val resolvedAvatar = resolveCrossDeviceAvatar(avatarUrl.trim(), myId)
+            val result = repository.updateProfile(myId, displayName, username, bio, resolvedAvatar, statusMessage, phoneNumber)
             result.onSuccess {
                 showNotification("Profile updated successfully")
                 onComplete(result)
@@ -1082,6 +1081,49 @@ class LenoViewModel @JvmOverloads constructor(
                 showNotification(errorMsg)
                 onComplete(result)
             }
+        }
+    }
+
+    private suspend fun resolveCrossDeviceAvatar(rawAvatar: String, userId: String): String {
+        if (rawAvatar.isBlank() ||
+            rawAvatar.startsWith("http://", ignoreCase = true) ||
+            rawAvatar.startsWith("https://", ignoreCase = true) ||
+            rawAvatar.startsWith("data:", ignoreCase = true) ||
+            rawAvatar.startsWith("preset:", ignoreCase = true)
+        ) {
+            return rawAvatar
+        }
+        return try {
+            when {
+                rawAvatar.startsWith("content://", ignoreCase = true) -> {
+                    avatarStorageService.uploadProfileAvatarUri(
+                        uri = Uri.parse(rawAvatar),
+                        context = getApplication(),
+                        userId = userId
+                    ).getOrNull() ?: currentUser.value?.avatarUrl.orEmpty()
+                }
+                rawAvatar.startsWith("file://", ignoreCase = true) -> {
+                    val file = Uri.parse(rawAvatar).path?.let { File(it) }
+                    if (file != null && file.exists()) {
+                        avatarStorageService.uploadProfileAvatarFile(file, userId).getOrNull()
+                            ?: currentUser.value?.avatarUrl.orEmpty()
+                    } else {
+                        currentUser.value?.avatarUrl.orEmpty()
+                    }
+                }
+                else -> {
+                    val localFile = File(rawAvatar)
+                    if (localFile.exists()) {
+                        avatarStorageService.uploadProfileAvatarFile(localFile, userId).getOrNull()
+                            ?: currentUser.value?.avatarUrl.orEmpty()
+                    } else {
+                        rawAvatar
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w("LenoViewModel", "Failed to encode avatar for cross-device sync: ${e.message}")
+            currentUser.value?.avatarUrl.orEmpty()
         }
     }
 
@@ -1360,7 +1402,12 @@ class LenoViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             val res = repository.connectGoogleAccount(uid, firebaseUser)
             if (res.isSuccess) {
-                refreshSecurityState(uid)
+                val updatedUser = res.getOrNull()
+                _isCloudAuthenticated.value = repository.isCloudAuthenticated()
+                refreshSecurityState(updatedUser?.userId ?: uid)
+                if (updatedUser != null) {
+                    attachCloudListenersForUser(updatedUser)
+                }
                 showNotification("Account Protected: Verified Google account connected ✓")
             }
             onResult(res)
@@ -1405,11 +1452,13 @@ class LenoViewModel @JvmOverloads constructor(
             val res = repository.loginWithAuthenticatedGoogleUser(firebaseUser)
             if (res.isSuccess) {
                 val u = res.getOrNull()
+                _isCloudAuthenticated.value = repository.isCloudAuthenticated()
                 if (u != null) {
                     interactiveSessionBypassLockUserId = u.userId
                     hasCheckedStartupLockForUserId = u.userId
                     _isAppLocked.value = false
                     refreshSecurityState(u.userId)
+                    attachCloudListenersForUser(u)
                 }
                 showNotification("Signed in with Google ✓")
             }
@@ -1431,11 +1480,11 @@ class LenoViewModel @JvmOverloads constructor(
         _securityEvents.value = emptyList()
         interactiveSessionBypassLockUserId = null
         hasCheckedStartupLockForUserId = null
-        endCallInternal(saveLog = false)
         viewModelScope.launch {
             val res = repository.deleteOwnAccount()
             if (res.isSuccess) {
                 com.example.util.GoogleAuthHelper.signOut(getApplication())
+                _isCloudAuthenticated.value = false
                 showNotification("Your account has been permanently deleted.")
                 _loggedOutEvent.emit(Unit)
             }
@@ -1460,7 +1509,6 @@ class LenoViewModel @JvmOverloads constructor(
         _securityEvents.value = emptyList()
         interactiveSessionBypassLockUserId = null
         hasCheckedStartupLockForUserId = null
-        endCallInternal(saveLog = false)
         viewModelScope.launch {
             if (myId != null) {
                 repository.logout(myId)
@@ -1468,346 +1516,12 @@ class LenoViewModel @JvmOverloads constructor(
                 repository.clearCurrentSession()
             }
             com.example.util.GoogleAuthHelper.signOut(getApplication())
+            _isCloudAuthenticated.value = false
             showNotification("Logged out")
             _loggedOutEvent.emit(Unit)
             withContext(Dispatchers.Main) {
                 onComplete()
             }
-        }
-    }
-
-    // ==========================================
-    // VOICE CALL CONTROLS & SIGNALING
-    // ==========================================
-
-    fun startVoiceCall(partner: UserEntity) {
-        val me = currentUser.value
-        if (me?.isRestricted == true) {
-            showNotification("Your account is restricted from placing voice calls.")
-            return
-        }
-        if (partner.isRestricted) {
-            showNotification("Cannot call this user. The account is currently restricted.")
-            return
-        }
-        val currentUid = me?.userId
-        if (currentUid != null && partner.userId == currentUid) {
-            showNotification("Cannot call your own account.")
-            return
-        }
-        if (partner.userId == LenoRepository.OFFICIAL_LENO_ID) {
-            showNotification("Official Leno is a broadcast channel and cannot be called.")
-            return
-        }
-
-        callConnectJob?.cancel()
-        callTimerJob?.cancel()
-        activeCallListener?.remove()
-
-        // Check if recipient is offline / inactive
-        if (!partner.isOnline) {
-            _callState.value = CallState.Outgoing(
-                partner = partner,
-                statusText = "${partner.displayName} is offline",
-                isRinging = false
-            )
-            viewModelScope.launch {
-                delay(3000)
-                showNotification("${partner.displayName} is offline. Unable to connect.")
-                endCallInternal(saveLog = true)
-            }
-            return
-        }
-
-        val callId = "call_" + UUID.randomUUID().toString().take(10)
-        currentCloudCallId = callId
-
-        _callState.value = CallState.Outgoing(
-            partner = partner,
-            statusText = "Calling...",
-            isRinging = false
-        )
-        callAudioHelper.startOutgoingRing()
-
-        // Create remote call offer in Firestore
-        if (me != null) {
-            val offer = RemoteAccountService.CloudCallRecord(
-                callId = callId,
-                callerId = me.userId,
-                callerName = me.displayName,
-                callerUsername = me.username,
-                callerAvatar = me.avatarUrl,
-                receiverId = partner.userId,
-                receiverName = partner.displayName,
-                receiverUsername = partner.username,
-                receiverAvatar = partner.avatarUrl,
-                status = "CALLING",
-                isVideo = false,
-                timestamp = System.currentTimeMillis()
-            )
-            viewModelScope.launch {
-                repository.remoteAccountService.createCallOffer(offer)
-            }
-
-            // Real-time Firestore call state listener
-            activeCallListener = repository.remoteAccountService.listenToCall(callId) { record ->
-                if (record == null) return@listenToCall
-                when (record.status) {
-                    "RINGING" -> {
-                        val current = _callState.value
-                        if (current is CallState.Outgoing) {
-                            _callState.value = current.copy(statusText = "Ringing...", isRinging = true)
-                        }
-                    }
-                    "CONNECTED" -> {
-                        val current = _callState.value
-                        if (current is CallState.Outgoing) {
-                            callAudioHelper.playConnectedTone()
-                            _callState.value = CallState.Connected(
-                                partner = partner,
-                                durationSeconds = 0,
-                                isMuted = false,
-                                isSpeakerOn = false,
-                                isIncoming = false
-                            )
-                            startCallTimer()
-                        }
-                    }
-                    "DECLINED" -> {
-                        showNotification("${partner.displayName} declined the call")
-                        endCallInternal(saveLog = true)
-                    }
-                    "ENDED", "CANCELLED", "MISSED" -> {
-                        endCallInternal(saveLog = true)
-                    }
-                }
-            }
-        }
-
-        // Call timeout after 30 seconds if not answered
-        callConnectJob = viewModelScope.launch {
-            delay(30000)
-            val finalCheck = _callState.value
-            if (finalCheck is CallState.Outgoing && finalCheck.partner.userId == partner.userId) {
-                showNotification("No answer from ${partner.displayName}")
-                currentCloudCallId?.let { id ->
-                    repository.remoteAccountService.updateCallStatus(id, "MISSED")
-                }
-                endCallInternal(saveLog = true)
-            }
-        }
-    }
-
-    fun receiveIncomingCall(caller: UserEntity) {
-        val me = currentUser.value ?: return
-        if (caller.userId == me.userId) return
-
-        callConnectJob?.cancel()
-        callTimerJob?.cancel()
-
-        _callState.value = CallState.Incoming(caller)
-        callAudioHelper.startIncomingRing()
-    }
-
-    fun acceptIncomingCall() {
-        val currentState = _callState.value
-        if (currentState is CallState.Incoming) {
-            val caller = currentState.caller
-            currentCloudCallId?.let { id ->
-                viewModelScope.launch {
-                    repository.remoteAccountService.updateCallStatus(id, "CONNECTED")
-                }
-            }
-            callAudioHelper.playConnectedTone()
-            _callState.value = CallState.Connected(
-                partner = caller,
-                durationSeconds = 0,
-                isMuted = false,
-                isSpeakerOn = false,
-                isIncoming = true
-            )
-            startCallTimer()
-        }
-    }
-
-    fun declineIncomingCall() {
-        val currentState = _callState.value
-        val me = currentUser.value
-        if (currentState is CallState.Incoming && me != null) {
-            val caller = currentState.caller
-            currentCloudCallId?.let { id ->
-                viewModelScope.launch {
-                    repository.remoteAccountService.updateCallStatus(id, "DECLINED")
-                }
-            }
-            callAudioHelper.playEndCallTone()
-            callAudioHelper.resetAudio()
-
-            val callLog = CallEntity(
-                callId = "call_" + UUID.randomUUID().toString().take(8),
-                callerId = caller.userId,
-                callerName = caller.displayName,
-                callerUsername = caller.username,
-                callerAvatar = caller.avatarUrl,
-                receiverId = me.userId,
-                receiverName = me.displayName,
-                receiverUsername = me.username,
-                receiverAvatar = me.avatarUrl,
-                timestamp = System.currentTimeMillis(),
-                durationSeconds = 0,
-                status = "MISSED",
-                callType = "VOICE"
-            )
-
-            viewModelScope.launch {
-                repository.saveCallLog(callLog)
-            }
-            _callState.value = CallState.Idle
-        } else {
-            endCallInternal(saveLog = false)
-        }
-    }
-
-    fun toggleMute() {
-        val current = _callState.value
-        if (current is CallState.Connected) {
-            val newMuted = !current.isMuted
-            callAudioHelper.setMicrophoneMute(newMuted)
-            _callState.value = current.copy(isMuted = newMuted)
-        }
-    }
-
-    fun toggleSpeaker() {
-        val current = _callState.value
-        if (current is CallState.Connected) {
-            val newSpeaker = !current.isSpeakerOn
-            callAudioHelper.setSpeakerphoneOn(newSpeaker)
-            _callState.value = current.copy(isSpeakerOn = newSpeaker)
-        }
-    }
-
-    fun endCall() {
-        endCallInternal(saveLog = true)
-    }
-
-    private fun endCallInternal(saveLog: Boolean) {
-        callConnectJob?.cancel()
-        callTimerJob?.cancel()
-        activeCallListener?.remove()
-        activeCallListener = null
-
-        val callIdToEnd = currentCloudCallId
-        currentCloudCallId = null
-        if (callIdToEnd != null) {
-            viewModelScope.launch {
-                repository.remoteAccountService.updateCallStatus(callIdToEnd, "ENDED")
-            }
-        }
-
-        val current = _callState.value
-        val me = currentUser.value
-
-        if (saveLog && me != null) {
-            when (current) {
-                is CallState.Connected -> {
-                    val partner = current.partner
-                    val isIncoming = current.isIncoming
-                    val callLog = CallEntity(
-                        callId = "call_" + UUID.randomUUID().toString().take(8),
-                        callerId = if (isIncoming) partner.userId else me.userId,
-                        callerName = if (isIncoming) partner.displayName else me.displayName,
-                        callerUsername = if (isIncoming) partner.username else me.username,
-                        callerAvatar = if (isIncoming) partner.avatarUrl else me.avatarUrl,
-                        receiverId = if (isIncoming) me.userId else partner.userId,
-                        receiverName = if (isIncoming) me.displayName else partner.displayName,
-                        receiverUsername = if (isIncoming) me.username else partner.username,
-                        receiverAvatar = if (isIncoming) me.avatarUrl else partner.avatarUrl,
-                        timestamp = System.currentTimeMillis() - (current.durationSeconds * 1000L),
-                        durationSeconds = current.durationSeconds,
-                        status = "COMPLETED",
-                        callType = "VOICE"
-                    )
-                    viewModelScope.launch {
-                        repository.saveCallLog(callLog)
-                    }
-                }
-                is CallState.Outgoing -> {
-                    val partner = current.partner
-                    val callLog = CallEntity(
-                        callId = "call_" + UUID.randomUUID().toString().take(8),
-                        callerId = me.userId,
-                        callerName = me.displayName,
-                        callerUsername = me.username,
-                        callerAvatar = me.avatarUrl,
-                        receiverId = partner.userId,
-                        receiverName = partner.displayName,
-                        receiverUsername = partner.username,
-                        receiverAvatar = partner.avatarUrl,
-                        timestamp = System.currentTimeMillis(),
-                        durationSeconds = 0,
-                        status = "OUTGOING",
-                        callType = "VOICE"
-                    )
-                    viewModelScope.launch {
-                        repository.saveCallLog(callLog)
-                    }
-                }
-                is CallState.Incoming -> {
-                    val caller = current.caller
-                    val callLog = CallEntity(
-                        callId = "call_" + UUID.randomUUID().toString().take(8),
-                        callerId = caller.userId,
-                        callerName = caller.displayName,
-                        callerUsername = caller.username,
-                        callerAvatar = caller.avatarUrl,
-                        receiverId = me.userId,
-                        receiverName = me.displayName,
-                        receiverUsername = me.username,
-                        receiverAvatar = me.avatarUrl,
-                        timestamp = System.currentTimeMillis(),
-                        durationSeconds = 0,
-                        status = "MISSED",
-                        callType = "VOICE"
-                    )
-                    viewModelScope.launch {
-                        repository.saveCallLog(callLog)
-                    }
-                }
-                CallState.Idle -> {}
-            }
-        }
-
-        callAudioHelper.playEndCallTone()
-        callAudioHelper.resetAudio()
-        _callState.value = CallState.Idle
-    }
-
-    private fun startCallTimer() {
-        callTimerJob?.cancel()
-        callTimerJob = viewModelScope.launch {
-            while (true) {
-                delay(1000)
-                val current = _callState.value
-                if (current is CallState.Connected) {
-                    _callState.value = current.copy(durationSeconds = current.durationSeconds + 1)
-                } else {
-                    break
-                }
-            }
-        }
-    }
-
-    fun deleteCallLog(callId: String) {
-        viewModelScope.launch {
-            repository.deleteCall(callId)
-        }
-    }
-
-    fun clearAllCallLogs() {
-        val uid = currentUser.value?.userId ?: return
-        viewModelScope.launch {
-            repository.clearCallsForUser(uid)
-            showNotification("Call history cleared.")
         }
     }
 
@@ -2043,60 +1757,13 @@ class LenoViewModel @JvmOverloads constructor(
         }
     }
 
-    fun updateBankSettlementAccount(
-        bankName: String,
-        accountNumber: String,
-        accountName: String,
-        onResult: (Boolean, String) -> Unit = { _, _ -> }
-    ) {
-        val user = currentUser.value
-        if (user == null) {
-            onResult(false, "User not authenticated.")
-            return
-        }
-        if (bankName.isBlank() || accountNumber.length != 10 || accountName.isBlank()) {
-            onResult(false, "Please provide valid 10-digit account number, account name, and bank.")
-            return
-        }
-        viewModelScope.launch {
-            repository.updateBankSettlementAccount(user.userId, bankName.trim(), accountNumber.trim(), accountName.trim())
-            onResult(true, "Bank settlement account updated successfully.")
-        }
-    }
-
-    fun requestTeacherPayout(
-        amount: Double,
-        onResult: (Boolean, String) -> Unit = { _, _ -> }
-    ) {
-        val user = currentUser.value
-        if (user == null) {
-            onResult(false, "User not authenticated.")
-            return
-        }
-        val role = currentUserTeacherRole.value
-        if (role == null || !role.isApprovedTeacher) {
-            onResult(false, "Only approved teachers can request payout.")
-            return
-        }
-        if (role.accountNumber.isBlank() || role.bankName.isBlank()) {
-            onResult(false, "Please link your settlement bank account first.")
-            return
-        }
-        if (amount <= 0 || amount > role.availableBalance) {
-            onResult(false, "Invalid payout amount. Available: ₦${String.format("%,.2f", role.availableBalance)}")
-            return
-        }
-        viewModelScope.launch {
-            repository.recordTeacherPayout(user.userId, amount)
-            val ref = "PAYOUT-LEN-${UUID.randomUUID().toString().take(8).uppercase()}"
-            onResult(true, "₦${String.format("%,.2f", amount)} transferred to ${role.bankName} (${role.accountNumber})! Reference: $ref")
-        }
-    }
-
     /**
      * Starts active real-time monitoring of the Firestore 'teacher_applications' collection.
      */
     fun startTeacherApplicationsMonitor() {
+        val user = currentUser.value
+        if (user == null || (!user.isAdmin && !user.isOwner)) return
+        if (!repository.isCloudAuthenticated()) return
         if (teacherApplicationsListener != null) return
         _isMonitoringApplications.value = true
         var hasReceivedSnapshot = false
@@ -2206,7 +1873,7 @@ class LenoViewModel @JvmOverloads constructor(
     }
 
     fun startAdminDirectoryMonitor() {
-        if (allUsersListener == null) {
+        if (allUsersListener == null && repository.isCloudAuthenticated()) {
             allUsersListener = repository.listenToAllUsers()
         }
         if (adminDirectoryMonitorJob == null) {
@@ -2629,10 +2296,10 @@ class LenoViewModel @JvmOverloads constructor(
     }
 
     fun listenToClassLessons(classId: String, onLessons: (List<LessonEntity>) -> Unit): ListenerRegistration? =
-        repository.listenToClassLessons(classId, onLessons)
+        if (repository.isCloudAuthenticated()) repository.listenToClassLessons(classId, onLessons) else null
 
     fun startObservingUserProfile(userId: String) {
-        if (userId.isBlank() || userId == LenoRepository.OFFICIAL_LENO_ID) return
+        if (userId.isBlank() || userId == LenoRepository.OFFICIAL_LENO_ID || !repository.isCloudAuthenticated()) return
         if (observedProfileUserId == userId && observedUserProfileListener != null) return
         observedUserProfileListener?.remove()
         observedProfileUserId = userId
@@ -2650,7 +2317,7 @@ class LenoViewModel @JvmOverloads constructor(
     }
 
     fun startClassroomListeners(classId: String) {
-        if (classId.isBlank()) return
+        if (classId.isBlank() || !repository.isCloudAuthenticated()) return
         if (observedClassroomId == classId && activeClassLessonsListener != null) return
         stopClassroomListeners()
         observedClassroomId = classId
@@ -2800,7 +2467,6 @@ class LenoViewModel @JvmOverloads constructor(
         super.onCleared()
         repository.unregisterAuthStateListener(authStateListener)
         authStateListener = null
-        incomingCallsListener?.remove()
         incomingMessagesListener?.remove()
         sentReceiptsListener?.remove()
         userChatsListener?.remove()
@@ -2822,8 +2488,5 @@ class LenoViewModel @JvmOverloads constructor(
         stopAdminDirectoryMonitor()
         stopObservingUserProfile()
         stopClassroomListeners()
-        callConnectJob?.cancel()
-        callTimerJob?.cancel()
-        callAudioHelper.resetAudio()
     }
 }

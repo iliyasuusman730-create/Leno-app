@@ -21,6 +21,7 @@
         "isOfficial": { "type": "boolean" },
         "isVerified": { "type": "boolean" },
         "isOnline": { "type": "boolean" },
+        "fcmToken": { "type": "string" },
         "createdAt": { "type": "number" },
         "updatedAt": { "type": "number" }
       },
@@ -51,7 +52,12 @@
         "text": { "type": "string" },
         "timestamp": { "type": "number" },
         "status": { "type": "string" },
-        "read": { "type": "boolean" }
+        "read": { "type": "boolean" },
+        "reaction": { "type": "string" },
+        "replyToMessageId": { "type": "string" },
+        "replyToText": { "type": "string" },
+        "replyToSenderName": { "type": "string" },
+        "editedAt": { "type": "number" }
       },
       "required": ["messageId", "senderId", "receiverId", "timestamp"]
     },

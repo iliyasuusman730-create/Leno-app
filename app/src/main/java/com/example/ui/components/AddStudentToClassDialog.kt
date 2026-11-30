@@ -147,7 +147,7 @@ fun AddStudentToClassDialog(
 
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
@@ -162,14 +162,14 @@ fun AddStudentToClassDialog(
                 // Quick Tip for Schools and Private Teachers
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = LenoPrimaryVeryLight,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, LenoPrimaryLight),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, LenoPrimary.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = "💡 Direct Enrollment: Add school students by username or Leno ID. They will instantly find this class in their \"My Learning\" tab.",
                         fontSize = 11.sp,
-                        color = Color(0xFF111111),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                         lineHeight = 15.sp,
                         modifier = Modifier.padding(10.dp)
                     )
@@ -273,14 +273,14 @@ fun AddStudentToClassDialog(
                                             modifier = Modifier
                                                 .size(34.dp)
                                                 .clip(CircleShape)
-                                                .background(LenoPrimaryLight),
+                                                .background(MaterialTheme.colorScheme.primaryContainer),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
                                                 text = studentName.take(1).uppercase(),
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 13.sp,
-                                                color = Color(0xFF111111)
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
                                             )
                                         }
 
@@ -296,7 +296,7 @@ fun AddStudentToClassDialog(
                                             Text(
                                                 text = "ID: $studentLinoId • @${student.username}",
                                                 fontSize = 10.sp,
-                                                fontFamily = FontFamily.Monospace,
+                                                fontFamily = com.example.ui.theme.LenoMonoFont,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
@@ -305,7 +305,7 @@ fun AddStudentToClassDialog(
                                     if (isEnrolled) {
                                         Surface(
                                             shape = RoundedCornerShape(6.dp),
-                                            color = Color(0xFFE8F5E9)
+                                            color = MaterialTheme.colorScheme.primaryContainer
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
@@ -314,7 +314,7 @@ fun AddStudentToClassDialog(
                                                 Icon(
                                                     imageVector = Icons.Default.Check,
                                                     contentDescription = null,
-                                                    tint = Color(0xFF2E7D32),
+                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                                     modifier = Modifier.size(12.dp)
                                                 )
                                                 Spacer(modifier = Modifier.width(3.dp))
@@ -322,7 +322,7 @@ fun AddStudentToClassDialog(
                                                     text = "Enrolled",
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFF111111)
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
                                                 )
                                             }
                                         }

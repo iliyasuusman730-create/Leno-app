@@ -147,8 +147,8 @@ fun AwardStudentCertificateDialog(
                 // Student & Class Info Box
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = Color(0xFFF0FDF4),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF86EFAC)),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
@@ -156,17 +156,17 @@ fun AwardStudentCertificateDialog(
                             text = "Student: $studentName",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF14532D)
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = "Class: ${classItem.title} (${classItem.subject})",
                             fontSize = 12.sp,
-                            color = Color(0xFF166534)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
                             text = "Instructor: $teacherName",
                             fontSize = 11.sp,
-                            color = Color(0xFF166534)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -178,15 +178,15 @@ fun AwardStudentCertificateDialog(
                     text = "Award Distinction / Honor Title *",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF1E293B)
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(4.dp))
 
                 Box(modifier = Modifier.fillMaxWidth()) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = Color.White,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFD1D5DB)),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { titleMenuExpanded = true }
@@ -202,12 +202,12 @@ fun AwardStudentCertificateDialog(
                                 text = selectedTitle,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF1E293B)
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = "Choose ▼",
                                 fontSize = 11.sp,
-                                color = LenoPrimary,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.Bold
                             )
                         }

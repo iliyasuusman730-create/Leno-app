@@ -941,7 +941,7 @@ internal fun LessonModulePickerSheet(
                 Surface(
                     onClick = { onSelectModule(mod) },
                     shape = RoundedCornerShape(14.dp),
-                    color = if (isSelected) LenoPrimaryVeryLight.copy(alpha = 0.7f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                     border = BorderStroke(
                         1.dp,
                         if (isSelected) LenoPrimary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)

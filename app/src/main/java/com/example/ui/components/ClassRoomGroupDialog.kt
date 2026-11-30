@@ -799,13 +799,21 @@ private fun ClassQuestionsTab(
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Surface(
                                                 shape = RoundedCornerShape(4.dp),
-                                                color = if (isTeacherPost) Color(0xFFE8F5E9) else Color(0xFFE0E0E0)
+                                                color = if (isTeacherPost) {
+                                                    MaterialTheme.colorScheme.primaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceVariant
+                                                }
                                             ) {
                                                 Text(
                                                     text = if (isTeacherPost) "Teacher 🎓" else "Student",
                                                     fontSize = 9.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = com.example.ui.theme.LenoBlack,
+                                                    color = if (isTeacherPost) {
+                                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
                                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                                 )
                                             }
@@ -821,13 +829,21 @@ private fun ClassQuestionsTab(
                                 val isTeacherPost = q.senderRole.equals("TEACHER", ignoreCase = true)
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = if (isTeacherPost) Color(0xFFE8F5E9) else if (q.isAnswered) Color(0xFFE8F5E9) else Color(0xFFFFF3E0)
+                                    color = when {
+                                        isTeacherPost || q.isAnswered -> MaterialTheme.colorScheme.primaryContainer
+                                        isDarkQna -> Color(0xFF452408)
+                                        else -> Color(0xFFFFF3E0)
+                                    }
                                 ) {
                                     Text(
                                         text = if (isTeacherPost) "Board Note 📢" else if (q.isAnswered) "Answered ✓" else "Pending ⏳",
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (isTeacherPost || q.isAnswered) com.example.ui.theme.LenoBlack else Color(0xFFE65100),
+                                        color = when {
+                                            isTeacherPost || q.isAnswered -> MaterialTheme.colorScheme.onPrimaryContainer
+                                            isDarkQna -> Color(0xFFFBBF24)
+                                            else -> Color(0xFFE65100)
+                                        },
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
@@ -1024,25 +1040,25 @@ private fun ClassQuestionsTab(
                                         } else if (recordedTeacherAudioFile != null) {
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
-                                                color = Color(0xFFE8F5E9),
+                                                color = MaterialTheme.colorScheme.primaryContainer,
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Row(
                                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    Icon(Icons.Default.Mic, contentDescription = null, tint = Color(0xFF2E7D32), modifier = Modifier.size(16.dp))
+                                                    Icon(Icons.Default.Mic, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(16.dp))
                                                     Spacer(modifier = Modifier.width(6.dp))
-                                                    Text("Voice note attached (${teacherAudioDurationSec}s)", fontSize = 11.sp, color = com.example.ui.theme.LenoBlack, fontWeight = FontWeight.SemiBold)
+                                                    Text("Voice note attached (${teacherAudioDurationSec}s)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.SemiBold)
                                                     Spacer(modifier = Modifier.weight(1f))
                                                     IconButton(
                                                         onClick = {
                                                             recordedTeacherAudioFile = null
                                                             teacherAudioDurationSec = 0
                                                         },
-                                                        modifier = Modifier.size(24.dp)
+                                                        modifier = Modifier.size(36.dp)
                                                     ) {
-                                                        Icon(Icons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(14.dp))
+                                                        Icon(Icons.Default.Close, contentDescription = "Remove", tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(16.dp))
                                                     }
                                                 }
                                             }
@@ -1225,7 +1241,7 @@ private fun ClassQuestionsTab(
                     } else if (isUploadingStudentAudio) {
                         Surface(
                             shape = RoundedCornerShape(20.dp),
-                            color = LenoPrimaryVeryLight,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -1241,7 +1257,7 @@ private fun ClassQuestionsTab(
                                     color = LenoPrimary
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Uploading voice question...", fontSize = 12.sp, color = com.example.ui.theme.LenoBlack, fontWeight = FontWeight.SemiBold)
+                                Text("Uploading voice question...", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     } else {
@@ -1410,7 +1426,7 @@ private fun ClassQuestionsTab(
                     } else if (isUploadingTeacherBoardAudio) {
                         Surface(
                             shape = RoundedCornerShape(20.dp),
-                            color = LenoPrimaryVeryLight,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -1426,7 +1442,7 @@ private fun ClassQuestionsTab(
                                     color = LenoPrimary
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Posting voice note to board...", fontSize = 12.sp, color = com.example.ui.theme.LenoBlack, fontWeight = FontWeight.SemiBold)
+                                Text("Posting voice note to board...", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     } else {
@@ -1434,17 +1450,17 @@ private fun ClassQuestionsTab(
                         if (recordedTeacherBoardAudioFile != null) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = Color(0xFFE8F5E9),
-                                border = BorderStroke(1.dp, Color(0xFFA5D6A7)),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Default.Mic, contentDescription = null, tint = Color(0xFF2E7D32), modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Default.Mic, contentDescription = null, tint = LenoPrimary, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Voice note attached (${teacherBoardAudioDurationSec}s)", fontSize = 11.sp, color = com.example.ui.theme.LenoBlack, fontWeight = FontWeight.SemiBold)
+                                    Text("Voice note attached (${teacherBoardAudioDurationSec}s)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
                                     Spacer(modifier = Modifier.weight(1f))
                                     IconButton(
                                         onClick = {
@@ -1491,15 +1507,15 @@ private fun ClassQuestionsTab(
                                     }
                                 },
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFFE8F5E9))
+                                    .background(MaterialTheme.colorScheme.primaryContainer)
                                     .testTag("teacher_record_board_voice_btn")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Mic,
                                     contentDescription = "Record Teacher Voice Note",
-                                    tint = Color(0xFF2E7D32),
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -1689,14 +1705,14 @@ private fun ClassLessonsTab(
                             },
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = doneText,
+                            color = MaterialTheme.colorScheme.onSurface,
                             letterSpacing = 0.8.sp
                         )
                         Text(
                             text = "$completedCount/${sortedLessons.size} done",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = doneText
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
@@ -1812,7 +1828,7 @@ private fun ClassLessonsTab(
                             fontSize = 12.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             color = if (selected) {
-                                if (isDark) MaterialTheme.colorScheme.onPrimaryContainer else LenoPrimaryDark
+                                MaterialTheme.colorScheme.onSurface
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
@@ -1997,7 +2013,7 @@ private fun ClassMembersTab(
                             Text(
                                 text = "Leno ID: ${classItem.instructorLinoId}",
                                 fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = com.example.ui.theme.LenoMonoFont,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -2128,7 +2144,7 @@ private fun ClassMembersTab(
                             Text(
                                 text = "Leno ID: $currentUserLinoId",
                                 fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = com.example.ui.theme.LenoMonoFont,
                                 color = if (isDarkYou) Color.White.copy(alpha = 0.8f) else com.example.ui.theme.LenoBlack
                             )
                         }
@@ -2238,7 +2254,7 @@ private fun ClassMembersTab(
                             Text(
                                 text = "Leno ID: ${classmate.third}",
                                 fontSize = 10.sp,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = com.example.ui.theme.LenoMonoFont,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -2285,14 +2301,14 @@ private fun ClassMembersTab(
                             IconButton(
                                 onClick = { onPromptRemoveStudent(classmate.first, classmate.second) },
                                 modifier = Modifier
-                                    .size(30.dp)
-                                    .background(Color(0xFFFEE2E2), CircleShape)
+                                    .size(36.dp)
+                                    .background(MaterialTheme.colorScheme.errorContainer, CircleShape)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.DeleteOutline,
                                     contentDescription = "Remove student",
-                                    tint = Color(0xFFDC2626),
-                                    modifier = Modifier.size(16.dp)
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -2409,7 +2425,7 @@ private fun ClassAboutTab(
                                     classCode,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = com.example.ui.theme.LenoMonoFont,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
@@ -2441,7 +2457,7 @@ private fun ClassAboutTab(
                                     classItem.instructorLinoId,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = com.example.ui.theme.LenoMonoFont,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }

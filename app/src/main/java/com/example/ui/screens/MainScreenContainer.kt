@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -20,7 +21,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -75,7 +80,25 @@ fun MainScreenContainer(
     onNavigateToProtectAccount: () -> Unit = {}
 ) {
     var currentTabRoute by remember { mutableStateOf(Screen.ChatsTab.route) }
+    var previousTabRoute by remember { mutableStateOf(Screen.ChatsTab.route) }
     var showAdminPortal by remember { mutableStateOf(false) }
+
+    val navigateToSecondary: (String) -> Unit = { targetRoute ->
+        if (currentTabRoute != targetRoute) {
+            if (currentTabRoute != Screen.NotificationsTab.route && currentTabRoute != Screen.SettingsTab.route) {
+                previousTabRoute = currentTabRoute
+            }
+            currentTabRoute = targetRoute
+        }
+    }
+
+    BackHandler(enabled = currentTabRoute != Screen.ChatsTab.route) {
+        if (currentTabRoute == Screen.NotificationsTab.route || currentTabRoute == Screen.SettingsTab.route) {
+            currentTabRoute = previousTabRoute
+        } else {
+            currentTabRoute = Screen.ChatsTab.route
+        }
+    }
 
     val currentUser by viewModel.currentUser.collectAsState()
     val userSettings by viewModel.userSettings.collectAsState()
@@ -102,6 +125,8 @@ fun MainScreenContainer(
         }
     }
 
+    val totalAlertCount = unreadNotifCount + pendingReqs.size
+
     val contentComposable: @Composable () -> Unit = {
         Crossfade(targetState = currentTabRoute, label = "TabTransition") { route ->
             when (route) {
@@ -109,14 +134,16 @@ fun MainScreenContainer(
                     viewModel = viewModel,
                     onOpenChat = onOpenChat,
                     onOpenProfile = onOpenProfile,
-                    onNavigateToDiscover = { currentTabRoute = Screen.ContactsTab.route }
+                    onNavigateToDiscover = { currentTabRoute = Screen.ContactsTab.route },
+                    onOpenNotifications = { navigateToSecondary(Screen.NotificationsTab.route) },
+                    onOpenSettings = { navigateToSecondary(Screen.SettingsTab.route) }
                 )
                 Screen.ContactsTab.route -> DiscoverScreen(
                     viewModel = viewModel,
                     onOpenChat = onOpenChat,
                     onOpenProfile = onOpenProfile
                 )
-                Screen.ClassTab.route, Screen.CallsTab.route -> ClassScreen(
+                Screen.ClassTab.route -> ClassScreen(
                     viewModel = viewModel,
                     onOpenChat = onOpenChat,
                     onOpenSupportChat = onOpenSupportChat
@@ -126,18 +153,22 @@ fun MainScreenContainer(
                     onNavigateToProtectAccount = onNavigateToProtectAccount,
                     onLogout = onLogout,
                     onOpenChat = onOpenChat,
-                    onOpenSupportChat = onOpenSupportChat
+                    onOpenSupportChat = onOpenSupportChat,
+                    onOpenSettings = { navigateToSecondary(Screen.SettingsTab.route) },
+                    onOpenNotifications = { navigateToSecondary(Screen.NotificationsTab.route) }
                 )
                 Screen.NotificationsTab.route -> NotificationsScreen(
                     viewModel = viewModel,
-                    onOpenChat = onOpenChat
+                    onOpenChat = onOpenChat,
+                    onBack = { currentTabRoute = previousTabRoute }
                 )
                 Screen.SettingsTab.route -> SettingsScreen(
                     viewModel = viewModel,
                     onLogoutSuccess = onLogout,
                     onNavigateToProtectAccount = onNavigateToProtectAccount,
                     onOpenChat = onOpenChat,
-                    onOpenSupportChat = onOpenSupportChat
+                    onOpenSupportChat = onOpenSupportChat,
+                    onBack = { currentTabRoute = previousTabRoute }
                 )
             }
         }
@@ -226,6 +257,66 @@ fun MainScreenContainer(
                 }
 
                 Spacer(modifier = Modifier.weight(1f))
+                val alertsSelected = currentTabRoute == Screen.NotificationsTab.route
+                NavigationRailItem(
+                    selected = alertsSelected,
+                    onClick = { navigateToSecondary(Screen.NotificationsTab.route) },
+                    colors = NavigationRailItemDefaults.colors(
+                        selectedIconColor = navSelectedColor,
+                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                        indicatorColor = navIndicatorColor,
+                        unselectedIconColor = navUnselectedColor,
+                        unselectedTextColor = navUnselectedColor
+                    ),
+                    icon = {
+                        Box {
+                            Icon(
+                                imageVector = if (alertsSelected) Icons.Filled.Notifications else Icons.Outlined.Notifications,
+                                contentDescription = "Alerts"
+                            )
+                            if (totalAlertCount > 0) {
+                                Badge(
+                                    containerColor = LenoNotificationBadge,
+                                    contentColor = LenoNotificationBadgeText
+                                ) { Text(if (totalAlertCount > 99) "99+" else totalAlertCount.toString()) }
+                            }
+                        }
+                    },
+                    label = {
+                        Text(
+                            text = "Alerts",
+                            fontWeight = if (alertsSelected) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1
+                        )
+                    },
+                    modifier = Modifier.testTag("rail_notifications_btn")
+                )
+                val settingsSelected = currentTabRoute == Screen.SettingsTab.route
+                NavigationRailItem(
+                    selected = settingsSelected,
+                    onClick = { navigateToSecondary(Screen.SettingsTab.route) },
+                    colors = NavigationRailItemDefaults.colors(
+                        selectedIconColor = navSelectedColor,
+                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                        indicatorColor = navIndicatorColor,
+                        unselectedIconColor = navUnselectedColor,
+                        unselectedTextColor = navUnselectedColor
+                    ),
+                    icon = {
+                        Icon(
+                            imageVector = if (settingsSelected) Icons.Filled.Settings else Icons.Outlined.Settings,
+                            contentDescription = "Settings"
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = "Settings",
+                            fontWeight = if (settingsSelected) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1
+                        )
+                    },
+                    modifier = Modifier.testTag("rail_settings_btn")
+                )
                 IconButton(
                     onClick = { viewModel.toggleLightDarkTheme(isDarkTheme) },
                     modifier = Modifier

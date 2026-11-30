@@ -172,7 +172,7 @@ fun CollapsibleCurriculumSectionCard(
                                     text = "M${section.sectionIndex}",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = moduleBadgeContent
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
@@ -366,7 +366,7 @@ private fun CurriculumLessonRow(
                         text = "${lesson.orderIndex}",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = activeTint
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
@@ -514,7 +514,7 @@ private fun CurriculumLessonRow(
                             text = "Done ✓",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            color = doneTint,
+                            color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }

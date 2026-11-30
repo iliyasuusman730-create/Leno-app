@@ -64,6 +64,20 @@ service cloud.firestore {
         (!('text' in data) || (data.text is string && data.text.size() <= 10000));
     }
 
+    function isValidMessageUpdate(reqData, resData) {
+      return isAdmin() || (
+        reqData.senderId == resData.senderId &&
+        reqData.receiverId == resData.receiverId &&
+        (!('text' in reqData) || (reqData.text is string && reqData.text.size() <= 10000)) &&
+        (
+          (resData.senderId == request.auth.uid &&
+           reqData.diff(resData).affectedKeys().hasOnly(['text', 'editedAt', 'read', 'status', 'reaction'])) ||
+          (resData.receiverId == request.auth.uid &&
+           reqData.diff(resData).affectedKeys().hasOnly(['read', 'status', 'reaction']))
+        )
+      );
+    }
+
     function isValidReceipt(data) {
       return data.messageId is string &&
         data.status in ["SENT", "DELIVERED", "READ"] &&
@@ -135,7 +149,11 @@ service cloud.firestore {
 
       match /sent_receipts/{messageId} {
         allow read, delete: if isOwner(userId) || isAdmin();
-        allow create, update: if isAuthenticated() && isValidReceipt(request.resource.data);
+        allow create, update: if isAuthenticated() && isValidReceipt(request.resource.data) && (
+          isOwner(userId) ||
+          isAdmin() ||
+          ('readerId' in request.resource.data && request.resource.data.readerId == request.auth.uid)
+        );
       }
 
       match /friend_requests/{requestId} {
@@ -147,7 +165,7 @@ service cloud.firestore {
       match /notifications/{notificationId} {
         allow read, update, delete: if isOwner(userId) || isAdmin();
         allow create: if isAuthenticated() &&
-          (isOwner(userId) || isAdmin() || request.resource.data.userId == userId);
+          (isOwner(userId) || isAdmin() || request.resource.data.senderId == request.auth.uid);
       }
 
       match /lesson_progress/{classId} {
@@ -219,7 +237,11 @@ service cloud.firestore {
         resource.data.instructorUserId == request.auth.uid ||
         isAdmin() ||
         (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['enrolledStudentsCount', 'updatedAt']) &&
-         request.resource.data.instructorUserId == resource.data.instructorUserId)
+         request.resource.data.instructorUserId == resource.data.instructorUserId &&
+         request.resource.data.enrolledStudentsCount is int &&
+         request.resource.data.enrolledStudentsCount >= 0 &&
+         (request.resource.data.enrolledStudentsCount == resource.data.enrolledStudentsCount + 1 ||
+          request.resource.data.enrolledStudentsCount == resource.data.enrolledStudentsCount - 1))
       );
       allow delete: if isAuthenticated() &&
         (resource.data.instructorUserId == request.auth.uid || isAdmin());
@@ -308,9 +330,7 @@ service cloud.firestore {
           isValidMessage(request.resource.data) &&
           (request.resource.data.senderId == request.auth.uid || isAdmin());
         allow update: if isAuthenticated() &&
-          (resource.data.senderId == request.auth.uid ||
-           resource.data.receiverId == request.auth.uid ||
-           isAdmin());
+          isValidMessageUpdate(request.resource.data, resource.data);
         allow delete: if isAuthenticated() &&
           (resource.data.senderId == request.auth.uid || isAdmin());
       }
@@ -333,9 +353,7 @@ service cloud.firestore {
           isValidMessage(request.resource.data) &&
           (request.resource.data.senderId == request.auth.uid || isAdmin());
         allow update: if isAuthenticated() &&
-          (resource.data.senderId == request.auth.uid ||
-           resource.data.receiverId == request.auth.uid ||
-           isAdmin());
+          isValidMessageUpdate(request.resource.data, resource.data);
         allow delete: if isAuthenticated() &&
           (resource.data.senderId == request.auth.uid || isAdmin());
       }
@@ -350,9 +368,7 @@ service cloud.firestore {
         isValidMessage(request.resource.data) &&
         (request.resource.data.senderId == request.auth.uid || isAdmin());
       allow update: if isAuthenticated() &&
-        (resource.data.senderId == request.auth.uid ||
-         resource.data.receiverId == request.auth.uid ||
-         isAdmin());
+        isValidMessageUpdate(request.resource.data, resource.data);
       allow delete: if isAuthenticated() &&
         (resource.data.senderId == request.auth.uid || isAdmin());
     }

@@ -227,14 +227,14 @@ fun AdminTeacherApplicationsDialog(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(
                             shape = CircleShape,
-                            color = LenoPrimaryVeryLight,
+                            color = MaterialTheme.colorScheme.primaryContainer,
                             modifier = Modifier.size(44.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.AdminPanelSettings,
                                     contentDescription = null,
-                                    tint = LenoPrimary,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(26.dp)
                                 )
                             }
@@ -282,8 +282,8 @@ fun AdminTeacherApplicationsDialog(
                 // Live Firestore Connection Banner
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = LenoPrimaryVeryLight,
-                    border = BorderStroke(1.dp, LenoPrimaryLight),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, LenoPrimary.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -305,13 +305,13 @@ fun AdminTeacherApplicationsDialog(
                                 text = "Live Firestore teacher applications sync",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF111111)
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         }
 
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = Color(0xFF10B981).copy(alpha = 0.15f)
+                            color = LenoPrimary.copy(alpha = 0.18f)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -320,7 +320,7 @@ fun AdminTeacherApplicationsDialog(
                                 Icon(
                                     imageVector = Icons.Default.CloudDone,
                                     contentDescription = null,
-                                    tint = Color(0xFF047857),
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(12.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -328,7 +328,7 @@ fun AdminTeacherApplicationsDialog(
                                     text = "Firestore Live",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF111111)
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                             }
                         }
@@ -1112,13 +1112,13 @@ private fun MetricCard(
                 text = count.toString(),
                 fontSize = 20.sp,
                 fontWeight = FontWeight.ExtraBold,
-                color = color
+                color = MaterialTheme.colorScheme.onSurface
             )
             Text(
                 text = title,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = color
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -1153,14 +1153,14 @@ private fun ApplicationCard(
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     Surface(
                         shape = CircleShape,
-                        color = LenoPrimaryVeryLight,
+                        color = MaterialTheme.colorScheme.primaryContainer,
                         modifier = Modifier.size(40.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Default.Person,
                                 contentDescription = null,
-                                tint = LenoPrimary,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(24.dp)
                             )
                         }
@@ -1209,7 +1209,7 @@ private fun ApplicationCard(
             // Subject and Teaching Level banner
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = LenoPrimaryVeryLight,
+                color = MaterialTheme.colorScheme.primaryContainer,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -1221,7 +1221,7 @@ private fun ApplicationCard(
                         Icon(
                             imageVector = Icons.Default.School,
                             contentDescription = null,
-                            tint = LenoPrimaryDark,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
@@ -1229,14 +1229,14 @@ private fun ApplicationCard(
                             text = "Subject: ${application.effectiveSubject}",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF111111)
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     }
 
                     Text(
                         text = application.teachingLevel,
                         fontSize = 11.sp,
-                        color = Color(0xFF111111)
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
             }
@@ -1363,10 +1363,11 @@ private fun ApplicationCard(
 
 @Composable
 private fun StatusBadge(status: String) {
+    val isDarkBadge = com.example.ui.theme.LocalLenoDarkTheme.current
     val (bgColor, textColor, label) = when (status.uppercase()) {
-        "APPROVED" -> Triple(Color(0xFFD1FAE5), Color(0xFF065F46), "APPROVED")
-        "REJECTED" -> Triple(Color(0xFFFEE2E2), Color(0xFF991B1B), "REJECTED")
-        else -> Triple(Color(0xFFFEF3C7), Color(0xFF92400E), "PENDING REVIEW")
+        "APPROVED" -> if (isDarkBadge) Triple(Color(0xFF064E3B), Color(0xFFA7F3D0), "APPROVED") else Triple(Color(0xFFD1FAE5), Color(0xFF065F46), "APPROVED")
+        "REJECTED" -> if (isDarkBadge) Triple(Color(0xFF7F1D1D), Color(0xFFFECACA), "REJECTED") else Triple(Color(0xFFFEE2E2), Color(0xFF991B1B), "REJECTED")
+        else -> if (isDarkBadge) Triple(Color(0xFF452408), Color(0xFFFDE68A), "PENDING REVIEW") else Triple(Color(0xFFFEF3C7), Color(0xFF92400E), "PENDING REVIEW")
     }
 
     Surface(
@@ -1458,11 +1459,11 @@ private fun UserAdminCard(
                     if (user.isRestricted) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFFFEE2E2)
+                            color = MaterialTheme.colorScheme.errorContainer
                         ) {
                             Text(
                                 text = "RESTRICTED",
-                                color = Color(0xFFDC2626),
+                                color = MaterialTheme.colorScheme.onErrorContainer,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 10.sp,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
@@ -1472,11 +1473,11 @@ private fun UserAdminCard(
                     }
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = if (isTeacher) Color(0xFFD1FAE5) else MaterialTheme.colorScheme.surfaceVariant
+                        color = if (isTeacher) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
                     ) {
                         Text(
                             text = if (isTeacher) "TEACHER" else "USER",
-                            color = if (isTeacher) Color(0xFF111111) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (isTeacher) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 10.sp,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -1887,10 +1888,10 @@ private fun OwnerActivitiesOverview(
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(LenoPrimaryVeryLight),
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.Person, contentDescription = null, tint = LenoPrimary, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(20.dp))
                             }
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
@@ -1903,13 +1904,13 @@ private fun OwnerActivitiesOverview(
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Surface(
                                         shape = RoundedCornerShape(4.dp),
-                                        color = Color(0xFFD1FAE5)
+                                        color = MaterialTheme.colorScheme.primaryContainer
                                     ) {
                                         Text(
                                             text = teacher.subject,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF111111),
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
                                     }
@@ -2082,7 +2083,7 @@ private fun OfficialLenoBroadcastStudio(
                             text = "Official Leno Broadcast Studio",
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
-                            color = LenoOfficialBadge
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = "Publish updates & gallery media as @leno to all members",
@@ -2272,14 +2273,14 @@ private fun SupportInboxView(
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = LenoPrimaryVeryLight,
+                        color = MaterialTheme.colorScheme.primaryContainer,
                         modifier = Modifier.size(56.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Default.CheckCircle,
                                 contentDescription = null,
-                                tint = LenoPrimary,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(28.dp)
                             )
                         }

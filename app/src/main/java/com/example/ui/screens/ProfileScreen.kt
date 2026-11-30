@@ -35,7 +35,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AlternateEmail
@@ -50,12 +49,13 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.HeadsetMic
-import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
@@ -116,8 +116,11 @@ import com.example.ui.components.CreateClassDialog
 import com.example.ui.components.LenoAvatar
 import com.example.ui.components.LenoSectionCard
 import com.example.ui.components.TeacherApplicationDialog
+import com.example.ui.components.lenoAvatarPresets
+import com.example.ui.theme.LenoMonoFont
 import com.example.ui.theme.LenoPrimary
 import com.example.ui.theme.LenoPrimaryDark
+import com.example.ui.theme.LocalLenoDarkTheme
 import com.example.ui.theme.OnlineGreen
 import com.example.util.LessonProgressManager
 import com.example.viewmodel.LenoViewModel
@@ -130,10 +133,15 @@ fun ProfileScreen(
     onNavigateToProtectAccount: () -> Unit = {},
     onLogout: () -> Unit = {},
     onOpenChat: (String) -> Unit = {},
-    onOpenSupportChat: (String) -> Unit = onOpenChat
+    onOpenSupportChat: (String) -> Unit = onOpenChat,
+    onOpenSettings: () -> Unit = {},
+    onOpenNotifications: () -> Unit = {}
 ) {
     val currentUser by viewModel.currentUser.collectAsState()
     val isFetchingUsers by viewModel.isFetchingUserData.collectAsState()
+    val unreadNotificationCount by viewModel.unreadNotificationCount.collectAsState()
+    val pendingRequests by viewModel.pendingRequests.collectAsState()
+    val totalAlertBadgeCount = unreadNotificationCount + pendingRequests.size
     val scrollState = rememberScrollState()
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -159,8 +167,6 @@ fun ProfileScreen(
     var showContactSupportDialog by remember { mutableStateOf(false) }
     var manageClassesExpanded by remember { mutableStateOf(false) }
     var selectedClassForDetail by remember { mutableStateOf<ClassEntity?>(null) }
-    var showBankSettlementDialog by remember { mutableStateOf(false) }
-    var showPayoutDialog by remember { mutableStateOf(false) }
 
     val user = currentUser
     val existingUserApp = teacherApplications.firstOrNull { it.userId == currentUser?.userId }
@@ -274,6 +280,7 @@ fun ProfileScreen(
     }
 
     val isSmallScreenProfile = com.example.util.isSmallScreen()
+    val isDark = LocalLenoDarkTheme.current
 
     val studyStreak = remember(user?.userId, enrolledClasses.size) {
         if (user?.userId.isNullOrBlank()) 0
@@ -330,59 +337,96 @@ fun ProfileScreen(
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(horizontal = 12.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.28f),
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            if (isFetchingUsers) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier
-                                            .size(18.dp)
-                                            .testTag("profile_fetching_indicator"),
-                                        strokeWidth = 2.dp,
-                                        color = Color.White
-                                    )
-                                }
-                            } else {
-                                IconButton(
-                                    onClick = { viewModel.refreshUserData() },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .testTag("profile_refresh_button")
+                        if (isFetchingUsers) {
+                            Box(
+                                modifier = Modifier.size(48.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.28f),
+                                    modifier = Modifier.size(38.dp)
                                 ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .testTag("profile_fetching_indicator"),
+                                            strokeWidth = 2.dp,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            IconButton(
+                                onClick = { viewModel.refreshUserData() },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("profile_refresh_button")
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.28f),
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Default.Refresh,
+                                            contentDescription = "Refresh Profile",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { showEditDialog = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("profile_edit_button")
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.28f),
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        Icons.Default.Refresh,
-                                        contentDescription = "Refresh Profile",
+                                        Icons.Default.Edit,
+                                        contentDescription = "Edit Profile",
                                         tint = Color.White,
-                                        modifier = Modifier.size(19.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
                         }
 
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.28f),
-                            modifier = Modifier.size(40.dp)
+                        IconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("profile_top_settings_button")
                         ) {
-                            IconButton(
-                                onClick = { showEditDialog = true },
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .testTag("profile_edit_button")
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.28f),
+                                modifier = Modifier.size(38.dp)
                             ) {
-                                Icon(
-                                    Icons.Default.Edit,
-                                    contentDescription = "Edit Profile",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Default.Settings,
+                                        contentDescription = "App Settings",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -779,13 +823,13 @@ fun ProfileScreen(
                                 modifier = Modifier
                                     .size(42.dp)
                                     .clip(CircleShape)
-                                    .background(com.example.ui.theme.LenoPrimaryVeryLight),
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.AdminPanelSettings,
                                     contentDescription = "Admin Portal",
-                                    tint = com.example.ui.theme.LenoPrimary,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(24.dp)
                                 )
                             }
@@ -800,13 +844,13 @@ fun ProfileScreen(
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
-                                        color = com.example.ui.theme.LenoPrimaryVeryLight
+                                        color = MaterialTheme.colorScheme.primaryContainer
                                     ) {
                                         Text(
                                             text = "App Owner",
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = com.example.ui.theme.LenoBlack,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
                                     }
@@ -835,13 +879,13 @@ fun ProfileScreen(
                         } else {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = com.example.ui.theme.LenoPrimaryVeryLight
+                                color = MaterialTheme.colorScheme.primaryContainer
                             ) {
                                 Text(
                                     text = "All Clear",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = com.example.ui.theme.LenoBlack,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
@@ -940,13 +984,13 @@ fun ProfileScreen(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFFEDE7F6)),
+                            .background(if (isDark) Color(0xFF3B1D5E) else Color(0xFFEDE7F6)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Star,
                             contentDescription = "Content Creator",
-                            tint = Color(0xFF7B1FA2),
+                            tint = if (isDark) Color(0xFFD8B4FE) else Color(0xFF7B1FA2),
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -1017,13 +1061,13 @@ fun ProfileScreen(
                                 modifier = Modifier
                                     .size(38.dp)
                                     .clip(CircleShape)
-                                    .background(com.example.ui.theme.LenoPrimaryLight),
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.School,
                                     contentDescription = "Teacher",
-                                    tint = com.example.ui.theme.LenoPrimaryDark,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -1118,7 +1162,7 @@ fun ProfileScreen(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = com.example.ui.theme.LenoPrimaryVeryLight,
+                            color = MaterialTheme.colorScheme.primaryContainer,
                             modifier = Modifier.weight(1f)
                         ) {
                             Column(
@@ -1129,20 +1173,20 @@ fun ProfileScreen(
                                     text = createdClasses.size.toString(),
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = com.example.ui.theme.LenoBlack
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                                 Text(
                                     text = "Classes",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                                 )
                             }
                         }
 
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = com.example.ui.theme.LenoPrimaryVeryLight,
+                            color = MaterialTheme.colorScheme.primaryContainer,
                             modifier = Modifier.weight(1f)
                         ) {
                             Column(
@@ -1154,20 +1198,20 @@ fun ProfileScreen(
                                     text = totalStudents.toString(),
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = com.example.ui.theme.LenoBlack
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                                 Text(
                                     text = "Students",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                                 )
                             }
                         }
 
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = com.example.ui.theme.LenoPrimaryVeryLight,
+                            color = MaterialTheme.colorScheme.primaryContainer,
                             modifier = Modifier.weight(1f)
                         ) {
                             Column(
@@ -1178,178 +1222,14 @@ fun ProfileScreen(
                                     text = "Active",
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = com.example.ui.theme.LenoBlack
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                                 Text(
                                     text = "Status",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                                 )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    // Real-time Settlement & Bank Account Card
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, com.example.ui.theme.LenoPrimaryLight)
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Default.AccountBalance,
-                                        contentDescription = null,
-                                        tint = com.example.ui.theme.LenoPrimaryDark,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Settlement & Payouts",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = com.example.ui.theme.LenoPrimaryLight
-                                ) {
-                                    Text(
-                                        text = "100% Student Fee Payout",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = com.example.ui.theme.LenoBlack,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column {
-                                    Text(
-                                        text = "Available Balance",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = "₦" + String.format("%,.2f", userTeacherRole?.availableBalance ?: 0.0),
-                                        fontSize = 19.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(
-                                        text = "Total Earned",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = "₦" + String.format("%,.2f", userTeacherRole?.totalEarnings ?: 0.0),
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            // Settlement Account status
-                            val hasBank = !userTeacherRole?.accountNumber.isNullOrBlank()
-                            if (hasBank) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(MaterialTheme.colorScheme.surface)
-                                        .padding(10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "${userTeacherRole?.bankName} • ${userTeacherRole?.accountNumber}",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = userTeacherRole?.accountName ?: "",
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    TextButton(
-                                        onClick = { showBankSettlementDialog = true },
-                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                    ) {
-                                        Text("Edit Bank", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                                    }
-                                }
-                            } else {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = Color(0xFFFFF3E0),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(10.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Link bank account to receive 100% student enrollment fees",
-                                            fontSize = 11.sp,
-                                            color = Color(0xFFE65100),
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Button(
-                                            onClick = { showBankSettlementDialog = true },
-                                            shape = RoundedCornerShape(8.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE65100)),
-                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                        ) {
-                                            Text("Link Bank", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                        }
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            // Request Payout Button
-                            Button(
-                                onClick = {
-                                    if (!hasBank) {
-                                        showBankSettlementDialog = true
-                                    } else {
-                                        showPayoutDialog = true
-                                    }
-                                },
-                                enabled = (userTeacherRole?.availableBalance ?: 0.0) > 0.0,
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = com.example.ui.theme.LenoPrimary),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Withdraw to Bank (Payout)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -1442,7 +1322,7 @@ fun ProfileScreen(
                                                         Toast.makeText(context, "Class deleted", Toast.LENGTH_SHORT).show()
                                                     }
                                                 },
-                                                modifier = Modifier.size(32.dp)
+                                                modifier = Modifier.size(48.dp)
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Default.Delete,
@@ -1476,13 +1356,13 @@ fun ProfileScreen(
                             modifier = Modifier
                                 .size(42.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFFFFF3E0)),
+                                .background(if (isDark) Color(0xFF452408) else Color(0xFFFFF3E0)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.School,
                                 contentDescription = "Pending",
-                                tint = Color(0xFFE65100),
+                                tint = if (isDark) Color(0xFFFBBF24) else Color(0xFFE65100),
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -1584,13 +1464,13 @@ fun ProfileScreen(
                             modifier = Modifier
                                 .size(42.dp)
                                 .clip(CircleShape)
-                                .background(com.example.ui.theme.LenoPrimaryLight),
+                                .background(MaterialTheme.colorScheme.primaryContainer),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.School,
                                 contentDescription = "Become a Teacher",
-                                tint = com.example.ui.theme.LenoPrimaryDark,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -1645,7 +1525,7 @@ fun ProfileScreen(
                             val isAnotherTeacher = isTeacherAccount && !isOwner && !(currentUser?.isAdmin == true)
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = com.example.ui.theme.LenoPrimaryVeryLight,
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
@@ -1686,7 +1566,7 @@ fun ProfileScreen(
                                         shape = RoundedCornerShape(10.dp),
                                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                                     ) {
-                                        Text("Go to Class", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF111111))
+                                        Text("Go to Class", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                                     }
                                 }
                             }
@@ -1708,11 +1588,11 @@ fun ProfileScreen(
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = com.example.ui.theme.LenoPrimaryVeryLight,
+                        color = MaterialTheme.colorScheme.primaryContainer,
                         modifier = Modifier.size(46.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.School, contentDescription = null, tint = com.example.ui.theme.LenoPrimaryDark, modifier = Modifier.size(24.dp))
+                            Icon(Icons.Default.School, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(24.dp))
                         }
                     }
                     Spacer(modifier = Modifier.height(10.dp))
@@ -1767,6 +1647,127 @@ fun ProfileScreen(
         Spacer(modifier = Modifier.height(20.dp))
 
         Text(
+            text = "PREFERENCES & ALERTS",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp
+            ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp, bottom = 8.dp)
+        )
+
+        LenoSectionCard {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenNotifications() }
+                    .padding(16.dp)
+                    .testTag("profile_notifications_card"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Notifications,
+                        contentDescription = "Notifications & Alerts",
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(14.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Notifications & Alerts",
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.5.sp),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (totalAlertBadgeCount > 0) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = com.example.ui.theme.LenoPrimary
+                            ) {
+                                Text(
+                                    text = "$totalAlertBadgeCount new",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "View pending connection requests, class updates, and system alerts.",
+                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenSettings() }
+                    .padding(16.dp)
+                    .testTag("profile_settings_card"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = "App Settings",
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(14.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "App Settings & Preferences",
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.5.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Theme mode, low-data saver, app security PIN, blocked users, and switch account.",
+                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        Text(
             text = "SECURITY & SUPPORT",
             style = MaterialTheme.typography.labelSmall.copy(
                 fontWeight = FontWeight.Bold,
@@ -1789,8 +1790,12 @@ fun ProfileScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val isProtected = user?.isAccountProtected == true
-                val statusColor = if (isProtected) com.example.ui.theme.LenoSuccess else com.example.ui.theme.LenoPrimary
-                val statusBgColor = if (isProtected) com.example.ui.theme.LenoSuccessBg else com.example.ui.theme.LenoPrimaryVeryLight
+                val statusColor = if (isProtected) com.example.ui.theme.LenoSuccess else MaterialTheme.colorScheme.onPrimaryContainer
+                val statusBgColor = if (isProtected) {
+                    if (isDark) Color(0xFF064E3B) else com.example.ui.theme.LenoSuccessBg
+                } else {
+                    MaterialTheme.colorScheme.primaryContainer
+                }
 
                 Box(
                     modifier = Modifier
@@ -1861,13 +1866,13 @@ fun ProfileScreen(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
-                        .background(com.example.ui.theme.LenoPrimaryVeryLight),
+                        .background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.HeadsetMic,
                         contentDescription = "Contact Support",
-                        tint = com.example.ui.theme.LenoPrimary,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -2178,11 +2183,16 @@ fun ProfileScreen(
                             avatarUrl = editAvatarUrl,
                             size = 56.dp,
                             isOfficial = false,
-                            contentDescription = "Selected Avatar"
+                            contentDescription = "Selected Avatar",
+                            username = editUsername
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (editAvatarUrl.isNotBlank()) "Photo selected" else "No custom photo set",
+                                text = when {
+                                    editAvatarUrl.startsWith("preset:") -> "Preset style selected"
+                                    editAvatarUrl.isNotBlank() -> "Photo selected"
+                                    else -> "No custom photo set"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -2192,6 +2202,47 @@ fun ProfileScreen(
                                     colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFDC2626))
                                 ) {
                                     Text("Remove Photo", fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    // Cross-device color avatar presets
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Or pick an avatar style",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            items(lenoAvatarPresets) { preset ->
+                                val isSelected = editAvatarUrl == preset.id
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .then(
+                                            if (isSelected) {
+                                                Modifier.border(2.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .clickable { editAvatarUrl = preset.id }
+                                        .padding(3.dp)
+                                        .testTag("avatar_preset_${preset.id}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    LenoAvatar(
+                                        avatarUrl = preset.id,
+                                        size = 42.dp,
+                                        isOfficial = false,
+                                        username = editUsername,
+                                        contentDescription = "${preset.label} Avatar"
+                                    )
                                 }
                             }
                         }
@@ -2412,225 +2463,6 @@ fun ProfileScreen(
             }
         )
     }
-
-    if (showBankSettlementDialog) {
-        var bankName by remember { mutableStateOf(userTeacherRole?.bankName?.ifBlank { "OPay" } ?: "OPay") }
-        var accountNumber by remember { mutableStateOf(userTeacherRole?.accountNumber ?: "") }
-        var accountName by remember { mutableStateOf(userTeacherRole?.accountName?.ifBlank { currentUser?.displayName ?: "" } ?: (currentUser?.displayName ?: "")) }
-        val nigerianBanks = listOf("OPay", "Kuda Bank", "PalmPay", "Moniepoint", "GTBank", "Zenith Bank", "Access Bank", "First Bank", "UBA")
-
-        AlertDialog(
-            onDismissRequest = { showBankSettlementDialog = false },
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.AccountBalance, contentDescription = null, tint = com.example.ui.theme.LenoPrimary)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Bank Settlement Account", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "100% of student enrollment fees for your classes will be credited directly to this Nigerian bank account.",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    Text("Popular Banks", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(nigerianBanks) { bank ->
-                            val isSelected = bankName.equals(bank, ignoreCase = true)
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (isSelected) com.example.ui.theme.LenoPrimary else com.example.ui.theme.LenoPrimaryVeryLight,
-                                border = androidx.compose.foundation.BorderStroke(1.dp, if (isSelected) com.example.ui.theme.LenoPrimary else com.example.ui.theme.LenoPrimaryLight),
-                                modifier = Modifier.clickable { bankName = bank }
-                            ) {
-                                Text(
-                                    text = bank,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSelected) Color.White else com.example.ui.theme.LenoBlack,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = bankName,
-                        onValueChange = { bankName = it },
-                        label = { Text("Bank Name") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    OutlinedTextField(
-                        value = accountNumber,
-                        onValueChange = { if (it.length <= 10 && it.all { ch -> ch.isDigit() }) accountNumber = it },
-                        label = { Text("10-Digit Account Number (NUBAN)") },
-                        supportingText = { Text("${accountNumber.length}/10 digits") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    OutlinedTextField(
-                        value = accountName,
-                        onValueChange = { accountName = it },
-                        label = { Text("Account Name") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.updateBankSettlementAccount(bankName, accountNumber, accountName) { success, msg ->
-                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            if (success) {
-                                showBankSettlementDialog = false
-                            }
-                        }
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = com.example.ui.theme.LenoPrimary),
-                    enabled = bankName.isNotBlank() && accountNumber.length == 10 && accountName.isNotBlank()
-                ) {
-                    Text("Save Account", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showBankSettlementDialog = false }) {
-                    Text("Cancel", color = MaterialTheme.colorScheme.onSurface)
-                }
-            }
-        )
-    }
-
-    if (showPayoutDialog) {
-        val available = userTeacherRole?.availableBalance ?: 0.0
-        var payoutAmountText by remember { mutableStateOf(if (available > 0) String.format("%.0f", available) else "0") }
-        var isSubmitting by remember { mutableStateOf(false) }
-
-        AlertDialog(
-            onDismissRequest = { if (!isSubmitting) showPayoutDialog = false },
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Payments, contentDescription = null, tint = com.example.ui.theme.LenoPrimary)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Request Payout Transfer", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Transfer your earnings directly to your linked settlement bank account in real time.",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = com.example.ui.theme.LenoPrimaryVeryLight,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Text("Destination Bank Account:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(
-                                text = "${userTeacherRole?.bankName} • ${userTeacherRole?.accountNumber}",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = userTeacherRole?.accountName ?: "",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Available Balance:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            text = "₦" + String.format("%,.2f", available),
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = payoutAmountText,
-                        onValueChange = { payoutAmountText = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                        label = { Text("Payout Amount (₦)") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    // Quick percentage chips
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(0.25 to "25%", 0.50 to "50%", 1.0 to "100%").forEach { (fraction, label) ->
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable {
-                                        val calc = (available * fraction)
-                                        payoutAmountText = String.format("%.0f", calc)
-                                    }
-                            ) {
-                                Text(
-                                    text = label,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                    modifier = Modifier.padding(vertical = 6.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                val amt = payoutAmountText.toDoubleOrNull() ?: 0.0
-                Button(
-                    onClick = {
-                        isSubmitting = true
-                        viewModel.requestTeacherPayout(amt) { success, msg ->
-                            isSubmitting = false
-                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                            if (success) {
-                                showPayoutDialog = false
-                            }
-                        }
-                    },
-                    enabled = !isSubmitting && amt > 0.0 && amt <= available,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = com.example.ui.theme.LenoPrimary)
-                ) {
-                    if (isSubmitting) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-                        Spacer(modifier = Modifier.width(6.dp))
-                    }
-                    Text("Confirm Transfer", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showPayoutDialog = false },
-                    enabled = !isSubmitting
-                ) {
-                    Text("Cancel", color = MaterialTheme.colorScheme.onSurface)
-                }
-            }
-        )
-    }
 }
 
 @Composable
@@ -2659,7 +2491,7 @@ fun ProfileInfoRow(
         if (onCopy != null) {
             IconButton(
                 onClick = onCopy,
-                modifier = Modifier.size(32.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     Icons.Default.ContentCopy,

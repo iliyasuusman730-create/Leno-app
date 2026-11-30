@@ -92,13 +92,13 @@ fun EnterClassCodeDialog(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(LenoPrimaryVeryLight),
+                        .background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.QrCode,
                         contentDescription = null,
-                        tint = LenoPrimaryDark,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -140,9 +140,9 @@ fun EnterClassCodeDialog(
                     placeholder = {
                         Text(
                             text = "e.g. LEN-84920A",
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = com.example.ui.theme.LenoMonoFont,
                             fontSize = 15.sp,
-                            color = Color.Gray
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     },
                     leadingIcon = {
@@ -183,8 +183,8 @@ fun EnterClassCodeDialog(
                     if (found != null) {
                         Card(
                             shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color(0xFFF0FDF4)),
-                            border = BorderStroke(1.5.dp, Color(0xFF86EFAC)),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+                            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
@@ -195,13 +195,13 @@ fun EnterClassCodeDialog(
                                 ) {
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
-                                        color = LenoPrimaryVeryLight
+                                        color = MaterialTheme.colorScheme.surface
                                     ) {
                                         Text(
                                             text = found.subject,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = LenoPrimaryDark,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
                                     }
@@ -209,9 +209,9 @@ fun EnterClassCodeDialog(
                                     Text(
                                         text = LessonProgressManager.formatClassCode(found.classId),
                                         fontSize = 11.sp,
-                                        fontFamily = FontFamily.Monospace,
+                                        fontFamily = com.example.ui.theme.LenoMonoFont,
                                         fontWeight = FontWeight.Bold,
-                                        color = LenoPrimaryDark
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
 
@@ -221,13 +221,13 @@ fun EnterClassCodeDialog(
                                     text = found.title,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 15.sp,
-                                    color = Color(0xFF14532D)
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
 
                                 Text(
                                     text = "Instructor: ${found.instructorName} (${found.instructorLinoId})",
                                     fontSize = 11.sp,
-                                    color = Color(0xFF15803D)
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
 
                                 Spacer(modifier = Modifier.height(10.dp))
@@ -237,7 +237,7 @@ fun EnterClassCodeDialog(
                                         onJoinClass(found)
                                         onDismiss()
                                     },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A)),
+                                    colors = ButtonDefaults.buttonColors(containerColor = LenoPrimary),
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -245,21 +245,21 @@ fun EnterClassCodeDialog(
                                 ) {
                                     Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Join This Class 🎉", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Text("Join This Class 🎉", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
                                 }
                             }
                         }
                     } else {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = Color(0xFFFEF2F2),
-                            border = BorderStroke(1.dp, Color(0xFFFECACA)),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "❌ No class found for code '$codeInput'. Please check the code with your teacher and try again.",
+                                text = "No class found for code '$codeInput'. Please check the code with your teacher and try again.",
                                 fontSize = 12.sp,
-                                color = Color(0xFF991B1B),
+                                color = MaterialTheme.colorScheme.onErrorContainer,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.padding(10.dp)
                             )

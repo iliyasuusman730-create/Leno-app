@@ -90,7 +90,7 @@ fun OfficialTagChip(
             Text(
                 text = "Official System Account",
                 style = MaterialTheme.typography.labelSmall,
-                color = LenoOfficialBadge,
+                color = MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Bold
             )
         }

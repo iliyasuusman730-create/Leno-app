@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -45,14 +46,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isFinite
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.LenoMonoFont
 
 enum class KeyboardTab(val label: String) {
     ABC("English"),
@@ -80,11 +81,6 @@ fun LenoKeyboard(
     onEnter: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val configuration = LocalConfiguration.current
-    val screenHeight = configuration.screenHeightDp.dp
-    // Keyboard container: fixed height 42% of screen (not 60%), background #121212
-    val keyboardHeight = screenHeight * 0.42f
-
     var activeTab by remember { mutableStateOf(KeyboardTab.MATH) }
     var currentFormula by remember { mutableStateOf("∫ (x² + ½) dx = ") }
     var isShiftActive by remember { mutableStateOf(false) }
@@ -103,15 +99,22 @@ fun LenoKeyboard(
         }
     }
 
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(keyboardHeight)
-            .testTag("leno_custom_keyboard"),
-        color = Color(0xFF121212), // Background #121212
-        tonalElevation = 8.dp,
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF27272A))
-    ) {
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val keyboardHeight = if (maxHeight.isFinite && maxHeight > 0.dp) {
+            (maxHeight * 0.42f).coerceIn(240.dp, 340.dp)
+        } else {
+            (maxWidth * 0.78f).coerceIn(250.dp, 320.dp)
+        }
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(keyboardHeight)
+                .testTag("leno_custom_keyboard"),
+            color = Color(0xFF121212), // Background #121212
+            tonalElevation = 8.dp,
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF27272A))
+        ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // === FORMULA PREVIEW BAR: height 45px fixed, hidden for ABC ===
             val isFormulaBarVisible = activeTab != KeyboardTab.ABC
@@ -141,7 +144,7 @@ fun LenoKeyboard(
                         Text(
                             text = currentFormula,
                             fontSize = 13.sp,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LenoMonoFont,
                             fontWeight = FontWeight.Medium,
                             color = Color.White,
                             maxLines = 1,
@@ -417,6 +420,7 @@ fun LenoKeyboard(
                     }
                 }
             }
+        }
         }
     }
 }

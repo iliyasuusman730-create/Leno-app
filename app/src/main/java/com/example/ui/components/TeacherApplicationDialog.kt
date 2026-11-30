@@ -219,9 +219,10 @@ fun TeacherApplicationDialog(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
+                    val isDarkPending = com.example.ui.theme.LocalLenoDarkTheme.current
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFFFFF3E0),
+                        color = if (isDarkPending) Color(0xFF452408) else Color(0xFFFFF3E0),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -231,14 +232,14 @@ fun TeacherApplicationDialog(
                             Icon(
                                 imageVector = Icons.Default.Info,
                                 contentDescription = null,
-                                tint = Color(0xFFE65100),
+                                tint = if (isDarkPending) Color(0xFFFBBF24) else Color(0xFFE65100),
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "Teacher applications can only be submitted one time for one subject per teacher. Your application to teach $displayedSubject is currently under review by Leno administrators.",
                                 fontSize = 12.sp,
-                                color = Color(0xFF5D4037),
+                                color = if (isDarkPending) Color(0xFFFEF3C7) else Color(0xFF5D4037),
                                 lineHeight = 17.sp,
                                 fontWeight = FontWeight.Medium
                             )
@@ -563,7 +564,7 @@ fun TeacherApplicationDialog(
                         Text(
                             text = "Leno ID: $linoId",
                             fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = com.example.ui.theme.LenoMonoFont,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
@@ -580,8 +581,8 @@ fun TeacherApplicationDialog(
                 // STRICT RULE: ONE TIME APPLICATION & ONE TEACHER = ONE SUBJECT CALLOUT
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = LenoPrimaryVeryLight,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, LenoPrimaryLight),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, LenoPrimary.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -591,7 +592,7 @@ fun TeacherApplicationDialog(
                         Icon(
                             imageVector = Icons.Default.Info,
                             contentDescription = null,
-                            tint = LenoPrimaryDark,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -600,13 +601,13 @@ fun TeacherApplicationDialog(
                                 text = "Strict Policy: One Time • One Subject Per Teacher",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF111111)
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = "You can only apply one time. Choose the single subject you specialize in. Once submitted, your subject is locked and additional applications cannot be submitted.",
                                 fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
                                 lineHeight = 15.sp
                             )
                         }

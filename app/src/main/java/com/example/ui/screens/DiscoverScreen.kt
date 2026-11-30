@@ -96,16 +96,29 @@ fun DiscoverScreen(
     val chatPartnersList by viewModel.chatPartners.collectAsState()
     val allUsersList by viewModel.allUsers.collectAsState()
 
-    val displayList = remember(isSearching, searchResults, contactsList, chatPartnersList, allUsersList, myId) {
+    var backupPartnersState by remember { mutableStateOf<List<UserEntity>>(emptyList()) }
+    var backupAccountsState by remember { mutableStateOf<List<UserEntity>>(emptyList()) }
+    var backupMessagesState by remember { mutableStateOf<List<com.example.data.entity.MessageEntity>>(emptyList()) }
+
+    val displayList = remember(
+        isSearching,
+        searchResults,
+        contactsList,
+        chatPartnersList,
+        allUsersList,
+        backupPartnersState,
+        backupAccountsState,
+        backupMessagesState,
+        myId
+    ) {
         if (isSearching) {
             searchResults.filter { it.userId != myId }
         } else {
-            val backupPartners = viewModel.repository.messageBackupStore?.getAllChatPartnerProfiles().orEmpty()
+            val backupPartners = backupPartnersState
                 .filter { it.userId.isNotBlank() && it.userId != myId && !it.isCurrentUser }
-            val backupAccounts = viewModel.repository.accountBackupStore?.getAllAccounts().orEmpty()
+            val backupAccounts = backupAccountsState
                 .filter { it.userId.isNotBlank() && it.userId != myId && !it.isCurrentUser }
-            val allMessages = viewModel.repository.messageBackupStore?.getAllMessages().orEmpty()
-            val partnersFromMessages = allMessages
+            val partnersFromMessages = backupMessagesState
                 .filter { (it.senderId == myId || it.receiverId == myId) && it.senderId != it.receiverId }
                 .map { if (it.senderId == myId) it.receiverId else it.senderId }
                 .filter { it.isNotBlank() && it != myId && it != LenoRepository.OFFICIAL_LENO_ID }
@@ -138,7 +151,18 @@ fun DiscoverScreen(
 
     LaunchedEffect(myId) {
         viewModel.refreshUserData()
-        val msgPartnerIds = viewModel.repository.messageBackupStore?.getAllMessages().orEmpty()
+        val (loadedPartners, loadedAccounts, loadedMessages) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            Triple(
+                viewModel.repository.messageBackupStore?.getAllChatPartnerProfiles().orEmpty(),
+                viewModel.repository.accountBackupStore?.getAllAccounts().orEmpty(),
+                viewModel.repository.messageBackupStore?.getAllMessages().orEmpty()
+            )
+        }
+        backupPartnersState = loadedPartners
+        backupAccountsState = loadedAccounts
+        backupMessagesState = loadedMessages
+
+        val msgPartnerIds = loadedMessages
             .filter { (it.senderId == myId || it.receiverId == myId) && it.senderId != it.receiverId }
             .map { if (it.senderId == myId) it.receiverId else it.senderId }
             .filter { it.isNotBlank() && it != myId && it != LenoRepository.OFFICIAL_LENO_ID }

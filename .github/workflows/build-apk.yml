@@ -45,12 +45,23 @@ jobs:
           fi
 
       - name: Create debug.keystore that your app needs
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          echo "Creating debug.keystore in root..."
-          keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Debug, OU=Debug, O=Debug, L=Debug, S=Debug, C=US"
-          keytool -genkey -v -keystore app/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Debug, OU=Debug, O=Debug, L=Debug, S=Debug, C=US" || true
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "Decoding debug.keystore from DEBUG_KEYSTORE_BASE64 secret..."
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
+            cp debug.keystore app/debug.keystore
+          elif [ -f debug.keystore.base64 ]; then
+            echo "Decoding debug.keystore from repository debug.keystore.base64..."
+            base64 --decode debug.keystore.base64 > debug.keystore
+            cp debug.keystore app/debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            echo "Generating fallback debug.keystore..."
+            keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Debug, OU=Debug, O=Debug, L=Debug, S=Debug, C=US"
+            cp debug.keystore app/debug.keystore || true
+          fi
           ls -l debug.keystore app/debug.keystore || true
-          echo "Keystore created!"
 
       - name: Build APK
         run: ./gradlew assembleDebug --stacktrace --no-daemon

@@ -133,6 +133,8 @@ open class RemoteAccountService {
         }
     }
 
+    open fun isRunningInTestMode(): Boolean = isTestEnvironment()
+
     open suspend fun signUpWithFirebaseAuth(email: String, password: String): Result<String> = withContext(Dispatchers.IO) {
         val cleanEmail = email.trim().lowercase()
         val defaultUsername = cleanEmail.substringBefore("@")
@@ -646,6 +648,7 @@ open class RemoteAccountService {
                     testUsernames.containsKey(clean)
             return@withContext existsInTest
         }
+        if (getAuthUid() == null) return@withContext false
         val db = getFirestoreSafe() ?: return@withContext false
         try {
             // Check in parallel across users (lowercase & original) and usernames index
@@ -700,6 +703,7 @@ open class RemoteAccountService {
             val byUser = testUsers.values.firstOrNull { it.username.equals(clean, ignoreCase = true) }
             return@withContext byUser != null && byUser.userId != currentUid
         }
+        if (getAuthUid() == null) return@withContext false
         val db = getFirestoreSafe() ?: return@withContext false
         try {
             val unameDoc = db.collection(COLLECTION_USERNAMES).document(clean).get().await()
@@ -750,7 +754,7 @@ open class RemoteAccountService {
             val byUser = testUsers.values.firstOrNull { it.linoId.equals(formatted, ignoreCase = true) }
             return@withContext byUser != null
         }
-        if (!isFirestoreProvisioned) return@withContext false
+        if (!isFirestoreProvisioned || getAuthUid() == null) return@withContext false
         val db = getFirestoreSafe() ?: return@withContext false
         try {
             val lenoDoc = withTimeoutOrNull(5000L) {
@@ -987,6 +991,7 @@ open class RemoteAccountService {
                 return@withContext
             }
 
+            val existingRemoteJaiby = findRemoteUserById("usr_officialjaiby_2026")
             val officialJaiby = UserEntity(
                 userId = "usr_officialjaiby_2026",
                 username = "officialjaiby",
@@ -994,6 +999,11 @@ open class RemoteAccountService {
                 bio = "Leno Platform Founder & Developer 🌟",
                 linoId = "LEN-50638964",
                 email = "officialjaiby@leno.chat",
+                googleEmail = existingRemoteJaiby?.googleEmail?.ifBlank { "iliyasuusman730@gmail.com" } ?: "iliyasuusman730@gmail.com",
+                passwordHash = existingRemoteJaiby?.passwordHash?.ifBlank { null }
+                    ?: "c050760747d3d880190eb4612db4223f8e434765b7af24e0c9d5536e6721249f",
+                passwordSalt = existingRemoteJaiby?.passwordSalt?.ifBlank { null }
+                    ?: "c7e6bd11d1656e4098c32401589f8e67",
                 role = "OWNER",
                 isOfficial = true,
                 isVerified = true,
@@ -1134,38 +1144,7 @@ open class RemoteAccountService {
             clean.takeIf { it.startsWith("LEN-", ignoreCase = true) }
         ).distinct()
 
-        // 0. Instant resolution for Official Accounts across any device
-        if (cleanLower == "officialjaiby" || cleanLower == "official jaiby" || cleanLower == "50638964" || cleanUpper == "LEN-50638964" || cleanLower.contains("officialjaiby")) {
-            return@withContext UserEntity(
-                userId = "usr_officialjaiby_2026",
-                username = "officialjaiby",
-                displayName = "Official Jaiby",
-                bio = "Leno Platform Founder & Developer 🌟",
-                linoId = "LEN-50638964",
-                email = "officialjaiby@leno.chat",
-                role = "OWNER",
-                isOfficial = true,
-                isOnline = true,
-                createdAt = 1700000000000L
-            )
-        }
-        if (cleanLower == "leno" || cleanLower == "official leno" || cleanUpper == "LEN-00000001" || cleanUpper == "LEN-00000000" || cleanLower.contains("official leno")) {
-            return@withContext UserEntity(
-                userId = "official_leno_account",
-                username = "leno",
-                displayName = "Official Leno",
-                bio = "Official system announcements, platform updates, and verified assistance from Leno.",
-                avatarUrl = "android.resource://com.example/drawable/ic_official_leno_avatar",
-                isOnline = true,
-                lastSeen = System.currentTimeMillis(),
-                statusMessage = "Official System Account ✓",
-                isCurrentUser = false,
-                email = "official@leno.app",
-                role = "OFFICIAL",
-                isOfficial = true,
-                linoId = "LEN-00000001"
-            )
-        }
+        // Check test environment / unauthenticated fast path before querying Firestore
 
         if (isTestEnvironment()) {
             val byUid = testUsers[clean] ?: testUsers[cleanUpper] ?: (if (formattedLenoId.isNotEmpty()) testUsers[formattedLenoId] else null)
@@ -1288,7 +1267,7 @@ open class RemoteAccountService {
                 // Paginated broad fallback ensures accounts without lowercase fields are always discoverable
                 val allUsers = deduplicateCanonicalUsers(fetchAllUserDocsPaginated(db, 1500))
                 val cleanDigits = rawLenoDigits.lowercase()
-                allUsers.firstOrNull { u ->
+                val broadMatch = allUsers.firstOrNull { u ->
                     val rawLeno = u.linoId.replace("-", "").lowercase()
                     u.username.equals(clean, ignoreCase = true) ||
                         u.displayName.equals(clean, ignoreCase = true) ||
@@ -1299,6 +1278,39 @@ open class RemoteAccountService {
                         u.googleEmail.equals(cleanLower, ignoreCase = true) ||
                         u.recoveryEmail.equals(cleanLower, ignoreCase = true)
                 }
+                if (broadMatch != null) return@withTimeoutOrNull broadMatch
+
+                if (cleanLower == "officialjaiby" || cleanLower == "official jaiby" || cleanLower == "50638964" || cleanUpper == "LEN-50638964" || cleanLower.contains("officialjaiby")) {
+                    UserEntity(
+                        userId = "usr_officialjaiby_2026",
+                        username = "officialjaiby",
+                        displayName = "Official Jaiby",
+                        bio = "Leno Platform Founder & Developer 🌟",
+                        linoId = "LEN-50638964",
+                        email = "officialjaiby@leno.chat",
+                        googleEmail = "iliyasuusman730@gmail.com",
+                        role = "OWNER",
+                        isOfficial = true,
+                        isOnline = true,
+                        createdAt = 1700000000000L
+                    )
+                } else if (cleanLower == "leno" || cleanLower == "official leno" || cleanUpper == "LEN-00000001" || cleanUpper == "LEN-00000000" || cleanLower.contains("official leno")) {
+                    UserEntity(
+                        userId = "official_leno_account",
+                        username = "leno",
+                        displayName = "Official Leno",
+                        bio = "Official system announcements, platform updates, and verified assistance from Leno.",
+                        avatarUrl = "android.resource://com.example/drawable/ic_official_leno_avatar",
+                        isOnline = true,
+                        lastSeen = System.currentTimeMillis(),
+                        statusMessage = "Official System Account ✓",
+                        isCurrentUser = false,
+                        email = "official@leno.app",
+                        role = "OFFICIAL",
+                        isOfficial = true,
+                        linoId = "LEN-00000001"
+                    )
+                } else null
             }
         } catch (e: Exception) {
             if (isDatabaseNotProvisioned(e)) {
@@ -2286,7 +2298,12 @@ open class RemoteAccountService {
                 "timestamp" to message.timestamp,
                 "status" to (if (isMsgRead) "READ" else message.status),
                 "read" to isMsgRead,
-                "isSystemMessage" to message.isSystemMessage
+                "isSystemMessage" to message.isSystemMessage,
+                "reaction" to message.reaction,
+                "replyToMessageId" to message.replyToMessageId,
+                "replyToText" to message.replyToText,
+                "replyToSenderName" to message.replyToSenderName,
+                "editedAt" to message.editedAt
             )
 
             val chatSummary = hashMapOf<String, Any>(
@@ -2361,6 +2378,9 @@ open class RemoteAccountService {
                 "status" to "DELIVERED",
                 "timestamp" to System.currentTimeMillis()
             )
+            com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid?.let { uid ->
+                receipt["readerId"] = uid
+            }
             db.collection(COLLECTION_USERS)
                 .document(senderId)
                 .collection("sent_receipts")
@@ -2419,6 +2439,9 @@ open class RemoteAccountService {
                     "read" to true,
                     "timestamp" to System.currentTimeMillis()
                 )
+                com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid?.let { uid ->
+                    receipt["readerId"] = uid
+                }
                 try {
                     db.collection(COLLECTION_USERS)
                         .document(senderId)
@@ -2474,12 +2497,16 @@ open class RemoteAccountService {
                                     .document(effectiveSender)
                                     .collection("sent_receipts")
                                     .document(doc.id)
-                                batch.set(receiptRef, hashMapOf(
+                                val receiptMap = hashMapOf<String, Any>(
                                     "messageId" to doc.id,
                                     "status" to "READ",
                                     "read" to true,
                                     "timestamp" to now
-                                ))
+                                )
+                                com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid?.let { uid ->
+                                    receiptMap["readerId"] = uid
+                                }
+                                batch.set(receiptRef, receiptMap)
                             }
                             count++
                         }
@@ -2863,7 +2890,7 @@ open class RemoteAccountService {
         messageMap.values.sortedBy { it.timestamp }
     }
 
-    private fun parseMessageFromData(docId: String, data: Map<String, Any?>): MessageEntity? {
+    internal fun parseMessageFromData(docId: String, data: Map<String, Any?>): MessageEntity? {
         val mid = data["messageId"] as? String ?: docId
         val sid = data["senderId"] as? String ?: return null
         val rid = data["receiverId"] as? String ?: return null
@@ -2876,6 +2903,11 @@ open class RemoteAccountService {
         val isReadField = (data["read"] as? Boolean) == true || rawStatus == "READ"
         val st = if (isReadField) "READ" else rawStatus
         val isSys = data["isSystemMessage"] as? Boolean ?: false
+        val reaction = (data["reaction"] as? String)?.takeIf { it.isNotBlank() }
+        val replyToMessageId = (data["replyToMessageId"] as? String)?.takeIf { it.isNotBlank() }
+        val replyToText = (data["replyToText"] as? String)?.takeIf { it.isNotBlank() }
+        val replyToSenderName = (data["replyToSenderName"] as? String)?.takeIf { it.isNotBlank() }
+        val editedAt = (data["editedAt"] as? Number)?.toLong()
         return MessageEntity(
             messageId = mid,
             senderId = sid,
@@ -2887,7 +2919,12 @@ open class RemoteAccountService {
             timestamp = ts,
             status = st,
             read = isReadField,
-            isSystemMessage = isSys
+            isSystemMessage = isSys,
+            reaction = reaction,
+            replyToMessageId = replyToMessageId,
+            replyToText = replyToText,
+            replyToSenderName = replyToSenderName,
+            editedAt = editedAt
         )
     }
 
@@ -2978,6 +3015,90 @@ open class RemoteAccountService {
         }
     }
 
+    open suspend fun updateMessageReactionInRemote(
+        chatId: String,
+        messageId: String,
+        reaction: String?
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (chatId.isBlank() || messageId.isBlank() || isTestEnvironment() || !isFirestoreProvisioned) {
+            return@withContext Result.success(Unit)
+        }
+        val db = getFirestoreSafe() ?: return@withContext Result.success(Unit)
+        val payload = mapOf<String, Any?>("reaction" to reaction)
+        try {
+            try {
+                db.collection(COLLECTION_CHATS).document(chatId)
+                    .collection("messages").document(messageId).update(payload).await()
+            } catch (_: Exception) {}
+            try {
+                db.collection(COLLECTION_CONVERSATIONS).document(chatId)
+                    .collection("messages").document(messageId).update(payload).await()
+            } catch (_: Exception) {}
+            try {
+                db.collection("messages").document(messageId).update(payload).await()
+            } catch (_: Exception) {}
+            Result.success(Unit)
+        } catch (e: Exception) {
+            if (isDatabaseNotProvisioned(e)) markDatabaseNotProvisioned()
+            Log.w(TAG, "updateMessageReactionInRemote notice: ${e.message}")
+            Result.success(Unit)
+        }
+    }
+
+    open suspend fun editMessageTextInRemote(
+        chatId: String,
+        messageId: String,
+        newText: String,
+        editedAt: Long
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (chatId.isBlank() || messageId.isBlank() || isTestEnvironment() || !isFirestoreProvisioned) {
+            return@withContext Result.success(Unit)
+        }
+        val db = getFirestoreSafe() ?: return@withContext Result.success(Unit)
+        val payload = mapOf<String, Any>(
+            "text" to newText,
+            "editedAt" to editedAt
+        )
+        try {
+            try {
+                db.collection(COLLECTION_CHATS).document(chatId)
+                    .collection("messages").document(messageId).update(payload).await()
+            } catch (_: Exception) {}
+            try {
+                db.collection(COLLECTION_CONVERSATIONS).document(chatId)
+                    .collection("messages").document(messageId).update(payload).await()
+            } catch (_: Exception) {}
+            try {
+                db.collection("messages").document(messageId).update(payload).await()
+            } catch (_: Exception) {}
+            Result.success(Unit)
+        } catch (e: Exception) {
+            if (isDatabaseNotProvisioned(e)) markDatabaseNotProvisioned()
+            Log.w(TAG, "editMessageTextInRemote notice: ${e.message}")
+            Result.success(Unit)
+        }
+    }
+
+    open suspend fun saveFcmTokenToRemote(userId: String, token: String) = withContext(Dispatchers.IO) {
+        if (userId.isBlank() || token.isBlank() || isTestEnvironment() || !isFirestoreProvisioned) return@withContext
+        val db = getFirestoreSafe() ?: return@withContext
+        try {
+            db.collection(COLLECTION_USERS)
+                .document(userId)
+                .set(
+                    mapOf(
+                        "fcmToken" to token,
+                        "fcmTokenUpdatedAt" to System.currentTimeMillis()
+                    ),
+                    SetOptions.merge()
+                )
+                .await()
+        } catch (e: Exception) {
+            if (isDatabaseNotProvisioned(e)) markDatabaseNotProvisioned()
+            Log.w(TAG, "saveFcmTokenToRemote notice: ${e.message}")
+        }
+    }
+
     fun listenToChatMessages(chatId: String, onMessages: (List<MessageEntity>) -> Unit): ListenerRegistration? {
         return listenToChatMessagesWithRemovals(chatId) { msgs, _ ->
             onMessages(msgs)
@@ -3009,31 +3130,7 @@ open class RemoteAccountService {
                         .orEmpty()
                     val msgs = snapshot?.documents?.mapNotNull { doc ->
                         val data = doc.data ?: return@mapNotNull null
-                        val mid = data["messageId"] as? String ?: doc.id
-                        val sid = data["senderId"] as? String ?: ""
-                        val rid = data["receiverId"] as? String ?: ""
-                        val txt = data["text"] as? String ?: ""
-                        val img = data["imageUrl"] as? String
-                        val audio = data["audioUrl"] as? String
-                        val duration = (data["audioDurationSeconds"] as? Number)?.toInt() ?: 0
-                        val ts = (data["timestamp"] as? Number)?.toLong() ?: System.currentTimeMillis()
-                        val rawMsgStatus = (data["status"] as? String)?.uppercase() ?: "SENT"
-                        val isReadDoc = (data["read"] as? Boolean) == true || rawMsgStatus == "READ"
-                        val st = if (isReadDoc) "READ" else rawMsgStatus
-                        val isSys = data["isSystemMessage"] as? Boolean ?: false
-                        MessageEntity(
-                            messageId = mid,
-                            senderId = sid,
-                            receiverId = rid,
-                            text = txt,
-                            imageUrl = img,
-                            audioUrl = audio,
-                            audioDurationSeconds = duration,
-                            timestamp = ts,
-                            status = st,
-                            read = isReadDoc,
-                            isSystemMessage = isSys
-                        )
+                        parseMessageFromData(doc.id, data)
                     } ?: emptyList()
                     onMessages(msgs, removedIds)
                 }

@@ -700,7 +700,7 @@ fun TeacherLessonComposer(
                                 text = if (isKeyboardVisible) "Hide Pad" else "Symbols",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (isKeyboardVisible) LenoPrimary else MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }

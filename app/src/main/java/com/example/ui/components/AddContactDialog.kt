@@ -253,6 +253,7 @@ fun AddContactDialog(
                             val foundUser = state.user
                             val isMe = (foundUser.userId == currentUser?.userId)
 
+                            val isDarkFound = com.example.ui.theme.LocalLenoDarkTheme.current
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 // "Leno user found" Header Badge
                                 Row(
@@ -260,7 +261,7 @@ fun AddContactDialog(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .background(
-                                            color = LenoStatusSuccessBg,
+                                            color = if (isDarkFound) Color(0xFF064E3B) else LenoStatusSuccessBg,
                                             shape = RoundedCornerShape(12.dp)
                                         )
                                         .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -268,7 +269,7 @@ fun AddContactDialog(
                                     Icon(
                                         Icons.Default.CheckCircle,
                                         contentDescription = null,
-                                        tint = LenoStatusSuccess,
+                                        tint = if (isDarkFound) Color(0xFF6EE7B7) else LenoStatusSuccess,
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -276,7 +277,7 @@ fun AddContactDialog(
                                         text = "Leno user found",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF111111)
+                                        color = if (isDarkFound) Color(0xFFECFDF5) else Color(0xFF111111)
                                     )
                                 }
 
@@ -343,7 +344,7 @@ fun AddContactDialog(
                                             if (foundUser.linoId.isNotBlank()) {
                                                 Text(
                                                     text = "ID: ${foundUser.linoId}",
-                                                    fontFamily = FontFamily.Monospace,
+                                                    fontFamily = com.example.ui.theme.LenoMonoFont,
                                                     fontWeight = FontWeight.SemiBold,
                                                     fontSize = 12.sp,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant

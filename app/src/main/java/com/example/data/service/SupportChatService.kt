@@ -40,6 +40,17 @@ class SupportChatService(
         }
     }
 
+    private fun currentAuthUid(): String? = try {
+        com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun canUseFirestore(): Boolean {
+        if (db == null) return false
+        return firestoreInstance != null || currentAuthUid() != null
+    }
+
     // In-memory fallbacks for resilient offline and instant local feedback
     private val inMemoryChats = ConcurrentHashMap<String, SupportChatItem>()
     private val inMemoryMessages = ConcurrentHashMap<String, MutableList<SupportMessageItem>>()
@@ -57,7 +68,8 @@ class SupportChatService(
         }
 
         val database = db
-        if (database == null) {
+        val authUid = currentAuthUid()
+        if (database == null || (firestoreInstance == null && (authUid == null || authUid != userId))) {
             // Local fallback
             val existing = inMemoryChats.values.firstOrNull { it.userId == userId }
             if (existing != null) {
@@ -77,7 +89,7 @@ class SupportChatService(
             inMemoryChats[newId] = newChat
             val welcomeMsg = SupportMessageItem(
                 messageId = "msg_welcome_$newId",
-                text = "Hello $userName! Welcome to Leno Beta Support. How can we help you today?",
+                text = "Hello $userName! Welcome to Leno Support. How can we help you today?",
                 senderId = ownerId,
                 senderRole = "owner",
                 timestamp = System.currentTimeMillis(),
@@ -121,7 +133,7 @@ class SupportChatService(
 
             // Seed initial welcome message from support owner
             val welcomeMessageData = hashMapOf(
-                "text" to "Hello $cleanUserName! Welcome to Leno Beta Support. How can we help you today?",
+                "text" to "Hello $cleanUserName! Welcome to Leno Support. How can we help you today?",
                 "senderId" to ownerId,
                 "senderRole" to "owner",
                 "timestamp" to now,
@@ -163,7 +175,7 @@ class SupportChatService(
      */
     fun listenToSupportChatMessages(chatId: String): Flow<List<SupportMessageItem>> = callbackFlow {
         val database = db
-        if (database == null || chatId.startsWith("local_")) {
+        if (database == null || !canUseFirestore() || chatId.startsWith("local_") || chatId.startsWith("support_")) {
             val list = inMemoryMessages[chatId] ?: emptyList()
             trySend(list.sortedBy { it.timestamp })
             awaitClose { }
@@ -223,7 +235,10 @@ class SupportChatService(
             inMemoryChats[chatId] = it.copy(lastMessage = cleanText, lastUpdatedAt = now, status = "open")
         }
 
-        val database = db ?: return@withContext Result.success(Unit)
+        val database = db
+        if (database == null || !canUseFirestore() || chatId.startsWith("local_") || chatId.startsWith("support_")) {
+            return@withContext Result.success(Unit)
+        }
         try {
             val chatDocRef = database.collection(COLLECTION_SUPPORT_CHATS).document(chatId)
             val msgData = hashMapOf(
@@ -254,7 +269,7 @@ class SupportChatService(
      */
     fun listenToOpenSupportChats(): Flow<List<SupportChatItem>> = callbackFlow {
         val database = db
-        if (database == null) {
+        if (database == null || !canUseFirestore()) {
             val list = inMemoryChats.values.filter { it.isOpen }.sortedByDescending { it.lastUpdatedAt }
             trySend(list)
             awaitClose { }
@@ -293,7 +308,10 @@ class SupportChatService(
         inMemoryChats[chatId]?.let {
             inMemoryChats[chatId] = it.copy(status = newStatus, lastUpdatedAt = System.currentTimeMillis())
         }
-        val database = db ?: return@withContext Result.success(Unit)
+        val database = db
+        if (database == null || !canUseFirestore() || chatId.startsWith("local_") || chatId.startsWith("support_")) {
+            return@withContext Result.success(Unit)
+        }
         try {
             database.collection(COLLECTION_SUPPORT_CHATS).document(chatId)
                 .update(

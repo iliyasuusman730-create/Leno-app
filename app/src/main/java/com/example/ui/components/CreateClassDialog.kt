@@ -148,8 +148,8 @@ fun CreateClassDialog(
                 // Rule notice: Locked Subject
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = LenoPrimaryVeryLight,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, LenoPrimaryLight),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, LenoPrimary.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -159,7 +159,7 @@ fun CreateClassDialog(
                         Icon(
                             imageVector = Icons.Default.Lock,
                             contentDescription = "Locked Subject",
-                            tint = LenoPrimary,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(10.dp))
@@ -378,7 +378,7 @@ fun CreateClassDialog(
                     Text(
                         text = "Students can join this class completely free of charge.",
                         fontSize = 11.sp,
-                        color = Color(0xFF15803D),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(start = 4.dp)
                     )
                 }

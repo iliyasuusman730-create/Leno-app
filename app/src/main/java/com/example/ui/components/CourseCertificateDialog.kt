@@ -255,7 +255,7 @@ fun CourseCertificateDialog(
                         Text(
                             text = classItem.instructorLinoId,
                             fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = com.example.ui.theme.LenoMonoFont,
                             color = Color(0xFF1E293B)
                         )
                     }
@@ -275,7 +275,7 @@ fun CourseCertificateDialog(
                         Text(
                             text = certificateId,
                             fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = com.example.ui.theme.LenoMonoFont,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFFD97706)
                         )

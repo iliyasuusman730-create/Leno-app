@@ -188,16 +188,25 @@ class MessageRepository(
      * Uploads an image from a device Uri to Firebase Cloud Storage.
      * Returns the Firebase Storage download URL.
      */
-    suspend fun uploadImage(uri: Uri, context: Context, chatId: String = ""): Result<String> {
-        return storageService.uploadChatImage(uri, context, chatId)
+    suspend fun uploadImage(
+        uri: Uri,
+        context: Context,
+        chatId: String = "",
+        lowDataMode: Boolean = false
+    ): Result<String> {
+        return storageService.uploadChatImage(uri, context, chatId, lowDataMode = lowDataMode)
     }
 
     /**
      * Uploads an image File to Firebase Cloud Storage.
      * Returns the Firebase Storage download URL.
      */
-    suspend fun uploadImageFile(file: File, chatId: String = ""): Result<String> {
-        return storageService.uploadChatImageFile(file, chatId)
+    suspend fun uploadImageFile(
+        file: File,
+        chatId: String = "",
+        lowDataMode: Boolean = false
+    ): Result<String> {
+        return storageService.uploadChatImageFile(file, chatId, lowDataMode = lowDataMode)
     }
 
     /**

@@ -16,7 +16,12 @@ data class MessageEntity(
     val timestamp: Long = System.currentTimeMillis(),
     val status: String = "SENT", // "SENT", "DELIVERED", "READ"
     val read: Boolean = false,
-    val isSystemMessage: Boolean = false
+    val isSystemMessage: Boolean = false,
+    val reaction: String? = null,
+    val replyToMessageId: String? = null,
+    val replyToText: String? = null,
+    val replyToSenderName: String? = null,
+    val editedAt: Long? = null
 ) {
     @get:Ignore
     val isRead: Boolean

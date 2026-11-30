@@ -101,6 +101,7 @@ import com.example.ui.components.CourseCertificateDialog
 import com.example.ui.components.CreateClassDialog
 import com.example.ui.components.EditClassDialog
 import com.example.ui.components.JoinConfirmationDialog
+import com.example.ui.components.LenoAvatar
 import com.example.ui.components.LenoEmptyState
 import com.example.ui.components.LenoHeaderActionButton
 import com.example.ui.components.LenoSearchPill
@@ -1374,20 +1375,13 @@ fun ClassCard(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(26.dp)
-                                .clip(CircleShape)
-                                .background(if (isDark) LenoPrimaryDark.copy(alpha = 0.45f) else LenoPrimaryLight),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = classItem.instructorName.take(1).uppercase(),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isDark) Color.White else com.example.ui.theme.LenoBlack
-                            )
-                        }
+                        LenoAvatar(
+                            avatarUrl = null,
+                            isOfficial = classItem.instructorIsTeacher,
+                            size = 26.dp,
+                            username = classItem.instructorName,
+                            contentDescription = classItem.instructorName
+                        )
 
                         Spacer(modifier = Modifier.width(8.dp))
 

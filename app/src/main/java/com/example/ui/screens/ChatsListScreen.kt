@@ -54,14 +54,19 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -95,10 +100,16 @@ import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Surface
 import com.example.ui.theme.LenoPrimary
 import com.example.ui.theme.LenoActionGreen
 import com.example.ui.theme.LocalLenoDarkTheme
@@ -136,18 +147,27 @@ fun ChatsListScreen(
     viewModel: LenoViewModel,
     onOpenChat: (String) -> Unit,
     onOpenProfile: (String) -> Unit = {},
-    onNavigateToDiscover: () -> Unit = {}
+    onNavigateToDiscover: () -> Unit = {},
+    onOpenNotifications: () -> Unit = {},
+    onOpenSettings: () -> Unit = {}
 ) {
     val currentUser by viewModel.currentUser.collectAsState()
     val chatPartnersList by viewModel.chatPartners.collectAsState()
     val contactsList by viewModel.contactsList.collectAsState()
     val allUsersList by viewModel.allUsers.collectAsState()
     val unreadSenderIds by viewModel.unreadSenderIds.collectAsState()
+    val unreadNotificationCount by viewModel.unreadNotificationCount.collectAsState()
+    val pendingRequests by viewModel.pendingRequests.collectAsState()
     val isFetchingUsers by viewModel.isFetchingUserData.collectAsState()
+    val isCloudAuthenticated by viewModel.isCloudAuthenticated.collectAsState()
     val pinnedChatIds by viewModel.pinnedChatIds.collectAsState()
+    val totalAlertBadgeCount = unreadNotificationCount + pendingRequests.size
     var chatFilterQuery by remember { mutableStateOf("") }
     var isSearchOpen by remember { mutableStateOf(false) }
     var selectedChatFilter by remember { mutableStateOf("All") }
+    var dismissCloudSyncBanner by remember { mutableStateOf(false) }
+    var isLinkingGoogleFromChats by remember { mutableStateOf(false) }
+    val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
     val isSmall = isSmallScreen()
     val context = LocalContext.current
 
@@ -227,6 +247,30 @@ fun ChatsListScreen(
                     modifier = Modifier.testTag("chats_search_toggle_btn")
                 )
 
+                Box(contentAlignment = Alignment.Center) {
+                    LenoHeaderActionButton(
+                        icon = if (totalAlertBadgeCount > 0) Icons.Filled.Notifications else Icons.Outlined.Notifications,
+                        contentDescription = "Notifications & Alerts",
+                        isActive = totalAlertBadgeCount > 0,
+                        onClick = onOpenNotifications,
+                        modifier = Modifier.testTag("chats_notifications_btn")
+                    )
+                    if (totalAlertBadgeCount > 0) {
+                        Badge(
+                            containerColor = LenoBadgeNotificationBg,
+                            contentColor = LenoBadgeNotificationText,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 4.dp, end = 4.dp)
+                        ) {
+                            Text(
+                                text = if (totalAlertBadgeCount > 99) "99+" else totalAlertBadgeCount.toString(),
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
+                }
+
                 Box {
                     LenoHeaderActionButton(
                         icon = Icons.Default.MoreVert,
@@ -254,6 +298,29 @@ fun ChatsListScreen(
                                 showChatsMenu = false
                                 showAddContactDialog = true
                             }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (totalAlertBadgeCount > 0) "Notifications & Alerts ($totalAlertBadgeCount)"
+                                    else "Notifications & Alerts"
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Outlined.Notifications, contentDescription = null) },
+                            onClick = {
+                                showChatsMenu = false
+                                onOpenNotifications()
+                            },
+                            modifier = Modifier.testTag("chats_menu_notifications_item")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Settings") },
+                            leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                            onClick = {
+                                showChatsMenu = false
+                                onOpenSettings()
+                            },
+                            modifier = Modifier.testTag("chats_menu_settings_item")
                         )
                         DropdownMenuItem(
                             text = { Text(if (isDark) "Switch to Light Mode" else "Switch to Dark Mode") },
@@ -361,6 +428,138 @@ fun ChatsListScreen(
                         }
                     }
 
+                    if (currentUser != null && !isCloudAuthenticated && !dismissCloudSyncBanner) {
+                        item(key = "chats_cloud_sync_banner") {
+                            val hasLinkedEmail = !currentUser?.googleEmail.isNullOrBlank()
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp)
+                                    .testTag("chats_cloud_sync_banner"),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                ),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(LenoPrimaryLight),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (hasLinkedEmail) Icons.Default.CloudSync else Icons.Default.CloudOff,
+                                            contentDescription = null,
+                                            tint = LenoPrimary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (hasLinkedEmail) "Cloud Sync Paused" else "Enable Cloud Messaging",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = if (hasLinkedEmail) {
+                                                "Sign in with Google (${currentUser?.googleEmail}) to sync live messages."
+                                            } else {
+                                                "Your account is saved on this device. Connect Google anytime to chat across devices."
+                                            },
+                                            fontSize = 11.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            lineHeight = 15.sp
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Button(
+                                            onClick = {
+                                                if (isLinkingGoogleFromChats) return@Button
+                                                if (!com.example.util.NetworkUtils.isNetworkAvailable(context)) {
+                                                    Toast.makeText(context, "Connect to the internet first.", Toast.LENGTH_SHORT).show()
+                                                    return@Button
+                                                }
+                                                isLinkingGoogleFromChats = true
+                                                com.example.util.GoogleAuthHelper.launchGoogleSignIn(
+                                                    context = context,
+                                                    scope = coroutineScope,
+                                                    onAuthSuccess = { firebaseUser ->
+                                                        if (hasLinkedEmail) {
+                                                            viewModel.completeGoogleSignIn(firebaseUser) { res ->
+                                                                isLinkingGoogleFromChats = false
+                                                                if (res.isFailure) {
+                                                                    Toast.makeText(
+                                                                        context,
+                                                                        res.exceptionOrNull()?.message ?: "Could not sync Google account.",
+                                                                        Toast.LENGTH_LONG
+                                                                    ).show()
+                                                                }
+                                                            }
+                                                        } else {
+                                                            viewModel.linkVerifiedGoogleAccount(firebaseUser) { res ->
+                                                                isLinkingGoogleFromChats = false
+                                                                if (res.isFailure) {
+                                                                    Toast.makeText(
+                                                                        context,
+                                                                        res.exceptionOrNull()?.message ?: "Could not connect Google account.",
+                                                                        Toast.LENGTH_LONG
+                                                                    ).show()
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    onAuthError = { err ->
+                                                        isLinkingGoogleFromChats = false
+                                                        Toast.makeText(context, err, Toast.LENGTH_LONG).show()
+                                                    },
+                                                    onAuthCancelled = {
+                                                        isLinkingGoogleFromChats = false
+                                                    }
+                                                )
+                                            },
+                                            enabled = !isLinkingGoogleFromChats,
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = LenoPrimary,
+                                                contentColor = Color.White
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                            modifier = Modifier
+                                                .height(34.dp)
+                                                .testTag("chats_cloud_sync_btn")
+                                        ) {
+                                            Text(
+                                                text = if (isLinkingGoogleFromChats) "Connecting..." else if (hasLinkedEmail) "Sync with Google" else "Connect Google",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { dismissCloudSyncBanner = true },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Dismiss cloud sync reminder",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (chatPartners.isEmpty()) {
                         item(key = "chats_empty_state") {
                             LenoEmptyState(
@@ -380,7 +579,7 @@ fun ChatsListScreen(
                                 partner = partner,
                                 onTogglePin = {
                                     val pinned = viewModel.togglePinChat(partner.userId)
-                                    Toast.makeText(context, if (pinned) "Chat pinned 📌" else "Chat unpinned", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, if (pinned) "Chat pinned" else "Chat unpinned", Toast.LENGTH_SHORT).show()
                                 },
                                 onMarkRead = {
                                     viewModel.markChatRead(partner.userId)
@@ -583,7 +782,7 @@ fun ChatsListScreen(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun ChatItemRow(
     viewModel: LenoViewModel,
@@ -618,9 +817,10 @@ fun ChatItemRow(
         }
     }
 
-    val isOfficialPartner = partner.userId == LenoRepository.OFFICIAL_LENO_ID || partner.hasVerifiedBadge || partner.isOfficial
-    val isVoiceMessage = !lastMessage?.audioUrl.isNullOrBlank() || 
-                         lastMessage?.text?.contains("Voice Note", ignoreCase = true) == true
+    val isOfficialChannel = partner.userId == LenoRepository.OFFICIAL_LENO_ID
+    val isVerifiedPartner = isOfficialChannel || partner.hasVerifiedBadge || partner.isOfficial
+    val isVoiceMessage = !lastMessage?.audioUrl.isNullOrBlank() ||
+        lastMessage?.text?.contains("Voice Note", ignoreCase = true) == true
 
     Box(
         modifier = Modifier
@@ -647,12 +847,12 @@ fun ChatItemRow(
             ) {
                 LenoAvatar(
                     avatarUrl = partner.avatarUrl,
-                    isOfficial = isOfficialPartner,
+                    isOfficial = isVerifiedPartner,
                     size = 52.dp,
                     contentDescription = partner.displayName,
                     username = partner.username
                 )
-                if (partner.isOnline && !partner.isOfficial && partner.userId != LenoRepository.OFFICIAL_LENO_ID) {
+                if (partner.isOnline && !partner.isOfficial && !isOfficialChannel) {
                     Box(
                         modifier = Modifier
                             .size(14.dp)
@@ -684,7 +884,7 @@ fun ChatItemRow(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (isOfficialPartner) {
+                        if (isVerifiedPartner) {
                             Spacer(modifier = Modifier.width(4.dp))
                             OfficialVerifiedBadge(size = 16.dp)
                         }
@@ -717,7 +917,36 @@ fun ChatItemRow(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val msg = lastMessage
+                    if (msg != null && msg.senderId == myId) {
+                        val isLastMsgRead = msg.isRead || msg.read || msg.status.equals("READ", ignoreCase = true)
+                        val statusUpper = msg.status.uppercase()
+                        val isLastMsgDelivered = statusUpper == "DELIVERED"
+                        val icon = when {
+                            isLastMsgRead || isLastMsgDelivered -> Icons.Default.DoneAll
+                            else -> Icons.Default.Done
+                        }
+                        val tint = when {
+                            isLastMsgRead -> Color(0xFF34B7F1)
+                            else -> Color(0xFF8696A0)
+                        }
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = if (isLastMsgRead) "Read" else statusUpper,
+                            tint = tint,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .padding(end = 4.dp)
+                        )
+                    }
+
                     if (isVoiceMessage) {
+                        val durSec = msg?.audioDurationSeconds ?: 0
+                        val voiceLabel = if (durSec > 0) {
+                            String.format(Locale.getDefault(), "Voice Note (%d:%02d)", durSec / 60, durSec % 60)
+                        } else {
+                            "Voice Note"
+                        }
                         Icon(
                             imageVector = Icons.Default.Mic,
                             contentDescription = "Voice Note",
@@ -726,60 +955,20 @@ fun ChatItemRow(
                         )
                         Spacer(modifier = Modifier.width(3.dp))
                         Text(
-                            text = "🎤 Voice Note (0:08)",
+                            text = voiceLabel,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                    } else if (isOfficialPartner) {
-                        Text(
-                            text = "🔒 Security & Account Protection Alert...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
                     } else {
-                        // Checkmarks for messages sent by me or general delivered
-                        val msg = lastMessage
-                        if (msg != null && msg.senderId == myId) {
-                            val isLastMsgRead = msg.isRead || msg.read || msg.status.equals("READ", ignoreCase = true)
-                            val statusUpper = msg.status.uppercase()
-                            val isLastMsgDelivered = statusUpper == "DELIVERED"
-                            val icon = when {
-                                isLastMsgRead || isLastMsgDelivered -> Icons.Default.DoneAll
-                                else -> Icons.Default.Done
-                            }
-                            val tint = when {
-                                isLastMsgRead -> Color(0xFF34B7F1)
-                                else -> Color(0xFF8696A0)
-                            }
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = if (isLastMsgRead) "Read" else statusUpper,
-                                tint = tint,
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .padding(end = 4.dp)
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Done,
-                                contentDescription = null,
-                                tint = Color(0xFF8696A0),
-                                modifier = Modifier
-                                    .size(15.dp)
-                                    .padding(end = 3.dp)
-                            )
-                        }
-
                         val messageSnippet = when {
-                            lastMessage == null -> partner.statusMessage.ifBlank { "good" }
-                            !lastMessage?.imageUrl.isNullOrBlank() -> "📷 Photo message"
-                            else -> lastMessage!!.text
+                            msg == null -> partner.statusMessage.ifBlank {
+                                if (isOfficialChannel) "Official Leno Announcements" else "Tap to start chatting"
+                            }
+                            !msg.imageUrl.isNullOrBlank() -> "📷 Photo message"
+                            else -> msg.text.replace("\n", " ")
                         }
 
                         Text(
@@ -793,7 +982,7 @@ fun ChatItemRow(
                         )
                     }
 
-                    // Capsule unread badge & official lock indicator
+                    // Capsule unread badge & official channel read-only lock indicator
                     if (unreadCount > 0) {
                         Spacer(modifier = Modifier.width(8.dp))
                         Box(
@@ -815,7 +1004,7 @@ fun ChatItemRow(
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
                             )
                         }
-                    } else if (isOfficialPartner) {
+                    } else if (isOfficialChannel) {
                         Spacer(modifier = Modifier.width(8.dp))
                         Box(
                             modifier = Modifier
@@ -826,7 +1015,7 @@ fun ChatItemRow(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Lock,
-                                contentDescription = "Protected",
+                                contentDescription = "Protected Official Channel",
                                 tint = Color.White,
                                 modifier = Modifier.size(12.dp)
                             )
@@ -838,122 +1027,133 @@ fun ChatItemRow(
     }
 
     if (showContextMenu) {
-        AlertDialog(
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
             onDismissRequest = { showContextMenu = false },
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 24.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     LenoAvatar(
                         avatarUrl = partner.avatarUrl,
                         isOfficial = partner.hasVerifiedBadge || partner.isOfficial || partner.userId == LenoRepository.OFFICIAL_LENO_ID,
-                        size = 36.dp,
+                        size = 40.dp,
                         contentDescription = partner.displayName,
                         username = partner.username
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = partner.displayName,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = partner.displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "@${partner.username}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-            },
-            text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    TextButton(
-                        onClick = {
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                )
+
+                ListItem(
+                    headlineContent = {
+                        Text(
+                            text = if (isPinned) "Unpin Chat" else "Pin Chat to Top (Max 3)",
+                            fontWeight = FontWeight.Medium
+                        )
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Default.PushPin,
+                            contentDescription = null,
+                            tint = Color(0xFFF59E0B)
+                        )
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clickable {
                             showContextMenu = false
                             val pinned = viewModel.togglePinChat(partner.userId)
-                            val msg = if (pinned) "Chat pinned to top 📌" else "Chat unpinned"
+                            val msg = if (pinned) "Chat pinned to top" else "Chat unpinned"
                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("ctx_pin_${partner.userId}")
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PushPin,
-                                contentDescription = null,
-                                tint = Color(0xFFF59E0B),
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = if (isPinned) "Unpin Chat" else "Pin Chat to Top (Max 3)",
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
                         }
-                    }
+                        .testTag("ctx_pin_${partner.userId}")
+                )
 
-                    TextButton(
-                        onClick = {
+                ListItem(
+                    headlineContent = {
+                        Text(
+                            text = "Mark as Read",
+                            fontWeight = FontWeight.Medium
+                        )
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Default.DoneAll,
+                            contentDescription = null,
+                            tint = Color(0xFF34B7F1)
+                        )
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clickable {
                             showContextMenu = false
                             viewModel.markChatRead(partner.userId)
                             Toast.makeText(context, "Marked as read", Toast.LENGTH_SHORT).show()
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("ctx_read_${partner.userId}")
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.DoneAll,
-                                contentDescription = null,
-                                tint = Color(0xFF34B7F1),
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = "Mark as Read",
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
                         }
-                    }
+                        .testTag("ctx_read_${partner.userId}")
+                )
 
-                    TextButton(
-                        onClick = {
+                ListItem(
+                    headlineContent = {
+                        Text(
+                            text = "View Profile",
+                            fontWeight = FontWeight.Medium
+                        )
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Default.Person,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clickable {
                             showContextMenu = false
                             onOpenProfile(partner.userId)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("ctx_profile_${partner.userId}")
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Person,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = "View Profile",
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
                         }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showContextMenu = false }) {
-                    Text("Close", color = MaterialTheme.colorScheme.onSurface)
-                }
+                        .testTag("ctx_profile_${partner.userId}")
+                )
             }
-        )
+        }
     }
 }
 

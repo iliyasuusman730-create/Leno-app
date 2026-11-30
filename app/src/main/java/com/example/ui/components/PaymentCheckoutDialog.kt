@@ -168,7 +168,7 @@ fun PaymentCheckoutDialog(
                                 text = displayPrice,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = LenoPrimary
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -222,7 +222,7 @@ fun PaymentCheckoutDialog(
                             text = "Verified Leno Instructor",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = LenoPrimaryDark
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }

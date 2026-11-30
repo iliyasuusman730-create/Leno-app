@@ -67,14 +67,17 @@ class FirebaseStorageService(
         uri: Uri,
         context: Context,
         chatId: String = "",
-        fileName: String? = null
+        fileName: String? = null,
+        lowDataMode: Boolean = false
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
             val stream: InputStream? = context.contentResolver.openInputStream(uri)
             val bytes = stream?.use { it.readBytes() }
                 ?: return@withContext Result.failure(Exception("Cannot read image from Uri"))
 
-            val compressedBytes = compressImageBytes(bytes)
+            val maxDim = if (lowDataMode) 540 else 850
+            val quality = if (lowDataMode) 42 else 65
+            val compressedBytes = compressImageBytes(bytes, maxDimension = maxDim, quality = quality)
             val finalName = fileName ?: "img_${UUID.randomUUID()}.jpg"
             val path = if (chatId.isNotBlank()) "chat_images/$chatId/$finalName" else "chat_images/$finalName"
 
@@ -92,14 +95,17 @@ class FirebaseStorageService(
     suspend fun uploadChatImageFile(
         file: File,
         chatId: String = "",
-        fileName: String? = null
+        fileName: String? = null,
+        lowDataMode: Boolean = false
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
             if (!file.exists()) {
                 return@withContext Result.failure(Exception("File does not exist: ${file.absolutePath}"))
             }
             val bytes = file.readBytes()
-            val compressedBytes = compressImageBytes(bytes)
+            val maxDim = if (lowDataMode) 540 else 850
+            val quality = if (lowDataMode) 42 else 65
+            val compressedBytes = compressImageBytes(bytes, maxDimension = maxDim, quality = quality)
             val finalName = fileName ?: "img_${UUID.randomUUID()}.jpg"
             val path = if (chatId.isNotBlank()) "chat_images/$chatId/$finalName" else "chat_images/$finalName"
 
@@ -111,8 +117,57 @@ class FirebaseStorageService(
     }
 
     /**
+     * Uploads a compressed user avatar from a content Uri so it renders across all devices.
+     */
+    suspend fun uploadProfileAvatarUri(
+        uri: Uri,
+        context: Context,
+        userId: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val stream: InputStream? = context.contentResolver.openInputStream(uri)
+            val bytes = stream?.use { it.readBytes() }
+                ?: return@withContext Result.failure(Exception("Cannot read selected avatar image"))
+
+            var compressed = compressImageBytes(bytes, maxDimension = 360, quality = 72)
+            if (compressed.size > 180 * 1024) {
+                compressed = compressImageBytes(compressed, maxDimension = 280, quality = 58)
+            }
+            val path = "avatars/${userId.ifBlank { UUID.randomUUID().toString() }}_${System.currentTimeMillis()}.jpg"
+            uploadBytesToStorage(compressed, path)
+        } catch (e: Exception) {
+            logE("Failed to upload avatar from Uri: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Uploads a compressed user avatar File so it renders across all devices.
+     */
+    suspend fun uploadProfileAvatarFile(
+        file: File,
+        userId: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            if (!file.exists()) {
+                return@withContext Result.failure(Exception("Avatar file does not exist"))
+            }
+            val bytes = file.readBytes()
+            var compressed = compressImageBytes(bytes, maxDimension = 360, quality = 72)
+            if (compressed.size > 180 * 1024) {
+                compressed = compressImageBytes(compressed, maxDimension = 280, quality = 58)
+            }
+            val path = "avatars/${userId.ifBlank { UUID.randomUUID().toString() }}_${System.currentTimeMillis()}.jpg"
+            uploadBytesToStorage(compressed, path)
+        } catch (e: Exception) {
+            logE("Failed to upload avatar file: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
      * Internal helper to upload compressed bytes to Firebase Storage and retrieve the download URL.
-     * If Firebase Storage is unavailable, falls back to a base64 Data URL so chat flow remains resilient.
+     * If Firebase Storage is unavailable, falls back to a base64 Data URL capped <= 650 KB so Firestore stays under 1 MiB.
      */
     suspend fun uploadBytesToStorage(
         bytes: ByteArray,
@@ -131,19 +186,28 @@ class FirebaseStorageService(
             } catch (e: Exception) {
                 isStorageProvisioned = false
                 Log.w(TAG, "Firebase Storage upload error, using resilient data URL fallback: ${e.message}")
-                val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                return@withContext Result.success("data:image/jpeg;base64,$base64")
             }
-        } else {
-            // Storage unprovisioned or unavailable, generate compact data URL
-            val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-            Result.success("data:image/jpeg;base64,$base64")
         }
+        val maxInlineBytes = 650 * 1024
+        var finalBytes = bytes
+        if (finalBytes.size > maxInlineBytes) {
+            finalBytes = compressImageBytes(finalBytes, maxDimension = 720, quality = 50)
+        }
+        if (finalBytes.size > maxInlineBytes) {
+            finalBytes = compressImageBytes(finalBytes, maxDimension = 560, quality = 40)
+        }
+        if (finalBytes.size > maxInlineBytes) {
+            return@withContext Result.failure(
+                Exception("Image is ${(finalBytes.size / 1024)} KB after compression. Enable Cloud Storage or choose a smaller image (<= 650 KB).")
+            )
+        }
+        val base64 = Base64.encodeToString(finalBytes, Base64.NO_WRAP)
+        Result.success("data:image/jpeg;base64,$base64")
     }
 
     /**
      * Uploads a voice note audio file to Firebase Storage.
-     * If Firebase Storage is unavailable or unprovisioned, returns a compact base64 data URL.
+     * If Firebase Storage is unavailable or unprovisioned, returns a compact base64 data URL (<= 650 KB).
      */
     suspend fun uploadVoiceNoteFile(
         file: File,
@@ -169,6 +233,12 @@ class FirebaseStorageService(
         }
         return@withContext try {
             val bytes = file.readBytes()
+            val maxInlineBytes = 650 * 1024
+            if (bytes.size > maxInlineBytes) {
+                return@withContext Result.failure(
+                    Exception("Voice note is ${(bytes.size / 1024)} KB, exceeding the 650 KB inline transfer limit.")
+                )
+            }
             val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
             Result.success("data:$mime;base64,$base64")
         } catch (e: Exception) {

@@ -1,24 +1,46 @@
 package com.example.ui.theme
 
+import android.os.Build
 import androidx.compose.material3.Typography
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
-val LenoDisplayFont = FontFamily(
-    Font(R.font.plus_jakarta_sans, FontWeight.Normal)
-)
+@OptIn(ExperimentalTextApi::class)
+private fun lenoFontFamily(resId: Int): FontFamily {
+    val weights = listOf(
+        FontWeight.Normal,
+        FontWeight.Medium,
+        FontWeight.SemiBold,
+        FontWeight.Bold,
+        FontWeight.ExtraBold,
+        FontWeight.Black
+    )
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        FontFamily(
+            weights.map { w ->
+                Font(
+                    resId = resId,
+                    weight = w,
+                    variationSettings = FontVariation.Settings(FontVariation.weight(w.weight))
+                )
+            }
+        )
+    } else {
+        FontFamily(weights.map { w -> Font(resId = resId, weight = w) })
+    }
+}
 
-val LenoBodyFont = FontFamily(
-    Font(R.font.inter, FontWeight.Normal)
-)
+val LenoDisplayFont = lenoFontFamily(R.font.plus_jakarta_sans)
 
-val LenoMonoFont = FontFamily(
-    Font(R.font.jetbrains_mono, FontWeight.Normal)
-)
+val LenoBodyFont = lenoFontFamily(R.font.inter)
+
+val LenoMonoFont = lenoFontFamily(R.font.jetbrains_mono)
 
 val Typography = Typography(
     displayLarge = TextStyle(

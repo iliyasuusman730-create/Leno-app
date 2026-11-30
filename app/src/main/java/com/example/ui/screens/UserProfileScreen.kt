@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,9 +13,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,18 +77,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.LenoRepository
 import com.example.ui.components.LenoAvatar
 import com.example.ui.components.OfficialVerifiedBadge
+import com.example.ui.theme.LenoMonoFont
+import com.example.ui.theme.LenoPrimary
+import com.example.ui.theme.LenoPrimaryDark
 import com.example.ui.theme.OnlineGreen
+import com.example.util.MaxContentWidth
 import com.example.util.TimeUtils
 import com.example.viewmodel.LenoViewModel
 
@@ -230,7 +239,8 @@ fun UserProfileScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .background(MaterialTheme.colorScheme.background)
+                .background(MaterialTheme.colorScheme.background),
+            contentAlignment = Alignment.TopCenter
         ) {
             if (targetUser == null) {
                 if (!hasLoaded) {
@@ -300,18 +310,79 @@ fun UserProfileScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .widthIn(max = MaxContentWidth)
                         .verticalScroll(scrollState)
-                        .padding(20.dp),
+                        .padding(bottom = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (user.isRestricted) {
-                        Surface(
-                            color = androidx.compose.ui.graphics.Color(0xFFFEF2F2),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.ui.graphics.Color(0xFFEF4444)),
-                            shape = RoundedCornerShape(12.dp),
+                    // Emerald Gradient Cover Banner + Overlapping Avatar
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(148.dp)
+                    ) {
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 16.dp)
+                                .height(104.dp)
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(LenoPrimaryDark, LenoPrimary, Color(0xFF10B981))
+                                    )
+                                )
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .size(106.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(104.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.background)
+                                    .border(3.dp, MaterialTheme.colorScheme.background, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                LenoAvatar(
+                                    avatarUrl = user.avatarUrl,
+                                    isOfficial = isOfficialChannel,
+                                    size = 98.dp,
+                                    contentDescription = user.displayName,
+                                    username = user.username,
+                                    userId = userId
+                                )
+                            }
+                            if (user.isOnline && !isOfficialChannel) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(OnlineGreen)
+                                        .border(3.dp, MaterialTheme.colorScheme.background, CircleShape)
+                                        .align(Alignment.BottomEnd)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                    if (user.isRestricted) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 14.dp)
                         ) {
                             Row(
                                 modifier = Modifier.padding(14.dp),
@@ -320,8 +391,8 @@ fun UserProfileScreen(
                                 Icon(
                                     imageVector = Icons.Default.Lock,
                                     contentDescription = null,
-                                    tint = androidx.compose.ui.graphics.Color(0xFFDC2626),
-                                    modifier = Modifier.size(24.dp)
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(22.dp)
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column {
@@ -329,42 +400,17 @@ fun UserProfileScreen(
                                         text = "Account Restricted",
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 14.sp,
-                                        color = androidx.compose.ui.graphics.Color(0xFF991B1B)
+                                        color = MaterialTheme.colorScheme.onErrorContainer
                                     )
                                     Text(
                                         text = "This account has been restricted by platform administration.",
                                         fontSize = 12.sp,
-                                        color = androidx.compose.ui.graphics.Color(0xFFB91C1C)
+                                        color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
                                     )
                                 }
                             }
                         }
                     }
-
-                    // Avatar & Presence
-                    Box(
-                        modifier = Modifier.padding(top = 8.dp)
-                    ) {
-                        LenoAvatar(
-                            avatarUrl = user.avatarUrl,
-                            isOfficial = isOfficialChannel,
-                            size = 100.dp,
-                            contentDescription = user.displayName,
-                            username = user.username,
-                            userId = userId
-                        )
-                        if (user.isOnline && !isOfficialChannel) {
-                            Box(
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .clip(CircleShape)
-                                    .background(OnlineGreen)
-                                    .align(Alignment.BottomEnd)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
 
                     // Display Name & Verified Badge
                     Row(
@@ -458,7 +504,7 @@ fun UserProfileScreen(
                                     text = linoIdText,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = LenoMonoFont,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
@@ -466,7 +512,8 @@ fun UserProfileScreen(
                                 onClick = {
                                     clipboardManager.setText(AnnotatedString(linoIdText))
                                     Toast.makeText(context, "Leno ID copied", Toast.LENGTH_SHORT).show()
-                                }
+                                },
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.ContentCopy,
@@ -683,7 +730,8 @@ fun UserProfileScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(32.dp))
+                    Spacer(modifier = Modifier.height(24.dp))
+                    }
                 }
             }
         }

@@ -1,7 +1,11 @@
 package com.example
 
+import com.example.data.AppDatabase
+import com.example.data.entity.MessageEntity
 import com.example.data.model.Message
 import com.example.data.repository.MessageRepository
+import com.example.data.service.RemoteAccountService
+import com.example.util.MessageBackupStore
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -107,5 +111,94 @@ class MessageRepositoryTest {
         assertEquals("Check out this photo!", sentMessage?.text)
         assertNotNull(sentMessage?.imageUrl)
         assertTrue(sentMessage?.imageUrl?.contains("firebasestorage.googleapis.com") == true)
+    }
+
+    @Test
+    fun remoteMessageParser_extractsReactionQuotedReplyAndEditedAt() {
+        val service = RemoteAccountService()
+        val parsed = service.parseMessageFromData(
+            docId = "msg_42",
+            data = mapOf(
+                "messageId" to "msg_42",
+                "senderId" to "usr_a",
+                "receiverId" to "usr_b",
+                "text" to "Updated homework solution",
+                "timestamp" to 1700000100000L,
+                "status" to "SENT",
+                "read" to true,
+                "reaction" to "❤️",
+                "replyToMessageId" to "msg_41",
+                "replyToText" to "Check question 3",
+                "replyToSenderName" to "Alice",
+                "editedAt" to 1700000200000L
+            )
+        )
+
+        assertNotNull(parsed)
+        assertEquals("msg_42", parsed?.messageId)
+        assertEquals("READ", parsed?.status)
+        assertTrue(parsed?.isRead == true)
+        assertEquals("❤️", parsed?.reaction)
+        assertEquals("msg_41", parsed?.replyToMessageId)
+        assertEquals("Check question 3", parsed?.replyToText)
+        assertEquals("Alice", parsed?.replyToSenderName)
+        assertEquals(1700000200000L, parsed?.editedAt)
+    }
+
+    @Test
+    fun messageBackupStore_mergeMonotonicPreservesNewerEditsRepliesReactionsAndReadState() {
+        val existing = MessageEntity(
+            messageId = "msg_99",
+            senderId = "usr_1",
+            receiverId = "usr_2",
+            text = "Edited text v2",
+            timestamp = 1700000000000L,
+            status = "READ",
+            read = true,
+            reaction = "👍",
+            replyToMessageId = "msg_98",
+            replyToText = "Original prompt",
+            replyToSenderName = "Bob",
+            editedAt = 1700000500000L
+        )
+        val staleIncoming = MessageEntity(
+            messageId = "msg_99",
+            senderId = "usr_1",
+            receiverId = "usr_2",
+            text = "Stale unedited text",
+            timestamp = 1700000000000L,
+            status = "SENT",
+            read = false,
+            reaction = null,
+            replyToMessageId = null,
+            editedAt = 1700000100000L
+        )
+
+        val merged = MessageBackupStore.mergeMonotonic(existing, staleIncoming)
+        assertEquals("Edited text v2", merged.text)
+        assertEquals(1700000500000L, merged.editedAt)
+        assertEquals("READ", merged.status)
+        assertTrue(merged.read)
+        assertEquals("👍", merged.reaction)
+        assertEquals("msg_98", merged.replyToMessageId)
+        assertEquals("Original prompt", merged.replyToText)
+        assertEquals("Bob", merged.replyToSenderName)
+
+        // Newer edit overwrites older edit
+        val newerIncoming = existing.copy(
+            text = "Edited text v3",
+            editedAt = 1700000900000L,
+            reaction = "🔥"
+        )
+        val mergedNewer = MessageBackupStore.mergeMonotonic(existing, newerIncoming)
+        assertEquals("Edited text v3", mergedNewer.text)
+        assertEquals(1700000900000L, mergedNewer.editedAt)
+        assertEquals("🔥", mergedNewer.reaction)
+    }
+
+    @Test
+    fun appDatabase_migration19To20IsRegistered() {
+        assertEquals(19, AppDatabase.MIGRATION_19_20.startVersion)
+        assertEquals(20, AppDatabase.MIGRATION_19_20.endVersion)
     }
 }

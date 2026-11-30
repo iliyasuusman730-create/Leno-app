@@ -5,6 +5,7 @@ import com.example.data.LenoRepository
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -22,7 +24,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
@@ -48,6 +52,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -71,12 +76,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.example.ui.components.AdminTeacherApplicationsDialog
 import com.example.ui.components.ChangePasswordDialog
 import com.example.ui.components.ContactSupportDialog
 import com.example.ui.components.DisableSecurityPinDialog
+import com.example.ui.components.LenoAvatar
 import com.example.ui.components.SetupSecurityPinDialog
+import com.example.util.MaxContentWidth
 import com.example.util.ThemeMode
 import com.example.viewmodel.LenoViewModel
 
@@ -86,8 +92,12 @@ fun SettingsScreen(
     onLogoutSuccess: () -> Unit,
     onNavigateToProtectAccount: () -> Unit = {},
     onOpenChat: (String) -> Unit = {},
-    onOpenSupportChat: (String) -> Unit = onOpenChat
+    onOpenSupportChat: (String) -> Unit = onOpenChat,
+    onBack: (() -> Unit)? = null
 ) {
+    if (onBack != null) {
+        BackHandler { onBack() }
+    }
     val currentUser by viewModel.currentUser.collectAsState()
     val userSettings by viewModel.userSettings.collectAsState()
     val themeMode by viewModel.themeMode.collectAsState()
@@ -122,18 +132,51 @@ fun SettingsScreen(
     val scrollState = rememberScrollState()
     val context = LocalContext.current
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .verticalScroll(scrollState)
-            .padding(16.dp)
+            .background(MaterialTheme.colorScheme.background),
+        contentAlignment = Alignment.TopCenter
     ) {
-        Text(
-            text = "Settings",
-            style = MaterialTheme.typography.displayLarge.copy(fontSize = 28.sp, fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.onBackground
-        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = MaxContentWidth)
+                .verticalScroll(scrollState)
+                .padding(16.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (onBack != null) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("settings_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
+                Column {
+                    Text(
+                        text = "Settings",
+                        style = MaterialTheme.typography.displayLarge.copy(fontSize = 26.sp, fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "Preferences, security & account controls",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
 
         Spacer(modifier = Modifier.height(20.dp))
 
@@ -193,17 +236,25 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = when (themeMode) {
-                            ThemeMode.SYSTEM -> Icons.Default.BrightnessAuto
-                            ThemeMode.DARK -> Icons.Default.DarkMode
-                            ThemeMode.LIGHT -> Icons.Default.LightMode
-                        },
-                        contentDescription = "Theme Appearance",
-                        tint = accentColor,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(modifier = Modifier.width(14.dp))
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDarkActive) 0.45f else 0.7f),
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = when (themeMode) {
+                                    ThemeMode.SYSTEM -> Icons.Default.BrightnessAuto
+                                    ThemeMode.DARK -> Icons.Default.DarkMode
+                                    ThemeMode.LIGHT -> Icons.Default.LightMode
+                                },
+                                contentDescription = "Theme Appearance",
+                                tint = accentColor,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Theme Appearance",
@@ -312,7 +363,7 @@ fun SettingsScreen(
                     title = "Protect Your Account",
                     subtitle = "Manage backup recovery code, Google & email recovery, and activity log.",
                     badge = if (currentUser?.isAccountProtected == true) "Protected ✓" else "Recommended",
-                    badgeColor = if (currentUser?.isAccountProtected == true) com.example.ui.theme.LenoSuccess else com.example.ui.theme.LenoPrimary,
+                    badgeColor = if (currentUser?.isAccountProtected == true) com.example.ui.theme.LenoSuccess else accentColor,
                     onClick = { onNavigateToProtectAccount() },
                     tag = "setting_protect_account_row"
                 )
@@ -405,7 +456,7 @@ fun SettingsScreen(
                         title = "Teacher Applications & Approvals",
                         subtitle = "Review submissions, verify credentials & grant teacher privileges",
                         badge = "Owner Console",
-                        badgeColor = com.example.ui.theme.LenoPrimary,
+                        badgeColor = accentColor,
                         onClick = { showAdminTeacherApplicationsDialog = true },
                         tag = "setting_admin_teacher_applications_row"
                     )
@@ -538,8 +589,10 @@ fun SettingsScreen(
                                 }
                                 Button(
                                     onClick = {
-                                        viewModel.switchToAccount(alt.userId) {
-                                            Toast.makeText(context, "Switched to @${alt.username}!", Toast.LENGTH_SHORT).show()
+                                        viewModel.switchToAccount(alt.userId) { res ->
+                                            res.onFailure { err ->
+                                                Toast.makeText(context, err.message ?: "Unable to switch account", Toast.LENGTH_LONG).show()
+                                            }
                                         }
                                     },
                                     shape = RoundedCornerShape(50),
@@ -651,6 +704,7 @@ fun SettingsScreen(
         }
 
         Spacer(modifier = Modifier.height(20.dp))
+        }
     }
 
     // Blocked Users Modal
@@ -673,16 +727,24 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    AsyncImage(
-                                        model = blockedUser?.avatarUrl,
-                                        contentDescription = "Avatar",
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    LenoAvatar(
+                                        avatarUrl = blockedUser?.avatarUrl,
+                                        isOfficial = blockedUser?.isOfficial == true,
+                                        size = 38.dp,
+                                        username = blockedUser?.username ?: block.targetId,
+                                        userId = blockedUser?.userId ?: block.targetId,
+                                        contentDescription = blockedUser?.displayName ?: "Blocked user avatar"
                                     )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(blockedUser?.displayName ?: block.targetId, fontWeight = FontWeight.SemiBold)
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = blockedUser?.displayName ?: block.targetId,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
                                 }
                                 OutlinedButton(onClick = { viewModel.unblockUser(block.targetId) }) {
                                     Text("Unblock", color = MaterialTheme.colorScheme.onSurface)
@@ -859,6 +921,8 @@ fun SettingSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
     tag: String
 ) {
+    val isDark = com.example.ui.theme.LocalLenoDarkTheme.current
+    val iconTint = if (isDark) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -868,11 +932,18 @@ fun SettingSwitchRow(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.weight(1f)
         ) {
-            val iconTint = if (com.example.ui.theme.LocalLenoDarkTheme.current) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
-            Icon(icon, contentDescription = title, tint = iconTint, modifier = Modifier.size(24.dp))
-            Spacer(modifier = Modifier.width(14.dp))
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDark) 0.45f else 0.7f),
+                modifier = Modifier.size(38.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = title, tint = iconTint, modifier = Modifier.size(20.dp))
+                }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
             Column {
-                Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp), fontWeight = FontWeight.Bold)
+                Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.5.sp), fontWeight = FontWeight.Bold)
                 Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -895,6 +966,8 @@ fun SettingActionRow(
     badge: String? = null,
     badgeColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary
 ) {
+    val isDark = com.example.ui.theme.LocalLenoDarkTheme.current
+    val iconTint = if (isDark) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -903,12 +976,19 @@ fun SettingActionRow(
             .testTag(tag),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        val iconTint = if (com.example.ui.theme.LocalLenoDarkTheme.current) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
-        Icon(icon, contentDescription = title, tint = iconTint, modifier = Modifier.size(24.dp))
-        Spacer(modifier = Modifier.width(14.dp))
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDark) 0.45f else 0.7f),
+            modifier = Modifier.size(38.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = title, tint = iconTint, modifier = Modifier.size(20.dp))
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp), fontWeight = FontWeight.Bold)
+                Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.5.sp), fontWeight = FontWeight.Bold)
                 if (badge != null) {
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(badge, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = badgeColor)
