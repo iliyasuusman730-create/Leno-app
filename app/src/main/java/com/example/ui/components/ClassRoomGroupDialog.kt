@@ -7,12 +7,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
@@ -55,6 +58,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRowDefaults
+import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -69,8 +74,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,6 +105,8 @@ import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.DisposableEffect
@@ -152,6 +162,7 @@ fun ClassRoomGroupDialog(
     seenByMap: Map<String, Set<String>> = emptyMap(),
     onEditLesson: ((LessonEntity) -> Unit)? = null,
     onDeleteLesson: ((LessonEntity) -> Unit)? = null,
+    onOpenProfile: ((String) -> Unit)? = null,
     initialTab: Int = 0
 ) {
     val context = LocalContext.current
@@ -160,7 +171,12 @@ fun ClassRoomGroupDialog(
     var studentForCertificateAward by remember { mutableStateOf<Pair<String, String>?>(null) }
     var studentToRemove by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showAddStudentDialog by remember { mutableStateOf(false) }
-    val tabs = listOf("📚 Lessons (${lessons.size})", "❓ Q&A (${questions.size})", "👥 Members", "ℹ️ About")
+    var showPinNoticeDialog by remember { mutableStateOf(false) }
+    var pinNoticeInput by remember(classItem.classId, classItem.pinnedAnnouncement) {
+        mutableStateOf(classItem.pinnedAnnouncement)
+    }
+    val allUsers by (viewModel?.allUsers?.collectAsState() ?: remember { mutableStateOf(emptyList<UserEntity>()) })
+    val tabs = listOf("Lessons (${lessons.size})", "Q&A (${questions.size})", "Members", "About")
 
     val currentUserName = currentUser?.displayName?.ifBlank { currentUser.username } ?: "You"
     val currentUserLinoId = currentUser?.linoId?.ifBlank {
@@ -168,15 +184,6 @@ fun ClassRoomGroupDialog(
     } ?: "LEN-00000000"
 
     val isOwnerInstructor = classItem.instructorUserId == (currentUser?.userId ?: "")
-    val isAnotherTeacher = (currentUser?.isTeacher == true || currentUser?.role.equals("TEACHER", true) || currentUser?.teacherStatus.equals("APPROVED", true)) && !isOwnerInstructor && !isAdmin
-
-    if (isAnotherTeacher) {
-        LaunchedEffect(Unit) {
-            Toast.makeText(context, "Unauthorized: Teachers cannot access another teacher's class.", Toast.LENGTH_LONG).show()
-            onDismiss()
-        }
-        return
-    }
 
     LaunchedEffect(classItem.classId, currentUser?.userId) {
         val uid = currentUser?.userId.orEmpty()
@@ -210,15 +217,19 @@ fun ClassRoomGroupDialog(
                     .navigationBarsPadding()
             ) {
                 // Slim Full-Screen Classroom Header Bar
-                Surface(
-                    color = if (isDark) Color(0xFF0A3B2C) else LenoPrimary,
-                    modifier = Modifier.fillMaxWidth()
+                val headerBrush = Brush.horizontalGradient(
+                    if (isDark) listOf(Color(0xFF07291E), Color(0xFF0D4432)) else listOf(LenoPrimaryDark, LenoPrimary)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(headerBrush)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .statusBarsPadding()
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
@@ -236,7 +247,7 @@ fun ClassRoomGroupDialog(
 
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(36.dp)
                                 .clip(CircleShape)
                                 .background(Color.White.copy(alpha = 0.2f)),
                             contentAlignment = Alignment.Center
@@ -245,7 +256,7 @@ fun ClassRoomGroupDialog(
                                 imageVector = Icons.Default.School,
                                 contentDescription = null,
                                 tint = Color.White,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                         }
 
@@ -260,18 +271,68 @@ fun ClassRoomGroupDialog(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            val roleLabel = when {
-                                isInstructor -> "Teacher"
-                                isAdmin -> "Admin"
-                                else -> "Enrolled"
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "${classItem.subject} • ${classItem.enrolledStudentsCount + 1} members",
+                                    fontSize = 11.sp,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                val roleLabel = when {
+                                    isInstructor -> "Teacher"
+                                    isAdmin -> "Admin"
+                                    else -> "Enrolled"
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = Color.White.copy(alpha = 0.18f)
+                                ) {
+                                    Text(
+                                        text = roleLabel,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
-                            Text(
-                                text = "${classItem.subject} • ${classItem.enrolledStudentsCount + 1} members • $roleLabel",
-                                fontSize = 11.sp,
-                                color = Color.White.copy(alpha = 0.85f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        }
+
+                        IconButton(
+                            onClick = { LessonProgressManager.shareClassInvite(context, classItem) },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("classroom_share_invite_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = "Share Class Invite",
+                                tint = Color.White
                             )
+                        }
+
+                        if ((isOwnerInstructor || isAdmin) && viewModel != null) {
+                            IconButton(
+                                onClick = {
+                                    pinNoticeInput = classItem.pinnedAnnouncement
+                                    showPinNoticeDialog = true
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("classroom_header_pin_notice_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PushPin,
+                                    contentDescription = "Pin Classroom Notice",
+                                    tint = Color.White
+                                )
+                            }
                         }
 
                         if ((isOwnerInstructor || isAdmin) && onEditClass != null) {
@@ -294,19 +355,30 @@ fun ClassRoomGroupDialog(
                 // Tabs Navigation
                 ScrollableTabRow(
                     selectedTabIndex = selectedTab,
-                    edgePadding = 12.dp,
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                    contentColor = LenoPrimary
+                    edgePadding = 6.dp,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = LenoPrimary,
+                    indicator = { tabPositions ->
+                        if (selectedTab < tabPositions.size) {
+                            TabRowDefaults.SecondaryIndicator(
+                                modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
+                                height = 3.dp,
+                                color = LenoPrimary
+                            )
+                        }
+                    }
                 ) {
                     tabs.forEachIndexed { index, title ->
                         Tab(
                             selected = selectedTab == index,
                             onClick = { selectedTab = index },
+                            selectedContentColor = LenoPrimary,
+                            unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             text = {
                                 Text(
                                     text = title,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Normal
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Medium
                                 )
                             }
                         )
@@ -330,7 +402,12 @@ fun ClassRoomGroupDialog(
                             onAddLesson = onAddLesson,
                             onEditLesson = onEditLesson,
                             onDeleteLesson = onDeleteLesson,
-                            onOpenCertificate = onOpenCertificate
+                            onOpenCertificate = onOpenCertificate,
+                            isOwnerOrAdmin = (isOwnerInstructor || isAdmin) && viewModel != null,
+                            onEditPinnedNotice = {
+                                pinNoticeInput = classItem.pinnedAnnouncement
+                                showPinNoticeDialog = true
+                            }
                         )
 
                         1 -> ClassQuestionsTab(
@@ -349,6 +426,7 @@ fun ClassRoomGroupDialog(
                             currentUserName = currentUserName,
                             currentUserLinoId = currentUserLinoId,
                             enrolledStudents = enrolledStudents,
+                            allUsers = allUsers,
                             isInstructor = effectiveInstructor,
                             onChatWithInstructor = onChatWithInstructor,
                             onOpenCertificate = onOpenCertificate,
@@ -358,7 +436,8 @@ fun ClassRoomGroupDialog(
                             onShowAddStudent = { showAddStudentDialog = true },
                             onPromptRemoveStudent = { sId, sName ->
                                 studentToRemove = Pair(sId, sName)
-                            }
+                            },
+                            onOpenProfile = onOpenProfile
                         )
 
                         3 -> ClassAboutTab(
@@ -442,6 +521,76 @@ fun ClassRoomGroupDialog(
                 }
             )
         }
+
+        if (showPinNoticeDialog && viewModel != null) {
+            AlertDialog(
+                onDismissRequest = { showPinNoticeDialog = false },
+                title = {
+                    Text(
+                        text = "Classroom Pinned Notice",
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Students enrolled in ${classItem.title} will see this notice at the top of the Lessons tab.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = pinNoticeInput,
+                            onValueChange = { if (it.length <= 400) pinNoticeInput = it },
+                            placeholder = { Text("e.g., Live quiz on Friday at 4:00 PM!") },
+                            minLines = 3,
+                            maxLines = 5,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("classroom_pin_notice_input")
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            viewModel.updateClassPinnedAnnouncement(
+                                classId = classItem.classId,
+                                announcement = pinNoticeInput
+                            ) { success, msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                if (success) showPinNoticeDialog = false
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = LenoPrimary),
+                        modifier = Modifier.testTag("classroom_pin_notice_save_btn")
+                    ) {
+                        Text("Save Notice", fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (classItem.pinnedAnnouncement.isNotBlank()) {
+                            TextButton(
+                                onClick = {
+                                    viewModel.updateClassPinnedAnnouncement(
+                                        classId = classItem.classId,
+                                        announcement = ""
+                                    ) { success, msg ->
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        if (success) showPinNoticeDialog = false
+                                    }
+                                }
+                            ) {
+                                Text("Clear", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                        TextButton(onClick = { showPinNoticeDialog = false }) {
+                            Text("Cancel")
+                        }
+                    }
+                }
+            )
+        }
     }
 }
 
@@ -474,11 +623,11 @@ fun ClassVoiceNotePlayer(
         border = BorderStroke(1.dp, accentColor.copy(alpha = 0.25f)),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(vertical = 2.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
         ) {
             IconButton(
                 onClick = {
@@ -575,6 +724,7 @@ private fun ClassQuestionsTab(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val storageService = remember { FirebaseStorageService() }
     val timeFormat = remember { SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()) }
     var questionInput by remember { mutableStateOf("") }
     var answeringQuestionId by remember { mutableStateOf<String?>(null) }
@@ -667,36 +817,62 @@ private fun ClassQuestionsTab(
 
     val isDarkQna = LocalLenoDarkTheme.current
     Column(modifier = Modifier.fillMaxSize()) {
-        // Notice Banner
+        // Slim Notice Strip
         Surface(
             color = if (isDarkQna) {
-                if (isInstructor) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else Color(0xFF103324)
+                if (isInstructor) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else Color(0xFF103324)
             } else {
                 if (isInstructor) LenoPrimaryVeryLight else Color(0xFFE8F5E9)
             },
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = if (isInstructor) 2.dp else 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = Icons.Default.Info,
                     contentDescription = null,
                     tint = if (isDarkQna) Color(0xFF6EE7B7) else if (isInstructor) LenoPrimaryDark else Color(0xFF2E7D32),
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(14.dp)
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = if (isInstructor) {
-                        "Teacher Role: Review and answer student questions below. Tap 'Add Lesson Note' to post new syllabus materials."
+                        "Answer questions or post updates below"
                     } else {
-                        "Student Rule: In this class, students can only ask questions. Your teacher will reply with verified answers and lesson notes."
+                        "Ask a question or send a voice note below"
                     },
                     fontSize = 11.sp,
                     color = if (isDarkQna) Color.White else com.example.ui.theme.LenoBlack,
-                    lineHeight = 15.sp
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+                if (isInstructor) {
+                    TextButton(
+                        onClick = onAddLessonNote,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("teacher_add_note_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = null,
+                            tint = if (isDarkQna) Color(0xFF8CE9C6) else LenoPrimaryDark,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = "Lesson Note",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            color = if (isDarkQna) Color(0xFF8CE9C6) else LenoPrimaryDark
+                        )
+                    }
+                }
             }
         }
 
@@ -742,9 +918,9 @@ private fun ClassQuestionsTab(
                     .weight(1f)
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                item { Spacer(modifier = Modifier.height(8.dp)) }
+                item { Spacer(modifier = Modifier.height(4.dp)) }
 
                 items(questions, key = { it.questionId }) { q ->
                     val isMyQuestion = q.senderUserId == currentUserId
@@ -761,7 +937,7 @@ private fun ClassQuestionsTab(
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
+                        Column(modifier = Modifier.padding(10.dp)) {
                             // Question Header
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -849,11 +1025,18 @@ private fun ClassQuestionsTab(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(8.dp))
-
                             val isTeacherPost = q.senderRole.equals("TEACHER", ignoreCase = true)
+                            val hasAudio = !q.audioUrl.isNullOrBlank()
+                            val trimmedQText = q.questionText.trim()
+                            val isAutoVoicePlaceholder = hasAudio && (
+                                trimmedQText.equals("🎤 Voice Note", ignoreCase = true) ||
+                                    trimmedQText.startsWith("🎤 Teacher Voice Note", ignoreCase = true) ||
+                                    trimmedQText.startsWith("🎤 Voice Question", ignoreCase = true)
+                                )
+
                             // Question / Announcement Content
-                            if (q.questionText.isNotBlank()) {
+                            if (trimmedQText.isNotBlank() && !isAutoVoicePlaceholder) {
+                                Spacer(modifier = Modifier.height(6.dp))
                                 Row(verticalAlignment = Alignment.Top) {
                                     if (!isTeacherPost) {
                                         Text(
@@ -864,7 +1047,7 @@ private fun ClassQuestionsTab(
                                         )
                                     }
                                     Text(
-                                        text = q.questionText,
+                                        text = trimmedQText,
                                         fontSize = 13.sp,
                                         fontWeight = if (isTeacherPost) FontWeight.SemiBold else FontWeight.Normal,
                                         color = MaterialTheme.colorScheme.onSurface,
@@ -874,10 +1057,10 @@ private fun ClassQuestionsTab(
                             }
 
                             // Voice Question/Note Playback (if audio exists)
-                            if (!q.audioUrl.isNullOrBlank()) {
+                            if (hasAudio) {
                                 Spacer(modifier = Modifier.height(6.dp))
                                 ClassVoiceNotePlayer(
-                                    audioUrl = q.audioUrl,
+                                    audioUrl = q.audioUrl!!,
                                     durationSec = q.audioDurationSeconds,
                                     accentColor = if (isTeacherPost) Color(0xFF2E7D32) else LenoPrimary,
                                     label = if (isTeacherPost) "Teacher Voice Note" else "Student Voice Question"
@@ -955,9 +1138,9 @@ private fun ClassQuestionsTab(
                                 )
                             }
 
-                            // Instructor Action: Answer this question
-                            if (isInstructor) {
-                                Spacer(modifier = Modifier.height(8.dp))
+                            // Instructor Action: Answer student questions only (not Teacher Board Notes)
+                            if (isInstructor && !isTeacherPost) {
+                                Spacer(modifier = Modifier.height(6.dp))
                                 if (!isAnsweringThis) {
                                     Button(
                                         onClick = {
@@ -1018,7 +1201,7 @@ private fun ClassQuestionsTab(
                                                             isRecordingTeacherAnswer = false
                                                             recordedTeacherAudioFile = null
                                                         },
-                                                        modifier = Modifier.size(28.dp)
+                                                        modifier = Modifier.size(48.dp)
                                                     ) {
                                                         Icon(Icons.Default.Delete, contentDescription = "Cancel", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
                                                     }
@@ -1030,7 +1213,7 @@ private fun ClassQuestionsTab(
                                                             recordedTeacherAudioFile = res.getOrNull()
                                                             teacherAudioDurationSec = finalDur
                                                         },
-                                                        modifier = Modifier.size(28.dp)
+                                                        modifier = Modifier.size(48.dp)
                                                     ) {
                                                         Icon(Icons.Default.Stop, contentDescription = "Done Recording", tint = LenoPrimaryDark, modifier = Modifier.size(18.dp))
                                                     }
@@ -1056,7 +1239,7 @@ private fun ClassQuestionsTab(
                                                             recordedTeacherAudioFile = null
                                                             teacherAudioDurationSec = 0
                                                         },
-                                                        modifier = Modifier.size(36.dp)
+                                                        modifier = Modifier.size(48.dp)
                                                     ) {
                                                         Icon(Icons.Default.Close, contentDescription = "Remove", tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(16.dp))
                                                     }
@@ -1107,9 +1290,14 @@ private fun ClassQuestionsTab(
                                                         if (answerInput.isNotBlank() || recordedTeacherAudioFile != null) {
                                                             coroutineScope.launch {
                                                                 val audioUrl = recordedTeacherAudioFile?.let { file ->
-                                                                    val storageService = FirebaseStorageService()
-                                                                    val res = storageService.uploadVoiceNoteFile(file, classItem.classId)
-                                                                    res.getOrDefault(AudioRecorderHelper.convertAudioFileToBase64DataUrl(file))
+                                                                    storageService.uploadVoiceNoteFile(file, classItem.classId).getOrElse { err ->
+                                                                        Toast.makeText(
+                                                                            context,
+                                                                            err.message ?: "Voice note exceeds the 650 KB limit. Try a shorter recording.",
+                                                                            Toast.LENGTH_LONG
+                                                                        ).show()
+                                                                        return@launch
+                                                                    }
                                                                 }
                                                                 val finalAnsText = if (answerInput.isNotBlank()) answerInput.trim() else "🎤 Voice Explanation"
                                                                 onAnswerQuestion(q.questionId, finalAnsText, audioUrl, teacherAudioDurationSec)
@@ -1190,7 +1378,7 @@ private fun ClassQuestionsTab(
                                         audioRecorderHelper.stopRecording()
                                         isRecordingStudentQuestion = false
                                     },
-                                    modifier = Modifier.size(36.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Delete,
@@ -1199,8 +1387,6 @@ private fun ClassQuestionsTab(
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
-
-                                Spacer(modifier = Modifier.width(6.dp))
 
                                 // Send voice question
                                 IconButton(
@@ -1212,9 +1398,16 @@ private fun ClassQuestionsTab(
                                         if (audioFile != null && audioFile.exists() && audioFile.length() > 44L) {
                                             isUploadingStudentAudio = true
                                             coroutineScope.launch {
-                                                val storageService = FirebaseStorageService()
                                                 val uploadRes = storageService.uploadVoiceNoteFile(audioFile, classItem.classId)
-                                                val audioUrl = uploadRes.getOrDefault(AudioRecorderHelper.convertAudioFileToBase64DataUrl(audioFile))
+                                                val audioUrl = uploadRes.getOrElse { err ->
+                                                    isUploadingStudentAudio = false
+                                                    Toast.makeText(
+                                                        context,
+                                                        err.message ?: "Voice question exceeds the 650 KB limit. Try a shorter recording.",
+                                                        Toast.LENGTH_LONG
+                                                    ).show()
+                                                    return@launch
+                                                }
                                                 val durMins = finalDuration / 60
                                                 val durSecs = finalDuration % 60
                                                 val durationStr = String.format(Locale.getDefault(), "%d:%02d", durMins, durSecs)
@@ -1224,17 +1417,23 @@ private fun ClassQuestionsTab(
                                         }
                                     },
                                     modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(LenoPrimary)
+                                        .size(48.dp)
                                         .testTag("student_send_voice_question_btn")
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Send,
-                                        contentDescription = "Send Voice Question",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(LenoPrimary)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Send,
+                                            contentDescription = "Send Voice Question",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1261,25 +1460,47 @@ private fun ClassQuestionsTab(
                             }
                         }
                     } else {
-                        // Standard input bar with text field + mic button + send button
+                        // Compact input bar: text field + mic button + send button
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OutlinedTextField(
-                                value = questionInput,
-                                onValueChange = { questionInput = it },
-                                placeholder = { Text("Ask teacher a question...", fontSize = 12.sp) },
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .testTag("student_ask_question_input"),
-                                shape = RoundedCornerShape(20.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = LenoPrimary,
-                                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
-                                ),
-                                maxLines = 3
-                            )
+                                    .heightIn(min = 44.dp)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.CenterStart,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                ) {
+                                    if (questionInput.isEmpty()) {
+                                        Text(
+                                            text = "Ask a question or record voice...",
+                                            fontSize = 13.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = questionInput,
+                                        onValueChange = { questionInput = it },
+                                        textStyle = TextStyle(
+                                            fontSize = 14.sp,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        ),
+                                        cursorBrush = SolidColor(LenoPrimary),
+                                        maxLines = 3,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("student_ask_question_input")
+                                    )
+                                }
+                            }
 
                             Spacer(modifier = Modifier.width(6.dp))
 
@@ -1292,7 +1513,7 @@ private fun ClassQuestionsTab(
                                     }
                                 },
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.surfaceVariant)
                                     .testTag("student_record_voice_question_btn")
@@ -1315,7 +1536,7 @@ private fun ClassQuestionsTab(
                                     }
                                 },
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
                                     .background(LenoPrimary)
                                     .testTag("student_ask_question_submit_btn")
@@ -1329,13 +1550,6 @@ private fun ClassQuestionsTab(
                             }
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "🎙️ Voice notes allowed: Tap the mic icon to ask your question by voice, or type above.",
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             } else {
                 // TEACHER: Can post announcements, messages, or voice notes to the board + Add Lesson Note
@@ -1385,7 +1599,7 @@ private fun ClassQuestionsTab(
                                         isRecordingTeacherBoardNote = false
                                         recordedTeacherBoardAudioFile = null
                                     },
-                                    modifier = Modifier.size(36.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Delete,
@@ -1394,8 +1608,6 @@ private fun ClassQuestionsTab(
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
-
-                                Spacer(modifier = Modifier.width(6.dp))
 
                                 // Stop recording & save
                                 IconButton(
@@ -1409,17 +1621,22 @@ private fun ClassQuestionsTab(
                                             teacherBoardAudioDurationSec = finalDuration
                                         }
                                     },
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF2E7D32))
+                                    modifier = Modifier.size(48.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Stop,
-                                        contentDescription = "Done Recording",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF2E7D32))
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Stop,
+                                            contentDescription = "Done Recording",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1467,34 +1684,56 @@ private fun ClassQuestionsTab(
                                             recordedTeacherBoardAudioFile = null
                                             teacherBoardAudioDurationSec = 0
                                         },
-                                        modifier = Modifier.size(24.dp)
+                                        modifier = Modifier.size(48.dp)
                                     ) {
-                                        Icon(Icons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(14.dp))
+                                        Icon(Icons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp))
                                     }
                                 }
                             }
                             Spacer(modifier = Modifier.height(6.dp))
                         }
 
-                        // Input bar: Type announcement / message + Mic button + Send button
+                        // Compact input bar: Type message + Mic button + Send button
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OutlinedTextField(
-                                value = teacherBoardMessageInput,
-                                onValueChange = { teacherBoardMessageInput = it },
-                                placeholder = { Text("Post message or voice note to class board...", fontSize = 12.sp) },
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .testTag("teacher_board_message_input"),
-                                shape = RoundedCornerShape(20.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = LenoPrimary,
-                                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
-                                ),
-                                maxLines = 3
-                            )
+                                    .heightIn(min = 44.dp)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.CenterStart,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                ) {
+                                    if (teacherBoardMessageInput.isEmpty()) {
+                                        Text(
+                                            text = "Message or voice note...",
+                                            fontSize = 13.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = teacherBoardMessageInput,
+                                        onValueChange = { teacherBoardMessageInput = it },
+                                        textStyle = TextStyle(
+                                            fontSize = 14.sp,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        ),
+                                        cursorBrush = SolidColor(LenoPrimary),
+                                        maxLines = 3,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("teacher_board_message_input")
+                                    )
+                                }
+                            }
 
                             Spacer(modifier = Modifier.width(6.dp))
 
@@ -1529,9 +1768,15 @@ private fun ClassQuestionsTab(
                                         isUploadingTeacherBoardAudio = true
                                         coroutineScope.launch {
                                             val audioUrl = recordedTeacherBoardAudioFile?.let { file ->
-                                                val storageService = FirebaseStorageService()
-                                                val uploadRes = storageService.uploadVoiceNoteFile(file, classItem.classId)
-                                                uploadRes.getOrDefault(AudioRecorderHelper.convertAudioFileToBase64DataUrl(file))
+                                                storageService.uploadVoiceNoteFile(file, classItem.classId).getOrElse { err ->
+                                                    isUploadingTeacherBoardAudio = false
+                                                    Toast.makeText(
+                                                        context,
+                                                        err.message ?: "Voice note exceeds the 650 KB limit. Try a shorter recording.",
+                                                        Toast.LENGTH_LONG
+                                                    ).show()
+                                                    return@launch
+                                                }
                                             }
                                             val finalText = if (teacherBoardMessageInput.isNotBlank()) teacherBoardMessageInput.trim() else "🎤 Voice Note"
                                             onAskQuestion(finalText, audioUrl, teacherBoardAudioDurationSec, "TEACHER")
@@ -1543,7 +1788,7 @@ private fun ClassQuestionsTab(
                                     }
                                 },
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
                                     .background(LenoPrimary)
                                     .testTag("teacher_board_send_btn")
@@ -1556,994 +1801,8 @@ private fun ClassQuestionsTab(
                                 )
                             }
                         }
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        // Quick Syllabus Note Button
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "🎙️ Teacher Mode: Post messages & voice notes to the board",
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-
-                            OutlinedButton(
-                                onClick = onAddLessonNote,
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                modifier = Modifier.testTag("teacher_add_note_btn")
-                            ) {
-                                Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(12.dp))
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text("Add Lesson Note", fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
                     }
                 }
-            }
-        }
-    }
-}
-
-// ----------------------------------------------------
-// TAB 0: CURRICULUM SECTIONS & LESSONS
-// ----------------------------------------------------
-@Composable
-private fun ClassLessonsTab(
-    classItem: ClassEntity,
-    lessons: List<LessonEntity>,
-    isInstructor: Boolean,
-    currentUserId: String = "",
-    seenByMap: Map<String, Set<String>> = emptyMap(),
-    onOpenLesson: (LessonEntity) -> Unit,
-    onAddLesson: () -> Unit,
-    onEditLesson: ((LessonEntity) -> Unit)? = null,
-    onDeleteLesson: ((LessonEntity) -> Unit)? = null,
-    onOpenCertificate: ((ClassEntity) -> Unit)? = null
-) {
-    val context = LocalContext.current
-    val isDark = LocalLenoDarkTheme.current
-    val updateTick by LessonProgressManager.updateTick.collectAsState()
-    var lessonFilter by remember { mutableIntStateOf(0) } // 0 = All, 1 = Unfinished, 2 = Quizzes
-
-    val sortedLessons = remember(lessons) {
-        lessons.sortedWith(compareBy<LessonEntity> { it.orderIndex }.thenBy { it.createdAt })
-    }
-    val seenLessonIds = remember(seenByMap, currentUserId, sortedLessons, updateTick) {
-        sortedLessons.filter { lesson ->
-            seenByMap[lesson.lessonId]?.contains(currentUserId) == true ||
-                (currentUserId.isNotBlank() && LessonProgressManager.isLessonSeen(context, currentUserId, classItem.classId, lesson.lessonId))
-        }.map { it.lessonId }.toSet()
-    }
-    val filteredLessons = remember(sortedLessons, lessonFilter, currentUserId, updateTick) {
-        when (lessonFilter) {
-            1 -> sortedLessons.filter { lesson ->
-                currentUserId.isBlank() ||
-                    !LessonProgressManager.isLessonCompleted(context, currentUserId, classItem.classId, lesson.lessonId)
-            }
-            2 -> sortedLessons.filter { lesson ->
-                lesson.content.contains("[quiz:", ignoreCase = true)
-            }
-            else -> sortedLessons
-        }
-    }
-    val curriculumSections = remember(filteredLessons) {
-        CurriculumSectionHelper.groupLessonsIntoSections(filteredLessons)
-    }
-
-    val nextLesson = remember(sortedLessons, currentUserId, updateTick) {
-        if (sortedLessons.isEmpty()) null
-        else sortedLessons.firstOrNull { lesson ->
-            currentUserId.isBlank() ||
-                !LessonProgressManager.isLessonCompleted(context, currentUserId, classItem.classId, lesson.lessonId)
-        } ?: sortedLessons.firstOrNull()
-    }
-
-    val doneBg = if (isDark) Color(0xFF103324) else Color(0xFFF0FDF4)
-    val doneBorder = if (isDark) Color(0xFF10B981).copy(alpha = 0.5f) else Color(0xFF86EFAC)
-    val doneText = if (isDark) Color(0xFF6EE7B7) else Color(0xFF15803D)
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-    ) {
-        if (isInstructor) {
-            Button(
-                onClick = onAddLesson,
-                colors = ButtonDefaults.buttonColors(containerColor = LenoPrimary),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
-                    .testTag("add_lesson_btn")
-            ) {
-                Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Add New Lesson to Curriculum", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-        } else if (nextLesson != null && currentUserId.isNotBlank()) {
-            // Up Next / Resume Card for students
-            val hasSeenNext = seenLessonIds.contains(nextLesson.lessonId)
-            val completedCount = remember(sortedLessons, currentUserId, updateTick) {
-                sortedLessons.count {
-                    LessonProgressManager.isLessonCompleted(context, currentUserId, classItem.classId, it.lessonId)
-                }
-            }
-            val progressFraction = (completedCount.toFloat() / sortedLessons.size.toFloat()).coerceIn(0f, 1f)
-            val isCertAwarded = remember(classItem.classId, currentUserId, updateTick) {
-                LessonProgressManager.isCertificateAwarded(context, classItem.classId, currentUserId)
-            }
-
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = doneBg,
-                border = BorderStroke(1.dp, doneBorder),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 10.dp)
-                    .clickable { onOpenLesson(nextLesson) }
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (completedCount >= sortedLessons.size) {
-                                "ALL LESSONS COMPLETED"
-                            } else if (hasSeenNext) {
-                                "CONTINUE LESSON"
-                            } else {
-                                "UP NEXT"
-                            },
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            letterSpacing = 0.8.sp
-                        )
-                        Text(
-                            text = "$completedCount/${sortedLessons.size} done",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = nextLesson.title,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "~${CurriculumSectionHelper.estimateReadingMinutes(nextLesson)} min read",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Button(
-                            onClick = { onOpenLesson(nextLesson) },
-                            colors = ButtonDefaults.buttonColors(containerColor = LenoPrimary),
-                            shape = RoundedCornerShape(50),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                            modifier = Modifier.defaultMinSize(minHeight = 36.dp)
-                        ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = if (hasSeenNext) "Resume" else "Start",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    LinearProgressIndicator(
-                        progress = { progressFraction },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(5.dp)
-                            .clip(RoundedCornerShape(4.dp)),
-                        color = LenoPrimary,
-                        trackColor = if (isDark) Color(0xFF1B3B2B) else Color(0xFFDCFCE7)
-                    )
-
-                    if (isCertAwarded && onOpenCertificate != null) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Button(
-                            onClick = { onOpenCertificate(classItem) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 44.dp)
-                                .testTag("classroom_view_cert_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.WorkspacePremium,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "View Teacher-Awarded Certificate",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Filter Pills Row when class has lessons
-        if (sortedLessons.isNotEmpty()) {
-            val filterItems = listOf(
-                0 to "All (${sortedLessons.size})",
-                1 to "Unfinished",
-                2 to "Quizzes"
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                filterItems.forEach { (idx, label) ->
-                    val selected = lessonFilter == idx
-                    Surface(
-                        onClick = { lessonFilter = idx },
-                        shape = RoundedCornerShape(20.dp),
-                        color = if (selected) {
-                            if (isDark) MaterialTheme.colorScheme.primaryContainer else LenoPrimaryVeryLight
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            if (selected) LenoPrimary else MaterialTheme.colorScheme.outlineVariant
-                        )
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        if (curriculumSections.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = if (lessonFilter == 2) Icons.Default.Quiz else Icons.Default.Book,
-                        contentDescription = null,
-                        tint = LenoPrimaryLight,
-                        modifier = Modifier.size(48.dp)
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = when {
-                            lessons.isEmpty() -> "Lessons are being prepared by teacher."
-                            lessonFilter == 1 -> "All caught up! Every lesson is finished."
-                            lessonFilter == 2 -> "No quiz lessons in this class yet."
-                            else -> "No lessons found."
-                        },
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        } else {
-            val firstIncompleteSectionIdx = remember(curriculumSections, currentUserId, updateTick) {
-                if (currentUserId.isBlank()) 0
-                else curriculumSections.indexOfFirst { sec ->
-                    sec.lessons.any { !LessonProgressManager.isLessonCompleted(context, currentUserId, classItem.classId, it.lessonId) }
-                }.takeIf { it >= 0 } ?: 0
-            }
-
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("classroom_curriculum_list")
-            ) {
-                items(curriculumSections.size) { index ->
-                    val section = curriculumSections[index]
-                    CollapsibleCurriculumSectionCard(
-                        section = section,
-                        classId = classItem.classId,
-                        currentUserId = currentUserId,
-                        isLocked = false,
-                        initiallyExpanded = index == firstIncompleteSectionIdx || curriculumSections.size <= 2 || lessonFilter != 0,
-                        seenLessonIds = seenLessonIds,
-                        seenByMap = seenByMap,
-                        isInstructor = isInstructor,
-                        onOpenLesson = onOpenLesson,
-                        onEditLesson = onEditLesson,
-                        onDeleteLesson = onDeleteLesson
-                    )
-                }
-
-                item { Spacer(modifier = Modifier.height(16.dp)) }
-            }
-        }
-    }
-}
-
-// ----------------------------------------------------
-// TAB 2: CLASS MEMBERS / ROSTER (SEE YOURSELF IN THE CLASS)
-// ----------------------------------------------------
-@Composable
-private fun ClassMembersTab(
-    classItem: ClassEntity,
-    currentUser: UserEntity?,
-    currentUserName: String,
-    currentUserLinoId: String,
-    enrolledStudents: List<UserEntity> = emptyList(),
-    isInstructor: Boolean,
-    onChatWithInstructor: () -> Unit,
-    onOpenCertificate: ((ClassEntity) -> Unit)? = null,
-    onAwardCertificate: (studentId: String, studentName: String) -> Unit = { _, _ -> },
-    onShowAddStudent: () -> Unit = {},
-    onPromptRemoveStudent: (studentId: String, studentName: String) -> Unit = { _, _ -> }
-) {
-    val context = LocalContext.current
-    val progressUpdateTick by LessonProgressManager.updateTick.collectAsState()
-    val otherEnrolled = enrolledStudents.filter { it.userId != currentUser?.userId && it.userId != classItem.instructorUserId }
-    val displayedClassmates: List<Triple<String, String, String>> = otherEnrolled.map { student ->
-        val name = student.displayName.ifBlank { student.username }
-        val linoId = student.linoId.ifBlank { "LEN-${student.userId.replace("usr_", "").padEnd(8, '0').take(8).uppercase()}" }
-        Triple(student.userId, name, linoId)
-    }
-
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        item {
-            Text(
-                text = "CLASS INSTRUCTOR",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground,
-                letterSpacing = 1.sp
-            )
-        }
-
-        // Instructor Card
-        item {
-            val isDarkMembers = LocalLenoDarkTheme.current
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (isDarkMembers) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else LenoPrimaryVeryLight
-                ),
-                border = BorderStroke(1.dp, if (isDarkMembers) LenoPrimary.copy(alpha = 0.4f) else LenoPrimaryLight),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(LenoPrimaryLight),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.School,
-                                contentDescription = null,
-                                tint = LenoPrimaryDark,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(10.dp))
-
-                        Column(modifier = Modifier.weight(1f, fill = false)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = classItem.instructorName,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = LenoPrimary
-                                ) {
-                                    Text(
-                                        text = "Teacher ✓",
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
-
-                            Text(
-                                text = "Leno ID: ${classItem.instructorLinoId}",
-                                fontSize = 11.sp,
-                                fontFamily = com.example.ui.theme.LenoMonoFont,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    Button(
-                        onClick = onChatWithInstructor,
-                        colors = ButtonDefaults.buttonColors(containerColor = LenoPrimary),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Chat,
-                            contentDescription = "Chat",
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Chat", fontSize = 11.sp)
-                    }
-                }
-            }
-        }
-
-        item { Spacer(modifier = Modifier.height(6.dp)) }
-
-        // Enrolled Students Header with Add Student button for teachers
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "ENROLLED STUDENTS (${displayedClassmates.size})",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    letterSpacing = 1.sp
-                )
-
-                if (isInstructor) {
-                    Button(
-                        onClick = onShowAddStudent,
-                        colors = ButtonDefaults.buttonColors(containerColor = LenoPrimary),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.height(28.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PersonAdd,
-                            contentDescription = "Add Student",
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("+ Add Student", fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-
-        // YOU (Current User) Member Card
-        item {
-            val isDarkYou = LocalLenoDarkTheme.current
-            val myCertAwarded = remember(classItem.classId, currentUser?.userId, progressUpdateTick) {
-                if (currentUser?.userId.isNullOrBlank()) false
-                else LessonProgressManager.isCertificateAwarded(context, classItem.classId, currentUser?.userId!!)
-            }
-
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = if (isDarkYou) Color(0xFF103324) else Color(0xFFE8F5E9)),
-                border = BorderStroke(1.5.dp, if (isDarkYou) Color(0xFF10B981).copy(alpha = 0.5f) else Color(0xFF81C784)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF2E7D32)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = currentUserName.take(1).uppercase(),
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(10.dp))
-
-                        Column(modifier = Modifier.weight(1f, fill = false)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = currentUserName,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp,
-                                    color = if (isDarkYou) Color.White else com.example.ui.theme.LenoBlack,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = Color(0xFF2E7D32)
-                                ) {
-                                    Text(
-                                        text = "YOU (Enrolled) ✓",
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-
-                            Text(
-                                text = "Leno ID: $currentUserLinoId",
-                                fontSize = 11.sp,
-                                fontFamily = com.example.ui.theme.LenoMonoFont,
-                                color = if (isDarkYou) Color.White.copy(alpha = 0.8f) else com.example.ui.theme.LenoBlack
-                            )
-                        }
-                    }
-
-                    if (myCertAwarded && onOpenCertificate != null) {
-                        Button(
-                            onClick = { onOpenCertificate(classItem) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            modifier = Modifier.height(30.dp)
-                        ) {
-                            Text("Cert 🎓", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                        }
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = "Active Member",
-                            tint = Color(0xFF2E7D32),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        if (displayedClassmates.isEmpty()) {
-            item {
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = if (isInstructor) "No students enrolled yet. Tap + Add Student or share the class code."
-                        else "No other students enrolled yet.",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(14.dp)
-                    )
-                }
-            }
-        }
-
-        // Fellow Enrolled Classmates
-        items(displayedClassmates) { classmate ->
-            Card(
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceVariant),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = classmate.second.take(1).uppercase(),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(10.dp))
-
-                        Column(modifier = Modifier.weight(1f, fill = false)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = classmate.second,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant
-                                ) {
-                                    Text(
-                                        text = "Student",
-                                        fontSize = 9.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
-
-                            Text(
-                                text = "Leno ID: ${classmate.third}",
-                                fontSize = 10.sp,
-                                fontFamily = com.example.ui.theme.LenoMonoFont,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    if (isInstructor) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            val isCertAwarded = remember(classItem.classId, classmate.first, progressUpdateTick) {
-                                LessonProgressManager.isCertificateAwarded(context, classItem.classId, classmate.first)
-                            }
-                            if (isCertAwarded) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Color(0xFFFEF3C7),
-                                    border = BorderStroke(1.dp, Color(0xFFF59E0B)),
-                                    modifier = Modifier.clickable { onOpenCertificate?.invoke(classItem) }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(Icons.Default.WorkspacePremium, contentDescription = null, tint = Color(0xFFD97706), modifier = Modifier.size(13.dp))
-                                        Spacer(modifier = Modifier.width(3.dp))
-                                        Text("Awarded 🎓", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF92400E))
-                                    }
-                                }
-                            } else {
-                                OutlinedButton(
-                                    onClick = { onAwardCertificate(classmate.first, classmate.second) },
-                                    shape = RoundedCornerShape(8.dp),
-                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    modifier = Modifier.height(30.dp)
-                                ) {
-                                    Icon(Icons.Default.WorkspacePremium, contentDescription = null, tint = LenoPrimary, modifier = Modifier.size(12.dp))
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Text("Award Cert", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                                }
-                            }
-
-                            // Teacher Remove Student Button
-                            IconButton(
-                                onClick = { onPromptRemoveStudent(classmate.first, classmate.second) },
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .background(MaterialTheme.colorScheme.errorContainer, CircleShape)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.DeleteOutline,
-                                    contentDescription = "Remove student",
-                                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// ----------------------------------------------------
-// TAB 3: ABOUT / CLASS INFO & SCHOOL SHARING
-// ----------------------------------------------------
-@Composable
-private fun ClassAboutTab(
-    classItem: ClassEntity,
-    canEdit: Boolean = false,
-    onEditClass: (() -> Unit)? = null
-) {
-    val context = LocalContext.current
-    val isDarkAbout = LocalLenoDarkTheme.current
-    val classCode = remember(classItem.classId) {
-        LessonProgressManager.formatClassCode(classItem.classId)
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(14.dp)
-    ) {
-        // School & Private Class Share Card
-        Card(
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = if (isDarkAbout) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else LenoPrimaryVeryLight
-            ),
-            border = BorderStroke(1.dp, if (isDarkAbout) LenoPrimary.copy(alpha = 0.4f) else LenoPrimaryLight),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "School & Class Access Code",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isDarkAbout) Color.White else com.example.ui.theme.LenoBlack
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (classItem.status.equals("PRIVATE", ignoreCase = true)) {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        } else if (isDarkAbout) {
-                            LenoPrimary
-                        } else {
-                            LenoPrimaryLight
-                        }
-                    ) {
-                        Text(
-                            text = if (classItem.status.equals("PRIVATE", ignoreCase = true)) "🔒 Private Class" else "🌐 Public Class",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (classItem.status.equals("PRIVATE", ignoreCase = true)) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else if (isDarkAbout) {
-                                Color.White
-                            } else {
-                                LenoPrimaryDark
-                            },
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "Students can find this class easily by searching the Class Code or your Teacher ID in the Class Search Bar.",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = 15.sp
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                val clip = ClipData.newPlainText("Class Code", classCode)
-                                clipboard?.setPrimaryClip(clip)
-                                Toast.makeText(context, "Class Code $classCode copied! 📋", Toast.LENGTH_SHORT).show()
-                            }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text("Class Code", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(
-                                    classCode,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = com.example.ui.theme.LenoMonoFont,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = LenoPrimary, modifier = Modifier.size(14.dp))
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                val clip = ClipData.newPlainText("Teacher ID", classItem.instructorLinoId)
-                                clipboard?.setPrimaryClip(clip)
-                                Toast.makeText(context, "Teacher ID ${classItem.instructorLinoId} copied! 📋", Toast.LENGTH_SHORT).show()
-                            }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text("Teacher ID", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(
-                                    classItem.instructorLinoId,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = com.example.ui.theme.LenoMonoFont,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = LenoPrimary, modifier = Modifier.size(14.dp))
-                        }
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Card(
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text(
-                    text = "Description",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = classItem.shortDescription,
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = 18.sp
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Card(
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text(
-                    text = "Class Schedule & Details",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "• Level: ${classItem.level}",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "• Format: Low-Data Chat + Image Lessons",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "• Schedule: ${classItem.schedule.ifBlank { "Flexible self-paced + active group discussions" }}",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "• Access: ${if (classItem.isPaid) classItem.price else "Free"}",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-        }
-
-        if (canEdit && onEditClass != null) {
-            Spacer(modifier = Modifier.height(14.dp))
-            Button(
-                onClick = onEditClass,
-                colors = ButtonDefaults.buttonColors(containerColor = LenoPrimary),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("classroom_edit_class_btn")
-            ) {
-                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Edit Class Details", fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }
         }
     }

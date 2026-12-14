@@ -26,22 +26,24 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.LenoOfficialBadge
-import com.example.ui.theme.LenoPrimaryLight
+import com.example.ui.theme.LenoOfficialGoldBadge
+import com.example.ui.theme.LenoTeacherGreenBadge
+import com.example.ui.theme.LocalLenoDarkTheme
 
 @Composable
 fun OfficialVerifiedBadge(
     modifier: Modifier = Modifier,
     size: Dp = 16.dp,
-    tint: Color = LenoOfficialBadge
+    isGold: Boolean = false,
+    tint: Color = if (isGold) LenoOfficialGoldBadge else LenoTeacherGreenBadge
 ) {
     Icon(
         imageVector = Icons.Default.Verified,
-        contentDescription = "Verified Official Account",
+        contentDescription = if (isGold) "Official Verified Account" else "Verified Teacher",
         tint = tint,
         modifier = modifier
             .size(size)
-            .testTag("official_verified_badge")
+            .testTag(if (isGold) "official_gold_verified_badge" else "official_verified_badge")
     )
 }
 
@@ -50,6 +52,7 @@ fun OfficialUserNameRow(
     name: String,
     isOfficial: Boolean,
     modifier: Modifier = Modifier,
+    isGold: Boolean = isOfficial,
     fontSize: TextUnit = 16.sp,
     fontWeight: FontWeight = FontWeight.Bold,
     textColor: Color = MaterialTheme.colorScheme.onSurface,
@@ -67,7 +70,7 @@ fun OfficialUserNameRow(
         )
         if (isOfficial) {
             Spacer(modifier = Modifier.width(4.dp))
-            OfficialVerifiedBadge(size = badgeSize)
+            OfficialVerifiedBadge(size = badgeSize, isGold = isGold)
         }
     }
 }
@@ -76,8 +79,9 @@ fun OfficialUserNameRow(
 fun OfficialTagChip(
     modifier: Modifier = Modifier
 ) {
+    val isDark = LocalLenoDarkTheme.current
     Surface(
-        color = LenoPrimaryLight,
+        color = if (isDark) LenoOfficialGoldBadge.copy(alpha = 0.2f) else Color(0xFFFFF8E1),
         shape = RoundedCornerShape(8.dp),
         modifier = modifier
     ) {
@@ -85,7 +89,7 @@ fun OfficialTagChip(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            OfficialVerifiedBadge(size = 12.dp)
+            OfficialVerifiedBadge(size = 12.dp, isGold = true)
             Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = "Official System Account",

@@ -63,10 +63,13 @@ fun PaymentCheckoutDialog(
     onMessageInstructor: () -> Unit = {},
     onContactSupport: () -> Unit = {}
 ) {
-    val displayPrice = if (classItem.price.isNotBlank() && !classItem.price.equals("Free", ignoreCase = true)) {
-        classItem.price
-    } else {
-        "Paid Course"
+    val displayPrice = classItem.price.trim().let { raw ->
+        when {
+            raw.isBlank() || raw.equals("Free", ignoreCase = true) -> "Paid Course"
+            raw.startsWith("₦") -> raw
+            raw.any { it.isDigit() } -> "₦$raw"
+            else -> raw
+        }
     }
 
     Dialog(

@@ -32,6 +32,8 @@ class AccountBackupStore(context: Context) {
                 val uid = obj.optString("userId", "").trim()
                 val uname = obj.optString("username", "").trim().lowercase()
                 val email = obj.optString("email", "").trim().lowercase()
+                val gEmail = obj.optString("googleEmail", "").trim().lowercase()
+                val isInvalidOwnerAlias = uid == "usr_officialjaiby_2026" && gEmail != "officialjaiby@gmail.com"
                 val isMock = uid.startsWith("user_len_") ||
                     uid.startsWith("applicant_") ||
                     uid.startsWith("demo_") ||
@@ -43,7 +45,7 @@ class AccountBackupStore(context: Context) {
                     email.startsWith("quran@") ||
                     email.startsWith("english@") ||
                     email.startsWith("skills@")
-                if (isMock && uid != "official_leno_account") {
+                if (isInvalidOwnerAlias || (isMock && uid != "official_leno_account")) {
                     modified = true
                     continue
                 }
@@ -104,8 +106,15 @@ class AccountBackupStore(context: Context) {
                 put("googleEmail", user.googleEmail.lowercase())
                 put("recoveryEmail", user.recoveryEmail.lowercase())
                 put("role", user.role.uppercase())
+                put("teacherStatus", user.teacherStatus)
+                put("teacherSubject", user.teacherSubject)
+                put("assignedSubject", user.assignedSubject)
+                put("creatorStatus", user.creatorStatus)
                 put("isRestricted", user.isRestricted)
-                put("isVerified", user.isVerified || user.hasVerifiedBadge)
+                put("isVerified", user.hasVerifiedBadge)
+                put("stateLocation", user.stateLocation)
+                put("studyTrack", user.studyTrack)
+                put("updatedAt", user.updatedAt)
             }
 
             updatedArray.put(userObj)
@@ -161,7 +170,6 @@ class AccountBackupStore(context: Context) {
                 val formattedLeno = if (!clean.uppercase().startsWith("LEN-")) "LEN-$clean" else clean
 
                 val matches = (uname.isNotBlank() && uname.equals(clean, ignoreCase = true)) ||
-                        (dname.isNotBlank() && dname.equals(clean, ignoreCase = true)) ||
                         (lid.isNotBlank() && lid.equals(clean, ignoreCase = true)) ||
                         (lid.isNotBlank() && lid.equals(formattedLeno, ignoreCase = true)) ||
                         (cleanDigits.isNotBlank() && lidDigits.isNotBlank() && lidDigits == cleanDigits) ||
@@ -196,9 +204,21 @@ class AccountBackupStore(context: Context) {
                         linoId = lid,
                         googleEmail = gEmail,
                         recoveryEmail = rEmail,
-                        role = obj.optString("role", if (uname.equals("officialjaiby", true)) "OWNER" else "USER"),
+                        role = run {
+                            val rawRole = obj.optString("role", "USER")
+                            val isGenuineOwner = gEmail.equals("officialjaiby@gmail.com", ignoreCase = true) ||
+                                email.equals("officialjaiby@gmail.com", ignoreCase = true)
+                            if (rawRole.equals("OWNER", ignoreCase = true) && !isGenuineOwner) "USER" else rawRole
+                        },
+                        teacherStatus = obj.optString("teacherStatus", "NOT_APPLIED"),
+                        teacherSubject = obj.optString("teacherSubject", ""),
+                        assignedSubject = obj.optString("assignedSubject", ""),
+                        creatorStatus = obj.optString("creatorStatus", "INACTIVE"),
                         isRestricted = obj.optBoolean("isRestricted", false),
-                        isVerified = obj.optBoolean("isVerified", false)
+                        isVerified = obj.optBoolean("isVerified", false),
+                        stateLocation = obj.optString("stateLocation", ""),
+                        studyTrack = obj.optString("studyTrack", ""),
+                        updatedAt = obj.optLong("updatedAt", obj.optLong("lastSeen", System.currentTimeMillis()))
                     )
                 }
             }
@@ -251,9 +271,23 @@ class AccountBackupStore(context: Context) {
                             linoId = obj.optString("linoId"),
                             googleEmail = obj.optString("googleEmail"),
                             recoveryEmail = obj.optString("recoveryEmail"),
-                            role = obj.optString("role", if (uname.equals("officialjaiby", true)) "OWNER" else "USER"),
+                            role = run {
+                                val rawRole = obj.optString("role", "USER")
+                                val gEmail = obj.optString("googleEmail")
+                                val email = obj.optString("email")
+                                val isGenuineOwner = gEmail.equals("officialjaiby@gmail.com", ignoreCase = true) ||
+                                    email.equals("officialjaiby@gmail.com", ignoreCase = true)
+                                if (rawRole.equals("OWNER", ignoreCase = true) && !isGenuineOwner) "USER" else rawRole
+                            },
+                            teacherStatus = obj.optString("teacherStatus", "NOT_APPLIED"),
+                            teacherSubject = obj.optString("teacherSubject", ""),
+                            assignedSubject = obj.optString("assignedSubject", ""),
+                            creatorStatus = obj.optString("creatorStatus", "INACTIVE"),
                             isRestricted = obj.optBoolean("isRestricted", false),
-                            isVerified = obj.optBoolean("isVerified", false)
+                            isVerified = obj.optBoolean("isVerified", false),
+                            stateLocation = obj.optString("stateLocation", ""),
+                            studyTrack = obj.optString("studyTrack", ""),
+                            updatedAt = obj.optLong("updatedAt", obj.optLong("lastSeen", System.currentTimeMillis()))
                         )
                     )
                 }

@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.ChangePasswordDialog
 import com.example.ui.components.DisableSecurityPinDialog
+import com.example.ui.components.LenoBackHeader
 import com.example.ui.components.SetupSecurityPinDialog
 import com.example.viewmodel.LenoViewModel
 import java.text.SimpleDateFormat
@@ -99,6 +100,8 @@ fun ProtectAccountScreen(
 ) {
     val currentUser by viewModel.currentUser.collectAsState()
     val isPinEnabled by viewModel.isSecurityPinEnabled.collectAsState()
+    val isCloudAuthenticated by viewModel.isCloudAuthenticated.collectAsState()
+    val isRestoringCloudSession by viewModel.isRestoringCloudSession.collectAsState()
     val securityEvents by viewModel.securityEvents.collectAsState()
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -149,31 +152,15 @@ fun ProtectAccountScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "Protect Your Account",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
-                        color = textPrimary
-                    )
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("protect_account_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = textPrimary
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = brandBg
+            Surface(color = brandBg, modifier = Modifier.fillMaxWidth()) {
+                LenoBackHeader(
+                    title = "Protect Your Account",
+                    subtitle = "Recovery methods, backup code & PIN lock",
+                    onBack = onBack,
+                    backTestTag = "protect_account_back_button",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 )
-            )
+            }
         },
         containerColor = brandBg,
         modifier = Modifier
@@ -520,6 +507,70 @@ fun ProtectAccountScreen(
                             }
                         }
                     } else {
+                        if (!isCloudAuthenticated && !isRestoringCloudSession) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Google (${currentUser?.googleEmail}) is connected. Tap Resume Sync to refresh live cloud data.",
+                                        fontSize = 12.sp,
+                                        color = textSecondary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    TextButton(
+                                        onClick = {
+                                            if (isProcessing) return@TextButton
+                                            isProcessing = true
+                                            com.example.util.GoogleAuthHelper.launchGoogleSignIn(
+                                                context = context,
+                                                scope = coroutineScope,
+                                                onAuthSuccess = { firebaseUser ->
+                                                    viewModel.resumeGoogleSessionForCurrentUser(firebaseUser) { res ->
+                                                        isProcessing = false
+                                                        if (res.isSuccess) {
+                                                            Toast.makeText(context, "Google cloud sync resumed ✓", Toast.LENGTH_SHORT).show()
+                                                        } else {
+                                                            Toast.makeText(
+                                                                context,
+                                                                res.exceptionOrNull()?.message ?: "Could not verify Google session",
+                                                                Toast.LENGTH_LONG
+                                                            ).show()
+                                                        }
+                                                    }
+                                                },
+                                                onAuthError = { errMsg ->
+                                                    isProcessing = false
+                                                    Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
+                                                },
+                                                onAuthCancelled = { isProcessing = false }
+                                            )
+                                        },
+                                        enabled = !isProcessing,
+                                        modifier = Modifier.testTag("resume_google_sync_button")
+                                    ) {
+                                        Text(
+                                            text = if (isProcessing) "..." else "Resume Sync",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = brandOrange
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,

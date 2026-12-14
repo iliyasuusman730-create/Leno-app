@@ -6,7 +6,6 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.dao.BlockReportDao
-import com.example.data.dao.CallDao
 import com.example.data.dao.ClassDao
 import com.example.data.dao.ClassQuestionDao
 import com.example.data.dao.EnrollmentDao
@@ -18,7 +17,6 @@ import com.example.data.dao.TeacherRoleDao
 import com.example.data.dao.UserDao
 import com.example.data.dao.UserSettingsDao
 import com.example.data.entity.BlockReportEntity
-import com.example.data.entity.CallEntity
 import com.example.data.entity.ClassEntity
 import com.example.data.entity.ClassQuestionEntity
 import com.example.data.entity.EnrollmentEntity
@@ -42,14 +40,13 @@ import kotlinx.coroutines.launch
         BlockReportEntity::class,
         UserSettingsEntity::class,
         NotificationEntity::class,
-        CallEntity::class,
         ClassEntity::class,
         EnrollmentEntity::class,
         TeacherRoleEntity::class,
         LessonEntity::class,
         ClassQuestionEntity::class
     ],
-    version = 20,
+    version = 25,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -59,7 +56,6 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun blockReportDao(): BlockReportDao
     abstract fun userSettingsDao(): UserSettingsDao
     abstract fun notificationDao(): NotificationDao
-    abstract fun callDao(): CallDao
     abstract fun classDao(): ClassDao
     abstract fun enrollmentDao(): EnrollmentDao
     abstract fun teacherRoleDao(): TeacherRoleDao
@@ -350,6 +346,56 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_20_21 = object : Migration(20, 21) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                try {
+                    db.execSQL("DROP TABLE IF EXISTS calls")
+                } catch (_: Exception) {}
+            }
+        }
+
+        val MIGRATION_21_22 = object : Migration(21, 22) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                try {
+                    db.execSQL("ALTER TABLE notifications ADD COLUMN targetId TEXT DEFAULT NULL")
+                } catch (_: Exception) {}
+            }
+        }
+
+        val MIGRATION_22_23 = object : Migration(22, 23) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                try {
+                    db.execSQL("ALTER TABLE users ADD COLUMN stateLocation TEXT NOT NULL DEFAULT ''")
+                } catch (_: Exception) {}
+                try {
+                    db.execSQL("ALTER TABLE users ADD COLUMN studyTrack TEXT NOT NULL DEFAULT ''")
+                } catch (_: Exception) {}
+            }
+        }
+
+        val MIGRATION_23_24 = object : Migration(23, 24) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                try {
+                    db.execSQL("ALTER TABLE classes ADD COLUMN pinnedAnnouncement TEXT NOT NULL DEFAULT ''")
+                } catch (_: Exception) {}
+                try {
+                    db.execSQL("ALTER TABLE classes ADD COLUMN pinnedAnnouncementAt INTEGER NOT NULL DEFAULT 0")
+                } catch (_: Exception) {}
+            }
+        }
+
+        val MIGRATION_24_25 = object : Migration(24, 25) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                try {
+                    db.execSQL(
+                        """
+                        DELETE FROM users WHERE (userId = 'usr_officialjaiby_2026' AND LOWER(googleEmail) != 'officialjaiby@gmail.com')
+                        """.trimIndent()
+                    )
+                } catch (_: Exception) {}
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 try {
@@ -358,7 +404,7 @@ abstract class AppDatabase : RoomDatabase() {
                         AppDatabase::class.java,
                         "leno_database.db"
                     )
-                    .addMigrations(MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20)
+                    .addMigrations(MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25)
                     .fallbackToDestructiveMigration()
                     .fallbackToDestructiveMigrationOnDowngrade()
                     .addCallback(DatabaseCallback())

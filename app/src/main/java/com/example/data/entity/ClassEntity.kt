@@ -28,7 +28,9 @@ data class ClassEntity(
     val enrolledStudentsCount: Int = 0,
     val status: String = "PUBLISHED", // "DRAFT", "PUBLISHED", "ARCHIVED"
     val lessonCount: Int = 1,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val pinnedAnnouncement: String = "",
+    val pinnedAnnouncementAt: Long = 0L
 ) {
     val isPublished: Boolean
         get() = status.equals("PUBLISHED", ignoreCase = true)

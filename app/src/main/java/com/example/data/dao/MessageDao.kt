@@ -93,7 +93,11 @@ interface MessageDao {
         )
         AND u.userId NOT IN (:userAliases)
         AND u.username NOT IN (:userAliases)
-        ORDER BY u.displayName ASC
+        ORDER BY COALESCE((
+            SELECT MAX(m.timestamp) FROM messages m
+            WHERE (m.senderId IN (:userAliases) AND m.receiverId IN (u.userId, u.username, u.linoId))
+               OR (m.receiverId IN (:userAliases) AND m.senderId IN (u.userId, u.username, u.linoId))
+        ), 0) DESC, u.displayName ASC
     """)
     fun getChatPartnersForUserAliases(userAliases: List<String>): Flow<List<UserEntity>>
 

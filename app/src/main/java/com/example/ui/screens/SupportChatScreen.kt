@@ -194,10 +194,9 @@ fun SupportChatScreen(
             )
         },
         bottomBar = {
-            // Message input field
+            // Sleek floating-style capsule message input bar
             Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 4.dp,
+                color = if (isDark) Color(0xFF111A16) else Color(0xFFF4F7F5),
                 modifier = Modifier
                     .fillMaxWidth()
                     .imePadding()
@@ -207,45 +206,60 @@ fun SupportChatScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.Bottom
                 ) {
-                    OutlinedTextField(
-                        value = inputText,
-                        onValueChange = { inputText = it },
-                        placeholder = {
-                            Text(
-                                text = if (isOwnerMode) "Reply as Leno Official..." else "Type your question or issue...",
-                                fontSize = 14.sp
-                            )
-                        },
-                        shape = RoundedCornerShape(24.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = LenoPrimary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                    Surface(
+                        shape = RoundedCornerShape(26.dp),
+                        color = if (isDark) Color(0xFF182620) else Color.White,
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.45f else 0.65f)
                         ),
-                        maxLines = 4,
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Sentences,
-                            imeAction = ImeAction.Send
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onSend = {
-                                if (inputText.isNotBlank()) {
-                                    val textToSend = inputText
-                                    inputText = ""
-                                    viewModel.sendSupportMessage(
-                                        chatId = chatId,
-                                        text = textToSend,
-                                        senderId = currentUserId,
-                                        senderRole = effectiveSenderRole
-                                    )
+                        shadowElevation = 1.dp,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        OutlinedTextField(
+                            value = inputText,
+                            onValueChange = { inputText = it },
+                            placeholder = {
+                                Text(
+                                    text = if (isOwnerMode) "Reply as Leno Official..." else "Type your question or issue...",
+                                    fontSize = 14.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                                )
+                            },
+                            shape = RoundedCornerShape(24.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                focusedBorderColor = Color.Transparent,
+                                unfocusedBorderColor = Color.Transparent,
+                                cursorColor = LenoPrimary
+                            ),
+                            maxLines = 4,
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Sentences,
+                                imeAction = ImeAction.Send
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onSend = {
+                                    if (inputText.isNotBlank()) {
+                                        val textToSend = inputText
+                                        inputText = ""
+                                        viewModel.sendSupportMessage(
+                                            chatId = chatId,
+                                            text = textToSend,
+                                            senderId = currentUserId,
+                                            senderRole = effectiveSenderRole
+                                        )
+                                    }
                                 }
-                            }
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("support_chat_input")
-                    )
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("support_chat_input")
+                        )
+                    }
 
                     Spacer(modifier = Modifier.width(8.dp))
 
@@ -289,24 +303,26 @@ fun SupportChatScreen(
         ) {
             // Live Support Banner
             Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDark) 0.35f else 0.75f),
+                color = if (isDark) Color(0xFF13261D) else LenoPrimaryVeryLight,
+                border = BorderStroke(0.75.dp, LenoPrimary.copy(alpha = 0.25f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Default.HeadsetMic,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        tint = LenoPrimary,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "Leno Support is live — message our team anytime." + if (lowDataActive) " Low-data mode active." else "",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
                         lineHeight = 15.sp
                     )
                 }
@@ -406,27 +422,27 @@ private fun SupportMessageBubble(
     }
 
     val isDarkTheme = LocalLenoDarkTheme.current
-    val sentBackground = if (isDarkTheme) Color(0xFF087F5B) else Color(0xFF087F5B)
-    val receiveBackground = if (isDarkTheme) Color(0xFF1B2822) else Color(0xFFFFFFFF)
-    val receiveBorder = if (isDarkTheme) Color(0xFF2C3E35) else Color(0xFFD0DCD5)
+    val sentBackground = LenoEmeraldSent
+    val receiveBackground = if (isDarkTheme) Color(0xFF1B2822) else LenoSoftMintReceived
+    val receiveBorder = if (isDarkTheme) Color(0xFF2C3E35) else LenoSoftMintReceivedBorder
     val bubbleBorder = if (isSelf) BorderStroke(0.5.dp, Color.White.copy(alpha = 0.20f)) else BorderStroke(1.dp, receiveBorder)
 
     // Delivery check marks: single tick sent, double tick delivered, vibrant cyan double tick read
     val isRead = message.read
-    val tickMuted = Color.White.copy(alpha = 0.80f)
+    val tickMuted = LenoEmeraldSentTime
     val tickRead = LenoTickCyan
     val statusIcon = if (isRead) Icons.Default.DoneAll else Icons.Default.Done
     val statusTint = if (isRead) tickRead else tickMuted
 
     val textColor = when {
-        isSelf -> Color.White
+        isSelf -> LenoEmeraldSentText
         isDarkTheme -> Color(0xFFF8FAFC)
-        else -> Color(0xFF111111)
+        else -> LenoDarkGreenText
     }
     val timeColor = if (isSelf) {
-        Color.White.copy(alpha = 0.80f)
+        LenoEmeraldSentTime
     } else {
-        if (isDarkTheme) Color(0xFFA2B5AB) else Color(0xFF5D7269)
+        if (isDarkTheme) Color(0xFFA2B5AB) else LenoDarkGreenTime
     }
 
     val isShortSingleLine = remember(message.text) {

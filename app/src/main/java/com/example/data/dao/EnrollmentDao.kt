@@ -55,6 +55,9 @@ interface EnrollmentDao {
     @Query("DELETE FROM enrollments WHERE classId = :classId")
     suspend fun deleteAllEnrollmentsForClass(classId: String)
 
+    @Query("UPDATE enrollments SET studentUserId = :newUid WHERE studentUserId = :oldUid")
+    suspend fun migrateStudentUserId(oldUid: String, newUid: String)
+
     @Query("SELECT c.* FROM classes c INNER JOIN enrollments e ON c.classId = e.classId WHERE e.studentUserId = :studentUserId ORDER BY e.enrolledAt DESC")
     fun getEnrolledClasses(studentUserId: String): Flow<List<ClassEntity>>
 }

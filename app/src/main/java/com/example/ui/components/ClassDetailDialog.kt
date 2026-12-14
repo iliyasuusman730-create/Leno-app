@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Button
@@ -63,6 +64,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -105,6 +107,7 @@ fun ClassDetailDialog(
     isAnotherTeacher: Boolean = false,
     lessons: List<LessonEntity> = emptyList(),
     currentUserId: String = "",
+    instructorAvatarUrl: String? = null,
     onDismiss: () -> Unit,
     onJoin: () -> Unit,
     onChatWithInstructor: () -> Unit,
@@ -112,7 +115,8 @@ fun ClassDetailDialog(
     onOpenLesson: (LessonEntity) -> Unit = {},
     onAddLesson: () -> Unit = {},
     onOpenCertificate: ((ClassEntity) -> Unit)? = null,
-    onEditClass: (() -> Unit)? = null
+    onEditClass: (() -> Unit)? = null,
+    onOpenInstructorProfile: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val isDark = LocalLenoDarkTheme.current
@@ -120,14 +124,6 @@ fun ClassDetailDialog(
 
     val classCode = remember(classItem.classId) {
         LessonProgressManager.formatClassCode(classItem.classId)
-    }
-
-    if (isAnotherTeacher) {
-        LaunchedEffect(Unit) {
-            Toast.makeText(context, "Access Denied: Teachers cannot access another teacher's class.", Toast.LENGTH_SHORT).show()
-            onDismiss()
-        }
-        return
     }
 
     val curriculumSections = remember(lessons) {
@@ -157,7 +153,7 @@ fun ClassDetailDialog(
         BackHandler(onBack = onDismiss)
 
         val scrollState = rememberScrollState()
-        val isScrolledPastHero = scrollState.value > 220
+        val isScrolledPastHero by remember { derivedStateOf { scrollState.value > 220 } }
 
         Scaffold(
             modifier = Modifier
@@ -251,6 +247,14 @@ fun ClassDetailDialog(
                                 }
                                 else -> {
                                     val isPaid = classItem.isPaid && !classItem.price.equals("FREE", ignoreCase = true)
+                                    val formattedPrice = classItem.price.trim().let { raw ->
+                                        when {
+                                            raw.isBlank() || raw.equals("Free", ignoreCase = true) -> "Paid"
+                                            raw.startsWith("₦") -> raw
+                                            raw.any { it.isDigit() } -> "₦$raw"
+                                            else -> raw
+                                        }
+                                    }
                                     Button(
                                         onClick = onJoin,
                                         colors = ButtonDefaults.buttonColors(containerColor = LenoPrimary),
@@ -263,7 +267,7 @@ fun ClassDetailDialog(
                                         Icon(Icons.Default.School, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = if (isPaid) "Pay & Join (${classItem.price})" else "Join Free",
+                                            text = if (isPaid) "Pay & Join ($formattedPrice)" else "Join Free",
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 14.sp
                                         )
@@ -362,13 +366,13 @@ fun ClassDetailDialog(
 
                                 Surface(
                                     shape = RoundedCornerShape(50),
-                                    color = if (formattedPrice == "Free") Color(0xFFDCFCE7) else Color.White
+                                    color = if (formattedPrice == "Free") LenoPrimaryVeryLight else Color.White
                                 ) {
                                     Text(
                                         text = if (formattedPrice == "Free") "FREE" else formattedPrice,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = Color(0xFF111111),
+                                        color = if (formattedPrice == "Free") LenoPrimaryDark else Color(0xFF111111),
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                                     )
                                 }
@@ -451,22 +455,23 @@ fun ClassDetailDialog(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(LenoPrimary),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = classItem.instructorName.take(1).uppercase(),
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 17.sp
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .then(
+                                        if (onOpenInstructorProfile != null) {
+                                            Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable { onOpenInstructorProfile() }
+                                        } else Modifier
                                     )
-                                }
+                            ) {
+                                LenoAvatar(
+                                    avatarUrl = instructorAvatarUrl,
+                                    size = 44.dp,
+                                    contentDescription = classItem.instructorName,
+                                    userId = classItem.instructorUserId,
+                                    username = classItem.instructorUsername.ifBlank { classItem.instructorName }
+                                )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f, fill = false)) {
                                     Text(
@@ -779,7 +784,7 @@ fun ClassDetailDialog(
                             Surface(
                                 shape = CircleShape,
                                 color = if (isScrolledPastHero) Color.Transparent else Color.Black.copy(alpha = 0.38f),
-                                modifier = Modifier.size(42.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 IconButton(
                                     onClick = onDismiss,
@@ -816,20 +821,25 @@ fun ClassDetailDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = if (isScrolledPastHero) MaterialTheme.colorScheme.surfaceVariant else Color.Black.copy(alpha = 0.38f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isScrolledPastHero) MaterialTheme.colorScheme.outlineVariant else Color.White.copy(alpha = 0.25f)
-                                ),
-                                modifier = Modifier.clickable {
-                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    val clip = ClipData.newPlainText("Class Code", classCode)
-                                    clipboard?.setPrimaryClip(clip)
-                                    Toast.makeText(context, "Class Code $classCode copied! 📋", Toast.LENGTH_SHORT).show()
-                                }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .clickable {
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        val clip = ClipData.newPlainText("Class Code", classCode)
+                                        clipboard?.setPrimaryClip(clip)
+                                        Toast.makeText(context, "Class Code $classCode copied! 📋", Toast.LENGTH_SHORT).show()
+                                    }
                             ) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (isScrolledPastHero) MaterialTheme.colorScheme.surfaceVariant else Color.Black.copy(alpha = 0.38f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isScrolledPastHero) MaterialTheme.colorScheme.outlineVariant else Color.White.copy(alpha = 0.25f)
+                                    )
+                                ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -850,12 +860,33 @@ fun ClassDetailDialog(
                                     )
                                 }
                             }
+                            }
+
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isScrolledPastHero) MaterialTheme.colorScheme.surfaceVariant else Color.Black.copy(alpha = 0.38f),
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { LessonProgressManager.shareClassInvite(context, classItem) },
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .testTag("dialog_share_class_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Share,
+                                        contentDescription = "Share Class Invite",
+                                        tint = if (isScrolledPastHero) LenoPrimary else Color.White,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
 
                             if ((isInstructor || isAdmin) && onEditClass != null) {
                                 Surface(
                                     shape = CircleShape,
                                     color = if (isScrolledPastHero) MaterialTheme.colorScheme.surfaceVariant else Color.Black.copy(alpha = 0.38f),
-                                    modifier = Modifier.size(42.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     IconButton(
                                         onClick = onEditClass,

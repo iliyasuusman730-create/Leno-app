@@ -229,6 +229,27 @@ class MessageBackupStore(context: Context) {
     }
 
     /**
+     * Deletes all backed-up messages between user aliases and partner aliases.
+     */
+    @Synchronized
+    fun deleteConversationMessages(userAliases: Set<String>, partnerAliases: Set<String>) {
+        if (userAliases.isEmpty() || partnerAliases.isEmpty()) return
+        try {
+            val current = getAllMessagesInternal()
+            val filtered = current.filterNot { msg ->
+                (msg.senderId in userAliases && msg.receiverId in partnerAliases) ||
+                    (msg.senderId in partnerAliases && msg.receiverId in userAliases)
+            }
+            if (filtered.size != current.size) {
+                saveMessagesInternal(filtered)
+                Log.d(TAG, "Cleared ${current.size - filtered.size} backed-up conversation messages")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to clear conversation messages in backup: ${e.message}")
+        }
+    }
+
+    /**
      * Retrieves all messages relevant to a user (as sender or receiver).
      */
     fun getMessagesForUser(userId: String, aliasIds: List<String> = emptyList()): List<MessageEntity> {

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.ElectricBolt
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Image
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -56,6 +58,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import com.example.util.MediaSaveHelper
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,6 +89,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.example.ui.components.FullScreenImageViewerDialog
 import com.example.ui.theme.LenoMonoFont
 import com.example.ui.theme.LenoPrimary
 import com.example.ui.theme.LenoPrimaryDark
@@ -107,6 +113,7 @@ sealed class LessonBlock {
     data class FileBlock(val fileName: String, val filePath: String = "") : LessonBlock()
     data class QuizBlock(val question: String, val options: List<String>, val correctIndex: Int) : LessonBlock()
     data class CodeBlock(val code: String, val language: String = "") : LessonBlock()
+    data class DiagramTagBlock(val kind: String, val label: String) : LessonBlock()
 }
 
 /**
@@ -237,12 +244,23 @@ fun parseLessonContentToBlocks(rawContent: String): List<LessonBlock> {
                 i++
             }
 
+            // STEM Diagram Tag block: [circuit: ...] or [optics: ...]
+            (line.trim().startsWith("[circuit:", ignoreCase = true) || line.trim().startsWith("[optics:", ignoreCase = true)) && line.trim().endsWith("]") -> {
+                val trimmed = line.trim()
+                val kind = if (trimmed.startsWith("[circuit:", ignoreCase = true)) "CIRCUIT" else "OPTICS"
+                val label = trimmed.substringAfter(":").dropLast(1).trim()
+                if (label.isNotBlank()) {
+                    blocks.add(LessonBlock.DiagramTagBlock(kind = kind, label = label))
+                }
+                i++
+            }
+
             // Quiz block: [quiz: question | opt1, opt2, opt3, opt4 | correctIndex]
             line.trim().startsWith("[quiz:") && line.trim().endsWith("]") -> {
                 val payload = line.trim().removePrefix("[quiz:").removeSuffix("]").trim()
                 val parts = payload.split("|")
                 val question = parts.getOrNull(0)?.trim() ?: "Lesson Quiz"
-                val rawOptions = parts.getOrNull(1)?.split(",")?.map { it.trim() } ?: emptyList()
+                val rawOptions = parts.getOrNull(1)?.split(",")?.map { it.trim().replace("&#44;", ",") } ?: emptyList()
                 val correctIdx = parts.getOrNull(2)?.trim()?.toIntOrNull() ?: 0
                 blocks.add(LessonBlock.QuizBlock(question, rawOptions, correctIdx))
                 i++
@@ -313,6 +331,7 @@ fun LessonContentRenderer(
                         }
                     )
                     is LessonBlock.CodeBlock -> CodeBlockView(block.code, block.language)
+                    is LessonBlock.DiagramTagBlock -> DiagramTagBlockView(block.kind, block.label)
                 }
             }
         }
@@ -587,77 +606,68 @@ fun ImageBlockView(urlOrPath: String, caption: String) {
     }
 
     if (showZoomViewer) {
-        var scale by remember { mutableFloatStateOf(1f) }
-        var offsetX by remember { mutableFloatStateOf(0f) }
-        var offsetY by remember { mutableFloatStateOf(0f) }
+        FullScreenImageViewerDialog(
+            imageUrl = urlOrPath,
+            title = caption.ifBlank { "Lesson Visual" },
+            subtitle = "Pinch or double-tap to zoom",
+            allowSave = true,
+            saveFilePrefix = "Leno_Lesson",
+            onDismiss = { showZoomViewer = false }
+        )
+    }
+}
 
-        Dialog(
-            onDismissRequest = { showZoomViewer = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+@Composable
+fun DiagramTagBlockView(kind: String, label: String) {
+    val isDark = LocalLenoDarkTheme.current
+    val isCircuit = kind.equals("CIRCUIT", ignoreCase = true)
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (isDark) Color(0xFF172536) else Color(0xFFF0F9FF),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (isCircuit) Color(0xFF0284C7).copy(alpha = 0.45f) else Color(0xFF7C3AED).copy(alpha = 0.45f)
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black)
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val newScale = (scale * zoom).coerceIn(1f, 4f)
-                            scale = newScale
-                            if (newScale > 1f) {
-                                offsetX += pan.x
-                                offsetY += pan.y
-                            } else {
-                                offsetX = 0f
-                                offsetY = 0f
-                            }
-                        }
-                    }
+            Surface(
+                shape = CircleShape,
+                color = if (isCircuit) Color(0xFF0284C7) else Color(0xFF7C3AED),
+                modifier = Modifier.size(38.dp)
             ) {
-                AsyncImage(
-                    model = imageModel,
-                    contentDescription = caption.ifEmpty { "Full view visual" },
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer(
-                            scaleX = scale,
-                            scaleY = scale,
-                            translationX = offsetX,
-                            translationY = offsetY
-                        )
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = Color.Black.copy(alpha = 0.6f)
-                    ) {
-                        Text(
-                            text = caption.ifBlank { "Pinch to zoom" },
-                            fontSize = 12.sp,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = { showZoomViewer = false },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.6f))
-                    ) {
-                        Icon(Icons.Default.Close, contentDescription = "Close Zoom", tint = Color.White)
-                    }
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isCircuit) Icons.Default.ElectricBolt else Icons.Default.Visibility,
+                        contentDescription = if (isCircuit) "Circuit Component" else "Optics Diagram",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isCircuit) "CIRCUIT SCHEMATIC COMPONENT" else "OPTICS DIAGRAM ELEMENT",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.7.sp,
+                    color = if (isCircuit) {
+                        if (isDark) Color(0xFF38BDF8) else Color(0xFF0369A1)
+                    } else {
+                        if (isDark) Color(0xFFA78BFA) else Color(0xFF6D28D9)
+                    }
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = label.replaceFirstChar { it.uppercase() },
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
             }
         }
     }
@@ -869,86 +879,41 @@ fun VoiceBlockView(audioUrl: String, durationSec: Int) {
 fun FileBlockView(fileName: String, filePath: String) {
     val isDark = LocalLenoDarkTheme.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showTextPreview by remember { mutableStateOf<String?>(null) }
 
-    fun saveDataUrlToDownloads(dataUrl: String) {
-        try {
-            val commaIdx = dataUrl.indexOf(',')
-            if (commaIdx <= 0) return
-            val header = dataUrl.substring(5, commaIdx)
-            val mime = header.substringBefore(';').ifBlank { "application/octet-stream" }
-            val b64 = dataUrl.substring(commaIdx + 1)
-            val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
-
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                val values = android.content.ContentValues().apply {
-                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
-                    put(android.provider.MediaStore.Downloads.MIME_TYPE, mime)
-                    put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
+    fun saveDataUrlToDownloads(sourceUrl: String) {
+        scope.launch {
+            MediaSaveHelper.openOrSaveAttachment(
+                context = context,
+                fileName = fileName,
+                source = sourceUrl,
+                forceSaveToDownloads = true
+            ).onSuccess { outcome ->
+                if (outcome.message.isNotBlank()) {
+                    Toast.makeText(context, outcome.message, Toast.LENGTH_SHORT).show()
                 }
-                val resolver = context.contentResolver
-                val destUri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                if (destUri != null) {
-                    resolver.openOutputStream(destUri)?.use { it.write(bytes) }
-                    values.clear()
-                    values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
-                    resolver.update(destUri, values, null, null)
-                    Toast.makeText(context, "Saved $fileName to Downloads", Toast.LENGTH_SHORT).show()
-                    return
-                }
+            }.onFailure { err ->
+                Toast.makeText(context, err.message ?: "Unable to save attachment.", Toast.LENGTH_SHORT).show()
             }
-            val outFile = File(context.filesDir, fileName.replace(Regex("[^A-Za-z0-9._-]"), "_"))
-            outFile.writeBytes(bytes)
-            Toast.makeText(context, "Saved $fileName locally", Toast.LENGTH_SHORT).show()
-        } catch (e: Exception) {
-            Toast.makeText(context, "Unable to save attachment: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
     Surface(
         onClick = {
-            if (filePath.startsWith("data:")) {
-                val commaIdx = filePath.indexOf(',')
-                val header = if (commaIdx > 5) filePath.substring(5, commaIdx) else ""
-                if (header.contains("text/", ignoreCase = true) || header.contains("json", ignoreCase = true)) {
-                    try {
-                        val b64 = filePath.substring(commaIdx + 1)
-                        val decoded = String(android.util.Base64.decode(b64, android.util.Base64.DEFAULT), Charsets.UTF_8)
-                        showTextPreview = decoded
-                    } catch (_: Exception) {
-                        saveDataUrlToDownloads(filePath)
+            scope.launch {
+                MediaSaveHelper.openOrSaveAttachment(
+                    context = context,
+                    fileName = fileName,
+                    source = filePath,
+                    forceSaveToDownloads = false
+                ).onSuccess { outcome ->
+                    when {
+                        outcome.textPreview != null -> showTextPreview = outcome.textPreview
+                        outcome.message.isNotBlank() -> Toast.makeText(context, outcome.message, Toast.LENGTH_SHORT).show()
                     }
-                } else {
-                    saveDataUrlToDownloads(filePath)
-                }
-            } else if (filePath.isNotBlank()) {
-                val parsed = Uri.parse(filePath)
-                val scheme = parsed.scheme?.lowercase().orEmpty()
-                if (scheme == "http" || scheme == "https" || scheme == "content") {
-                    try {
-                        val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
-                            if (scheme == "content") {
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                        }
-                        context.startActivity(intent)
-                    } catch (_: Exception) {
-                        Toast.makeText(context, "No app available to open $fileName", Toast.LENGTH_SHORT).show()
-                    }
-                } else {
-                    val localPath = if (scheme == "file") parsed.path.orEmpty() else filePath
-                    val localFile = File(localPath)
-                    if (localFile.exists() && localFile.canRead()) {
-                        try {
-                            val bytes = localFile.readBytes()
-                            val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-                            saveDataUrlToDownloads("data:application/octet-stream;base64,$b64")
-                        } catch (_: Exception) {
-                            Toast.makeText(context, "Unable to export attachment: $fileName", Toast.LENGTH_SHORT).show()
-                        }
-                    } else {
-                        Toast.makeText(context, "Attachment unavailable locally: $fileName", Toast.LENGTH_SHORT).show()
-                    }
+                }.onFailure { err ->
+                    Toast.makeText(context, err.message ?: "Unable to open attachment.", Toast.LENGTH_SHORT).show()
                 }
             }
         },

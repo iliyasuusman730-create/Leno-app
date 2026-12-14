@@ -10,6 +10,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -48,24 +49,52 @@ object GoogleAuthHelper {
         }
     }
 
+    fun resolveFirebaseUserEmail(user: FirebaseUser?): String? {
+        if (user == null) return null
+        val direct = user.email?.trim()?.lowercase()?.takeIf { it.contains("@") }
+        if (direct != null) return direct
+        return try {
+            user.providerData.firstNotNullOfOrNull { info ->
+                info.email?.trim()?.lowercase()?.takeIf { it.contains("@") }
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     /**
-     * Silent auto sign-in on startup using a single GetGoogleIdOption request.
+     * Silent auto sign-in using a single GetGoogleIdOption request.
+     * When [expectedEmail] is provided, rejects confirmed mismatched Google accounts so a session
+     * is never silently restored under the wrong identity, while preserving active sessions when
+     * FirebaseUser.email is temporarily blank or stored on providerData.
      */
     fun attemptAutoSignIn(
         context: Context,
         credentialManager: CredentialManager = CredentialManager.create(context),
         scope: CoroutineScope,
+        expectedEmail: String? = null,
         onAuthSuccess: (FirebaseUser) -> Unit,
         onUnauthenticated: () -> Unit
     ) {
+        val normalizedExpected = expectedEmail?.trim()?.lowercase()?.takeIf { it.contains("@") }
         val existing = try {
             Firebase.auth.currentUser
         } catch (_: Throwable) {
             null
         }
         if (existing != null) {
-            onAuthSuccess(existing)
-            return
+            val existingEmail = resolveFirebaseUserEmail(existing)
+            if (normalizedExpected == null ||
+                existingEmail == null ||
+                existingEmail.equals(normalizedExpected, ignoreCase = true)
+            ) {
+                onAuthSuccess(existing)
+                return
+            } else {
+                try {
+                    Firebase.auth.signOut()
+                } catch (_: Throwable) {}
+            }
         }
 
         val clientId = resolveWebClientId(context)
@@ -90,13 +119,32 @@ object GoogleAuthHelper {
                 val result = credentialManager.getCredential(targetContext, request)
                 val cred = result.credential
                 if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                    val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+                    val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
+                    if (normalizedExpected != null &&
+                        googleCred.id.isNotBlank() &&
+                        !googleCred.id.equals(normalizedExpected, ignoreCase = true)
+                    ) {
+                        onUnauthenticated()
+                        return@launch
+                    }
+                    val token = googleCred.idToken
                     val authResult = Firebase.auth
                         .signInWithCredential(GoogleAuthProvider.getCredential(token, null))
                         .await()
                     val firebaseUser = authResult.user
                     if (firebaseUser != null) {
-                        onAuthSuccess(firebaseUser)
+                        val firebaseEmail = resolveFirebaseUserEmail(firebaseUser)
+                        if (normalizedExpected != null &&
+                            firebaseEmail != null &&
+                            !firebaseEmail.equals(normalizedExpected, ignoreCase = true)
+                        ) {
+                            try {
+                                Firebase.auth.signOut()
+                            } catch (_: Throwable) {}
+                            onUnauthenticated()
+                        } else {
+                            onAuthSuccess(firebaseUser)
+                        }
                     } else {
                         onUnauthenticated()
                     }
@@ -105,6 +153,8 @@ object GoogleAuthHelper {
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: NoCredentialException) {
+                onUnauthenticated()
             } catch (_: Exception) {
                 onUnauthenticated()
             }
@@ -160,6 +210,9 @@ object GoogleAuthHelper {
             } catch (e: GetCredentialCancellationException) {
                 Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
                 onAuthCancelled()
+            } catch (e: NoCredentialException) {
+                Log.w(TAG, "No Google credential available on device: ${e.message}", e)
+                onAuthError("No Google account found on this device. Please add a Google account in your phone settings and try again.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -169,10 +222,22 @@ object GoogleAuthHelper {
         }
     }
 
-    suspend fun signOut(context: Context) {
+    suspend fun clearCredentialStateOnly(context: Context) {
         withContext(NonCancellable) {
             try {
                 CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to clear credential state: ${e.message}")
+            }
+        }
+    }
+
+    suspend fun signOut(context: Context, clearCredentialState: Boolean = false) {
+        withContext(NonCancellable) {
+            try {
+                if (clearCredentialState) {
+                    CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to clear credential state: ${e.message}")
             } finally {

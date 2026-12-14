@@ -3,6 +3,8 @@ package com.example.data.service
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.util.Base64
 import android.util.Log
@@ -11,6 +13,7 @@ import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -166,12 +169,174 @@ class FirebaseStorageService(
     }
 
     /**
+     * Uploads a compressed class cover image from a content Uri so students on all devices can view it.
+     */
+    suspend fun uploadClassCoverUri(
+        uri: Uri,
+        context: Context,
+        classId: String = ""
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val stream: InputStream? = context.contentResolver.openInputStream(uri)
+            val bytes = stream?.use { it.readBytes() }
+                ?: return@withContext Result.failure(Exception("Cannot read selected class cover image"))
+
+            var compressed = compressImageBytes(bytes, maxDimension = 900, quality = 68)
+            if (compressed.size > 240 * 1024) {
+                compressed = compressImageBytes(compressed, maxDimension = 720, quality = 56)
+            }
+            val path = "classes/${classId.ifBlank { UUID.randomUUID().toString() }}/cover_${System.currentTimeMillis()}.jpg"
+            uploadBytesToStorage(compressed, path, maxInlineBytes = 250 * 1024)
+        } catch (e: Exception) {
+            logE("Failed to upload class cover from Uri: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Uploads a compressed Community post image from a content Uri so it displays reliably across devices.
+     */
+    suspend fun uploadCommunityPostImage(
+        uri: Uri,
+        context: Context,
+        postId: String = ""
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val stream: InputStream? = context.contentResolver.openInputStream(uri)
+            val bytes = stream?.use { it.readBytes() }
+                ?: return@withContext Result.failure(Exception("Cannot read selected post photo"))
+
+            var compressed = compressImageBytes(bytes, maxDimension = 920, quality = 68)
+            if (compressed.size > 240 * 1024) {
+                compressed = compressImageBytes(compressed, maxDimension = 720, quality = 56)
+            }
+            val safeId = postId.ifBlank { UUID.randomUUID().toString() }
+            val path = "community_posts/$safeId/photo_${System.currentTimeMillis()}.jpg"
+            uploadBytesToStorage(compressed, path, maxInlineBytes = 250 * 1024)
+        } catch (e: Exception) {
+            logE("Failed to upload community post image: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Uploads a compressed class cover File so students on all devices can view it.
+     */
+    suspend fun uploadClassCoverFile(
+        file: File,
+        classId: String = ""
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            if (!file.exists()) {
+                return@withContext Result.failure(Exception("Class cover file does not exist"))
+            }
+            val bytes = file.readBytes()
+            var compressed = compressImageBytes(bytes, maxDimension = 900, quality = 68)
+            if (compressed.size > 240 * 1024) {
+                compressed = compressImageBytes(compressed, maxDimension = 720, quality = 56)
+            }
+            val path = "classes/${classId.ifBlank { UUID.randomUUID().toString() }}/cover_${System.currentTimeMillis()}.jpg"
+            uploadBytesToStorage(compressed, path, maxInlineBytes = 250 * 1024)
+        } catch (e: Exception) {
+            logE("Failed to upload class cover file: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Uploads a compressed teacher credential/certificate photo File so admins on any device can inspect it.
+     */
+    suspend fun uploadTeacherCredentialFile(
+        file: File,
+        userId: String = ""
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            if (!file.exists()) {
+                return@withContext Result.failure(Exception("Credential photo file does not exist"))
+            }
+            val bytes = file.readBytes()
+            var compressed = compressImageBytes(bytes, maxDimension = 960, quality = 68)
+            if (compressed.size > 220 * 1024) {
+                compressed = compressImageBytes(compressed, maxDimension = 720, quality = 56)
+            }
+            val safeUid = userId.ifBlank { UUID.randomUUID().toString() }
+            val path = "teacher_credentials/${safeUid}_${System.currentTimeMillis()}.jpg"
+            uploadBytesToStorage(compressed, path, maxInlineBytes = 250 * 1024)
+        } catch (e: Exception) {
+            logE("Failed to upload teacher credential file: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Uploads a teacher verification document (PDF, doc, txt, or image) to Firebase Storage,
+     * falling back to a compact inline data URI when Cloud Storage is unprovisioned.
+     */
+    suspend fun uploadTeacherCredentialDocument(
+        file: File,
+        originalFileName: String,
+        mimeType: String = "application/octet-stream",
+        userId: String = ""
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            if (!file.exists() || !file.canRead()) {
+                return@withContext Result.failure(Exception("Selected credential document could not be found."))
+            }
+            val rawBytes = file.readBytes()
+            val resolvedMime = mimeType.trim().ifBlank { "application/octet-stream" }
+            val isImage = resolvedMime.startsWith("image/", ignoreCase = true) ||
+                originalFileName.substringAfterLast('.', "").lowercase() in setOf("jpg", "jpeg", "png", "webp")
+
+            val safeUid = userId.ifBlank { UUID.randomUUID().toString() }
+            val safeName = originalFileName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "credential" }
+
+            if (isImage) {
+                var compressed = compressImageBytes(rawBytes, maxDimension = 960, quality = 65)
+                if (compressed.size > 220 * 1024) {
+                    compressed = compressImageBytes(compressed, maxDimension = 720, quality = 54)
+                }
+                val path = "teacher_credentials/$safeUid/${UUID.randomUUID().toString().take(8)}_$safeName.jpg"
+                return@withContext uploadBytesToStorage(compressed, path, maxInlineBytes = 240 * 1024)
+            }
+
+            val storageRef = if (isStorageProvisioned) storage?.reference else null
+            val path = "teacher_credentials/$safeUid/${UUID.randomUUID().toString().take(8)}_$safeName"
+            if (storageRef != null) {
+                try {
+                    val metadata = StorageMetadata.Builder()
+                        .setContentType(resolvedMime)
+                        .build()
+                    val uploadTask = storageRef.child(path).putBytes(rawBytes, metadata).await()
+                    val downloadUrl = uploadTask.storage.downloadUrl.await().toString()
+                    return@withContext Result.success(downloadUrl)
+                } catch (e: Exception) {
+                    isStorageProvisioned = false
+                    logW("Firebase Storage credential doc upload fallback: ${e.message}")
+                }
+            }
+
+            // Keep inline base64 document <= 320 KB so Firestore teacherApplications stays well under 1 MiB.
+            if (rawBytes.size > 320 * 1024) {
+                return@withContext Result.failure(
+                    Exception("Document '${originalFileName}' is ${rawBytes.size / 1024} KB. Please attach a file under 320 KB (or compress the PDF).")
+                )
+            }
+            val base64 = Base64.encodeToString(rawBytes, Base64.NO_WRAP)
+            Result.success("data:$resolvedMime;base64,$base64")
+        } catch (e: Exception) {
+            logE("Failed to upload teacher credential document: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
      * Internal helper to upload compressed bytes to Firebase Storage and retrieve the download URL.
-     * If Firebase Storage is unavailable, falls back to a base64 Data URL capped <= 650 KB so Firestore stays under 1 MiB.
+     * If Firebase Storage is unavailable, falls back to a base64 Data URL capped <= maxInlineBytes so Firestore stays under 1 MiB.
      */
     suspend fun uploadBytesToStorage(
         bytes: ByteArray,
-        path: String
+        path: String,
+        maxInlineBytes: Int = 650 * 1024
     ): Result<String> = withContext(Dispatchers.IO) {
         val storageRef = if (isStorageProvisioned) storage?.reference?.child(path) else null
         if (storageRef != null) {
@@ -188,17 +353,16 @@ class FirebaseStorageService(
                 Log.w(TAG, "Firebase Storage upload error, using resilient data URL fallback: ${e.message}")
             }
         }
-        val maxInlineBytes = 650 * 1024
         var finalBytes = bytes
         if (finalBytes.size > maxInlineBytes) {
-            finalBytes = compressImageBytes(finalBytes, maxDimension = 720, quality = 50)
+            finalBytes = compressImageBytes(finalBytes, maxDimension = 680, quality = 48)
         }
         if (finalBytes.size > maxInlineBytes) {
-            finalBytes = compressImageBytes(finalBytes, maxDimension = 560, quality = 40)
+            finalBytes = compressImageBytes(finalBytes, maxDimension = 500, quality = 38)
         }
         if (finalBytes.size > maxInlineBytes) {
             return@withContext Result.failure(
-                Exception("Image is ${(finalBytes.size / 1024)} KB after compression. Enable Cloud Storage or choose a smaller image (<= 650 KB).")
+                Exception("Image is ${(finalBytes.size / 1024)} KB after compression. Enable Cloud Storage or choose a smaller image (<= ${maxInlineBytes / 1024} KB).")
             )
         }
         val base64 = Base64.encodeToString(finalBytes, Base64.NO_WRAP)
@@ -260,11 +424,11 @@ class FirebaseStorageService(
             val bytes = stream?.use { it.readBytes() }
                 ?: return@withContext Result.failure(Exception("Cannot read selected image"))
 
-            val compressedBytes = compressImageBytes(bytes, maxDimension = 900, quality = 65)
+            val compressedBytes = compressImageBytes(bytes, maxDimension = 760, quality = 60)
             val finalName = "lesson_img_${UUID.randomUUID()}.jpg"
             val path = if (classId.isNotBlank()) "lessons/$classId/images/$finalName" else "lessons/images/$finalName"
 
-            uploadBytesToStorage(compressedBytes, path)
+            uploadBytesToStorage(compressedBytes, path, maxInlineBytes = 250 * 1024)
         } catch (e: Exception) {
             logE("Failed to upload lesson image from Uri: ${e.message}", e)
             Result.failure(e)
@@ -283,11 +447,11 @@ class FirebaseStorageService(
                 return@withContext Result.failure(Exception("Image file does not exist"))
             }
             val bytes = file.readBytes()
-            val compressedBytes = compressImageBytes(bytes, maxDimension = 900, quality = 65)
+            val compressedBytes = compressImageBytes(bytes, maxDimension = 760, quality = 60)
             val finalName = "lesson_wb_${UUID.randomUUID()}.jpg"
             val path = if (classId.isNotBlank()) "lessons/$classId/images/$finalName" else "lessons/images/$finalName"
 
-            uploadBytesToStorage(compressedBytes, path)
+            uploadBytesToStorage(compressedBytes, path, maxInlineBytes = 250 * 1024)
         } catch (e: Exception) {
             logE("Failed to upload lesson image file: ${e.message}", e)
             Result.failure(e)
@@ -348,22 +512,23 @@ class FirebaseStorageService(
 
     private fun compressImageBytes(bytes: ByteArray, maxDimension: Int = 1024, quality: Int = 75): ByteArray {
         return try {
-            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return bytes
-            val width = bitmap.width
-            val height = bitmap.height
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return bytes
+            val oriented = applyExifOrientation(decoded, bytes)
+            val width = oriented.width
+            val height = oriented.height
 
             val scaledBitmap = if (width > maxDimension || height > maxDimension) {
                 val ratio = width.toFloat() / height.toFloat()
                 val (newWidth, newHeight) = if (width > height) {
-                    maxDimension to (maxDimension / ratio).toInt()
+                    maxDimension to (maxDimension / ratio).toInt().coerceAtLeast(1)
                 } else {
-                    (maxDimension * ratio).toInt() to maxDimension
+                    (maxDimension * ratio).toInt().coerceAtLeast(1) to maxDimension
                 }
-                val scaled = Bitmap.createScaledBitmap(bitmap, newWidth, newHeight, true)
-                bitmap.recycle()
+                val scaled = Bitmap.createScaledBitmap(oriented, newWidth, newHeight, true)
+                if (scaled !== oriented) oriented.recycle()
                 scaled
             } else {
-                bitmap
+                oriented
             }
 
             val baos = ByteArrayOutputStream()
@@ -371,8 +536,42 @@ class FirebaseStorageService(
             scaledBitmap.recycle()
             baos.toByteArray()
         } catch (e: Exception) {
-            Log.w(TAG, "Error compressing image bytes: ${e.message}")
+            logW("Error compressing image bytes: ${e.message}")
             bytes
+        }
+    }
+
+    private fun applyExifOrientation(bitmap: Bitmap, rawBytes: ByteArray): Bitmap {
+        return try {
+            val exif = ExifInterface(ByteArrayInputStream(rawBytes))
+            val orientation = exif.getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+            val matrix = Matrix()
+            when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+                ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+                ExifInterface.ORIENTATION_TRANSPOSE -> {
+                    matrix.postRotate(90f)
+                    matrix.postScale(-1f, 1f)
+                }
+                ExifInterface.ORIENTATION_TRANSVERSE -> {
+                    matrix.postRotate(270f)
+                    matrix.postScale(-1f, 1f)
+                }
+                else -> return bitmap
+            }
+            val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            if (rotated !== bitmap) {
+                bitmap.recycle()
+            }
+            rotated
+        } catch (_: Throwable) {
+            bitmap
         }
     }
 }

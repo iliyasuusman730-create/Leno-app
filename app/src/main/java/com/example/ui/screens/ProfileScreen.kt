@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
@@ -56,6 +57,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
@@ -63,6 +65,7 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -82,14 +85,16 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -107,21 +112,46 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import com.example.data.model.NigeriaProfileOptions
+import com.example.ui.components.NigerianStatePickerDialog
+import com.example.ui.components.ProfileLocationAndTrackChips
 import com.example.data.entity.ClassEntity
+import com.example.data.entity.ClassQuestionEntity
 import com.example.data.entity.LessonEntity
+import com.example.data.entity.UserEntity
+import com.example.ui.components.AddLessonDialog
 import com.example.ui.components.AdminTeacherApplicationsDialog
 import com.example.ui.components.ClassDetailDialog
+import com.example.ui.components.ClassRoomGroupDialog
 import com.example.ui.components.ContactSupportDialog
+import com.example.ui.components.CourseCertificateDialog
 import com.example.ui.components.CreateClassDialog
+import com.example.ui.components.CreateOrEditSchoolDialog
+import com.example.ui.components.EditClassDialog
+import com.example.ui.components.FollowersFollowingBar
+import com.example.ui.components.FollowersFollowingBottomSheet
+import com.example.ui.components.FullScreenImageViewerDialog
 import com.example.ui.components.LenoAvatar
 import com.example.ui.components.LenoSectionCard
+import com.example.ui.components.LessonViewerDialog
+import com.example.ui.components.ProfileMyLearningSection
+import com.example.ui.components.ProfileMySchoolsSection
+import com.example.ui.components.ProfileSavedItemsSection
+import com.example.ui.components.SchoolDetailDialog
 import com.example.ui.components.TeacherApplicationDialog
 import com.example.ui.components.lenoAvatarPresets
+import com.example.ui.theme.LenoActionGreen
 import com.example.ui.theme.LenoMonoFont
 import com.example.ui.theme.LenoPrimary
 import com.example.ui.theme.LenoPrimaryDark
+import com.example.ui.theme.LenoPrimaryVeryLight
 import com.example.ui.theme.LocalLenoDarkTheme
 import com.example.ui.theme.OnlineGreen
+import com.example.util.CurriculumSectionHelper
 import com.example.util.LessonProgressManager
 import com.example.viewmodel.LenoViewModel
 import java.io.File
@@ -135,38 +165,149 @@ fun ProfileScreen(
     onOpenChat: (String) -> Unit = {},
     onOpenSupportChat: (String) -> Unit = onOpenChat,
     onOpenSettings: () -> Unit = {},
-    onOpenNotifications: () -> Unit = {}
+    onOpenNotifications: () -> Unit = {},
+    onOpenProfile: (String) -> Unit = {},
+    onOpenClasses: () -> Unit = {}
 ) {
     val currentUser by viewModel.currentUser.collectAsState()
     val isFetchingUsers by viewModel.isFetchingUserData.collectAsState()
     val unreadNotificationCount by viewModel.unreadNotificationCount.collectAsState()
-    val pendingRequests by viewModel.pendingRequests.collectAsState()
-    val totalAlertBadgeCount = unreadNotificationCount + pendingRequests.size
+    val totalAlertBadgeCount = unreadNotificationCount
     val scrollState = rememberScrollState()
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
 
     LaunchedEffect(currentUser, isFetchingUsers) {
-        if (currentUser == null && !isFetchingUsers) {
+        if (currentUser == null && !isFetchingUsers && !viewModel.repository.isSessionActive()) {
             onLogout()
         }
     }
 
     var showEditDialog by remember { mutableStateOf(false) }
     var showAvatarOptionsDialog by remember { mutableStateOf(false) }
+    var showFullAvatarViewer by remember { mutableStateOf(false) }
+    var showCreateSchoolDialog by remember { mutableStateOf(false) }
 
+    val allUsers by viewModel.allUsers.collectAsState()
+    val chatPartners by viewModel.chatPartners.collectAsState()
+    val isCloudAuthenticated by viewModel.isCloudAuthenticated.collectAsState()
+    val registeredUsers = remember(allUsers, chatPartners, currentUser) {
+        (allUsers + chatPartners + listOfNotNull(currentUser))
+            .distinctBy { it.userId }
+            .filter { it.userId.isNotBlank() && it.username.isNotBlank() }
+    }
+    val usersMap = remember(allUsers, chatPartners, currentUser) {
+        (allUsers + chatPartners + listOfNotNull(currentUser))
+            .distinctBy { it.userId }
+            .associateBy { it.userId }
+    }
+    val knownUsernames = remember(registeredUsers) {
+        registeredUsers.map { it.username.trim().lowercase() }.toSet()
+    }
     val userTeacherRole by viewModel.currentUserTeacherRole.collectAsState()
     val createdClasses by viewModel.currentUserCreatedClasses.collectAsState()
     val enrolledClasses by viewModel.currentUserEnrolledClasses.collectAsState()
     val pendingTeacherApplications by viewModel.pendingTeacherApplications.collectAsState()
     val teacherApplications by viewModel.teacherApplications.collectAsState()
+    val lessonSeenByMap by viewModel.lessonSeenByMap.collectAsState()
+    val updateTick by LessonProgressManager.updateTick.collectAsState()
+    val myFollowers by viewModel.myFollowers.collectAsState()
+    val myFollowing by viewModel.myFollowing.collectAsState()
+    val userProfilePosts by viewModel.userProfilePosts.collectAsState()
+    val allCommunityPosts by viewModel.communityPosts.collectAsState()
+    val userProfileRepostedPosts by viewModel.userProfileRepostedPosts.collectAsState()
+    val likedPostIds by viewModel.likedPostIds.collectAsState()
+    val repostedPostIds by viewModel.repostedPostIds.collectAsState()
+    val savedPostIds by viewModel.savedPostIds.collectAsState()
+    val helpfulSolutionsCounts by viewModel.helpfulSolutionsCounts.collectAsState()
+    val activeCommentsPostId by viewModel.activeCommentsPostId.collectAsState()
+    val activePostComments by viewModel.activePostComments.collectAsState()
+    val schools by viewModel.schools.collectAsState()
+    val followedSchoolIds by viewModel.followedSchoolIds.collectAsState()
+    val activeSchoolId by viewModel.activeSchoolId.collectAsState()
+
+    LaunchedEffect(currentUser?.userId, isCloudAuthenticated) {
+        if (currentUser != null && isCloudAuthenticated) {
+            viewModel.startSchoolListeners(currentUser)
+        }
+    }
+
+    val enrolledClassIds = remember(enrolledClasses) {
+        enrolledClasses.map { it.classId }.toSet()
+    }
+    val learningLessonsByClassId = remember { mutableStateMapOf<String, List<LessonEntity>>() }
+    LaunchedEffect(enrolledClassIds) {
+        val staleClassIds = learningLessonsByClassId.keys.filter { it !in enrolledClassIds }
+        staleClassIds.forEach { learningLessonsByClassId.remove(it) }
+        enrolledClassIds.forEach { cId ->
+            launch {
+                viewModel.getLessonsForClass(cId).collect { list ->
+                    learningLessonsByClassId[cId] = list
+                }
+            }
+        }
+    }
+
+    val currentLearningUserId = currentUser?.userId ?: ""
+    val learningStudyStreak = remember(currentLearningUserId, updateTick) {
+        if (currentLearningUserId.isNotBlank()) LessonProgressManager.getStudyStreak(context, currentLearningUserId) else 1
+    }
+    val continueLearningTarget = remember(
+        enrolledClasses,
+        learningLessonsByClassId.toMap(),
+        currentLearningUserId,
+        updateTick
+    ) {
+        val lastClassId = if (currentLearningUserId.isNotBlank()) {
+            LessonProgressManager.getLastOpenedClassId(context, currentLearningUserId)
+        } else null
+        val completedMap = enrolledClasses.associate { cls ->
+            cls.classId to if (currentLearningUserId.isNotBlank()) {
+                LessonProgressManager.getCompletedLessonIds(context, currentLearningUserId, cls.classId)
+            } else emptySet()
+        }
+        val lastLessonMap = enrolledClasses.associate { cls ->
+            cls.classId to if (currentLearningUserId.isNotBlank()) {
+                LessonProgressManager.getLastOpenedLessonId(context, currentLearningUserId, cls.classId)
+            } else null
+        }
+        CurriculumSectionHelper.selectContinueLearningTarget(
+            enrolledClasses = enrolledClasses,
+            lastOpenedClassId = lastClassId,
+            lessonsByClassId = learningLessonsByClassId,
+            completedIdsByClassId = completedMap,
+            lastOpenedLessonByClassId = lastLessonMap
+        )
+    }
+
+    LaunchedEffect(currentUser?.userId, isCloudAuthenticated) {
+        val uid = currentUser?.userId
+        if (!uid.isNullOrBlank() && isCloudAuthenticated) {
+            viewModel.loadCommunityPostsForUser(uid)
+        }
+    }
 
     var showTeacherAppDialog by remember { mutableStateOf(false) }
     var showAdminApplicationsDialog by remember { mutableStateOf(false) }
     var showCreateClassDialog by remember { mutableStateOf(false) }
     var showContactSupportDialog by remember { mutableStateOf(false) }
     var manageClassesExpanded by remember { mutableStateOf(false) }
+    var showAllMyPosts by remember { mutableStateOf(false) }
+    var followSheetInitialTab by remember { mutableStateOf<Int?>(null) }
+    var communityPostToEdit by remember { mutableStateOf<com.example.data.model.CommunityPost?>(null) }
+    var communityPostToDelete by remember { mutableStateOf<com.example.data.model.CommunityPost?>(null) }
+    var communityPostToReport by remember { mutableStateOf<com.example.data.model.CommunityPost?>(null) }
+    var communityImageToPreview by remember { mutableStateOf<Pair<String, String>?>(null) }
     var selectedClassForDetail by remember { mutableStateOf<ClassEntity?>(null) }
+    var selectedClassForGroupRoom by remember { mutableStateOf<ClassEntity?>(null) }
+    var selectedClassForCertificate by remember { mutableStateOf<ClassEntity?>(null) }
+    var selectedLessonForView by remember { mutableStateOf<Pair<LessonEntity, ClassEntity>?>(null) }
+    var classForAddingLesson by remember { mutableStateOf<ClassEntity?>(null) }
+    var lessonForEditing by remember { mutableStateOf<Pair<ClassEntity, LessonEntity>?>(null) }
+    var lessonToDelete by remember { mutableStateOf<Pair<ClassEntity, LessonEntity>?>(null) }
+    var classForEditing by remember { mutableStateOf<ClassEntity?>(null) }
+    var classForPaymentCheckout by remember { mutableStateOf<ClassEntity?>(null) }
+    var joinedClassConfirmation by remember { mutableStateOf<ClassEntity?>(null) }
 
     val user = currentUser
     val existingUserApp = teacherApplications.firstOrNull { it.userId == currentUser?.userId }
@@ -282,11 +423,6 @@ fun ProfileScreen(
     val isSmallScreenProfile = com.example.util.isSmallScreen()
     val isDark = LocalLenoDarkTheme.current
 
-    val studyStreak = remember(user?.userId, enrolledClasses.size) {
-        if (user?.userId.isNullOrBlank()) 0
-        else LessonProgressManager.getStudyStreak(context, user!!.userId)
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -311,7 +447,7 @@ fun ProfileScreen(
                                 colors = listOf(
                                     LenoPrimaryDark,
                                     LenoPrimary,
-                                    Color(0xFF059669)
+                                    LenoActionGreen
                                 )
                             )
                         )
@@ -386,24 +522,26 @@ fun ProfileScreen(
                             }
                         }
 
-                        IconButton(
-                            onClick = { showEditDialog = true },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("profile_edit_button")
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color.Black.copy(alpha = 0.28f),
-                                modifier = Modifier.size(38.dp)
+                        if (user?.userId != LenoRepository.OFFICIAL_LENO_ID) {
+                            IconButton(
+                                onClick = { showEditDialog = true },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("profile_edit_button")
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Icons.Default.Edit,
-                                        contentDescription = "Edit Profile",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.28f),
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Default.Edit,
+                                            contentDescription = "Edit Profile",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -439,10 +577,13 @@ fun ProfileScreen(
                         .align(Alignment.TopCenter)
                         .padding(top = 78.dp)
                         .clickable {
-                            if (user?.isOfficial != true) {
+                            if (user?.userId == LenoRepository.OFFICIAL_LENO_ID) {
+                                showFullAvatarViewer = true
+                            } else {
                                 showAvatarOptionsDialog = true
                             }
                         }
+                        .testTag("profile_avatar_btn")
                 ) {
                     Box(
                         modifier = Modifier
@@ -457,6 +598,7 @@ fun ProfileScreen(
                             isOfficial = user?.isOfficial == true,
                             size = 96.dp,
                             contentDescription = "Profile Avatar",
+                            userId = user?.userId,
                             username = user?.username
                         )
                     }
@@ -468,7 +610,7 @@ fun ProfileScreen(
                             .border(2.5.dp, MaterialTheme.colorScheme.background, CircleShape)
                             .align(Alignment.BottomStart)
                     )
-                    if (user?.isOfficial != true) {
+                    if (user != null && user.userId != LenoRepository.OFFICIAL_LENO_ID) {
                         FilledIconButton(
                             onClick = { showAvatarOptionsDialog = true },
                             modifier = Modifier
@@ -533,7 +675,7 @@ fun ProfileScreen(
                         )
                         if (user?.hasVerifiedBadge == true) {
                             Spacer(modifier = Modifier.width(6.dp))
-                            OfficialVerifiedBadge(size = 20.dp)
+                            OfficialVerifiedBadge(size = 20.dp, isGold = user.hasGoldBadge)
                         }
                     }
 
@@ -542,6 +684,17 @@ fun ProfileScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.SemiBold
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Modern Followers & Following strip directly below @username
+                    FollowersFollowingBar(
+                        followersCount = myFollowers.size,
+                        followingCount = myFollowing.size,
+                        onFollowersClick = { followSheetInitialTab = 0 },
+                        onFollowingClick = { followSheetInitialTab = 1 },
+                        modifier = Modifier.fillMaxWidth()
                     )
 
                     // Show verified role badges only for teachers/trusted/creators (no clutter pill for regular learners)
@@ -553,7 +706,7 @@ fun ProfileScreen(
                     val approvedSubject = user?.effectiveSubject?.ifBlank { userTeacherRole?.effectiveApprovedSubject ?: "" } ?: (userTeacherRole?.effectiveApprovedSubject ?: "")
 
                     if (isTeacher || isTrusted || isCreator) {
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -639,7 +792,7 @@ fun ProfileScreen(
                     val displayBio = user?.bio?.takeIf { it.isNotBlank() && it != "No bio added yet." }
                         ?: user?.statusMessage?.takeIf { it.isNotBlank() }
                     if (displayBio != null) {
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                         Text(
                             text = displayBio,
                             style = MaterialTheme.typography.bodyMedium,
@@ -651,145 +804,137 @@ fun ProfileScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    if (!user?.stateLocation.isNullOrBlank() || !user?.studyTrack.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        ProfileLocationAndTrackChips(
+                            stateLocation = user?.stateLocation.orEmpty(),
+                            studyTrack = user?.studyTrack.orEmpty()
+                        )
+                    }
 
-                    // Clean 3-column Stats Strip
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = "${enrolledClasses.size}",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Enrolled",
-                                    fontSize = 11.5.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            VerticalDivider(
-                                modifier = Modifier.height(28.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant
-                            )
-
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = "${createdClasses.size}",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Created",
-                                    fontSize = 11.5.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            VerticalDivider(
-                                modifier = Modifier.height(28.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant
-                            )
-
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = if (studyStreak > 0) "${studyStreak}d" else if (user?.isOnline == true) "Online" else "Away",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = if (studyStreak > 0) "Streak" else "Status",
-                                    fontSize = 11.5.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                    val mySolvedHelpCount = helpfulSolutionsCounts[user?.userId ?: ""] ?: 0
+                    if (mySolvedHelpCount > 0) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        com.example.ui.components.ProfileHelperBadgeChip(
+                            solvedCount = mySolvedHelpCount
+                        )
                     }
                 }
 
-        // Leno ID Identity Banner Card
+        // Leno Member Pass (Identity Card + Copy & Share)
         if (linoIdValue.isNotBlank()) {
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.5.dp)
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                border = BorderStroke(1.2.dp, LenoPrimary.copy(alpha = if (isDark) 0.42f else 0.28f)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
             ) {
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(18.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .background(
+                            Brush.linearGradient(
+                                colors = if (isDark) {
+                                    listOf(Color(0xFF0E291F), Color(0xFF143528))
+                                } else {
+                                    listOf(LenoPrimaryVeryLight, Color.White)
+                                }
+                            )
+                        )
+                        .padding(18.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Surface(
-                            color = com.example.ui.theme.LenoIdBadgeBg,
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier.padding(bottom = 6.dp)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "YOUR LENO ID",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = com.example.ui.theme.LenoIdBadgeText,
-                                letterSpacing = 1.sp,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                            Surface(
+                                color = com.example.ui.theme.LenoIdBadgeBg,
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = "LENO MEMBER PASS",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = com.example.ui.theme.LenoIdBadgeText,
+                                    letterSpacing = 1.sp,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Default.Badge,
+                                contentDescription = null,
+                                tint = LenoPrimary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
                         Text(
                             text = linoIdValue,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 23.sp,
+                            fontWeight = FontWeight.ExtraBold,
                             fontFamily = com.example.ui.theme.LenoMonoFont,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Share with friends so they can find you",
+                            text = "Share with friends or classmates so they can connect with you",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
 
-                    OutlinedButton(
-                        onClick = {
-                            clipboardManager.setText(AnnotatedString(linoIdValue))
-                            Toast.makeText(context, "Leno ID copied: $linoIdValue", Toast.LENGTH_SHORT).show()
-                        },
-                        shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        ),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, com.example.ui.theme.LenoBorderDefault),
-                        modifier = Modifier.testTag("profile_copy_lino_id_button")
-                    ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy Leno ID", modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Copy", fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    clipboardManager.setText(AnnotatedString(linoIdValue))
+                                    Toast.makeText(context, "Leno ID copied: $linoIdValue", Toast.LENGTH_SHORT).show()
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                border = BorderStroke(1.dp, LenoPrimary.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .testTag("profile_copy_lino_id_button")
+                            ) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy Leno ID", modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Copy ID", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
+
+                            Button(
+                                onClick = {
+                                    val shareText = "Join me on Leno! Search my Leno ID: $linoIdValue (@${user?.username ?: "leno"})"
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, shareText)
+                                    }
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share Leno ID"))
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = LenoPrimary),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .testTag("profile_share_lino_id_button")
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = "Share Leno ID", modifier = Modifier.size(16.dp), tint = Color.White)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Share", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
+                            }
+                        }
                     }
                 }
             }
@@ -1293,7 +1438,10 @@ fun ProfileScreen(
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
                                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                                        modifier = Modifier.fillMaxWidth()
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { selectedClassForDetail = cls }
+                                            .testTag("profile_created_class_${cls.classId}")
                                     ) {
                                         Row(
                                             modifier = Modifier
@@ -1313,6 +1461,20 @@ fun ProfileScreen(
                                                     text = "${cls.subject} • ${cls.level} • ${cls.enrolledStudentsCount} students",
                                                     fontSize = 11.sp,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+
+                                            IconButton(
+                                                onClick = { classForEditing = cls },
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .testTag("profile_edit_class_${cls.classId}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Edit,
+                                                    contentDescription = "Edit Class",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
                                                 )
                                             }
 
@@ -1502,109 +1664,240 @@ fun ProfileScreen(
             }
         }
 
-        // My Enrolled Classes (Learning Area)
-        if (enrolledClasses.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(20.dp))
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "My Enrolled Classes (${enrolledClasses.size})",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        color = MaterialTheme.colorScheme.onSurface
+        // My Learning Section (shows all joined classes, Continue Learning resume card, streaks & certificates)
+        Spacer(modifier = Modifier.height(20.dp))
+        ProfileMyLearningSection(
+            enrolledClasses = enrolledClasses,
+            currentUserId = currentLearningUserId,
+            continueLearningTarget = continueLearningTarget,
+            studyStreak = learningStudyStreak,
+            onResumeTarget = { target ->
+                val targetCls = target.classItem
+                val nextLes = target.nextLesson
+                if (currentLearningUserId.isNotBlank()) {
+                    LessonProgressManager.recordLastOpenedClass(
+                        context = context,
+                        userId = currentLearningUserId,
+                        classId = targetCls.classId,
+                        lessonId = nextLes?.lessonId.orEmpty()
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        enrolledClasses.forEach { cls ->
-                            val isOwner = cls.instructorUserId == (currentUser?.userId ?: "")
-                            val isTeacherAccount = currentUser?.isTeacher == true || currentUser?.role.equals("TEACHER", true) || currentUser?.teacherStatus.equals("APPROVED", true)
-                            val isAnotherTeacher = isTeacherAccount && !isOwner && !(currentUser?.isAdmin == true)
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        if (isAnotherTeacher) {
-                                            Toast.makeText(context, "Access Denied: Teachers cannot access another teacher's class.", Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            selectedClassForDetail = cls
-                                        }
-                                    }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = cls.title,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = "${cls.subject} • Instructor: ${cls.instructorName}",
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
+                }
+                if (nextLes != null) {
+                    selectedLessonForView = Pair(nextLes, targetCls)
+                } else {
+                    selectedClassForGroupRoom = targetCls
+                }
+            },
+            onOpenClassroom = { cls ->
+                selectedClassForGroupRoom = cls
+            },
+            onOpenClassDetails = { cls ->
+                selectedClassForDetail = cls
+            },
+            onOpenCertificate = { cls ->
+                selectedClassForCertificate = cls
+            },
+            onBrowseClasses = onOpenClasses
+        )
 
-                                    OutlinedButton(
-                                        onClick = {
-                                            if (isAnotherTeacher) {
-                                                Toast.makeText(context, "Access Denied: Teachers cannot access another teacher's class.", Toast.LENGTH_SHORT).show()
-                                            } else {
-                                                selectedClassForDetail = cls
-                                            }
-                                        },
-                                        shape = RoundedCornerShape(10.dp),
-                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                    ) {
-                                        Text("Go to Class", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                                    }
-                                }
-                            }
-                        }
-                    }
+        Spacer(modifier = Modifier.height(20.dp))
+
+        val bookmarkedLessonIds = remember(currentLearningUserId, updateTick) {
+            if (currentLearningUserId.isNotBlank()) {
+                LessonProgressManager.getBookmarkedLessonIds(context, currentLearningUserId)
+            } else emptySet()
+        }
+        val bookmarkedLessons = remember(bookmarkedLessonIds, enrolledClasses, learningLessonsByClassId.toMap()) {
+            val enrolledMap = enrolledClasses.associateBy { it.classId }
+            learningLessonsByClassId.entries.flatMap { (cId, list) ->
+                val cls = enrolledMap[cId] ?: return@flatMap emptyList()
+                list.filter { it.lessonId in bookmarkedLessonIds }.map { it to cls }
+            }
+        }
+        val savedCommunityPosts = remember(savedPostIds, allCommunityPosts, userProfilePosts) {
+            (allCommunityPosts + userProfilePosts)
+                .distinctBy { it.id }
+                .filter { it.id in savedPostIds }
+                .sortedByDescending { it.createdAt }
+        }
+        ProfileSavedItemsSection(
+            bookmarkedLessons = bookmarkedLessons,
+            savedPosts = savedCommunityPosts,
+            onOpenLesson = { lesson, cls ->
+                selectedLessonForView = Pair(lesson, cls)
+            },
+            onRemoveLessonBookmark = { lessonId ->
+                if (currentLearningUserId.isNotBlank()) {
+                    LessonProgressManager.toggleLessonBookmark(context, currentLearningUserId, lessonId)
+                    Toast.makeText(context, "Removed from Saved", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onOpenSavedPost = { post ->
+                viewModel.requestOpenCommunityPost(post.id)
+            },
+            onRemovePostBookmark = { postId ->
+                viewModel.toggleSaveCommunityPost(postId)
+                Toast.makeText(context, "Removed from Saved", Toast.LENGTH_SHORT).show()
+            }
+        )
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        ProfileMySchoolsSection(
+            schools = schools,
+            followedSchoolIds = followedSchoolIds,
+            currentUserId = currentLearningUserId,
+            onCreateSchool = { showCreateSchoolDialog = true },
+            onOpenSchool = { school -> viewModel.openSchoolDetail(school.schoolId) },
+            onBrowseSchools = { viewModel.requestOpenSchoolsDirectory() }
+        )
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // My Community Posts & Reposts Section
+        val myProfileFeedEntries = remember(userProfilePosts, userProfileRepostedPosts) {
+            val authored = userProfilePosts.map { post ->
+                Triple("post_${post.id}", post, post.createdAt to (null as String?))
+            }
+            val reposted = userProfileRepostedPosts.map { (rep, post) ->
+                Triple("repost_${rep.id}", post, rep.createdAt to ("You reposted" as String?))
+            }
+            (reposted + authored)
+                .sortedByDescending { it.third.first }
+                .distinctBy { it.second.id }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "COMMUNITY POSTS (${myProfileFeedEntries.size})",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (myProfileFeedEntries.size > 2) {
+                TextButton(
+                    onClick = { showAllMyPosts = !showAllMyPosts },
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.testTag("profile_toggle_all_posts_btn")
+                ) {
+                    Text(
+                        text = if (showAllMyPosts) "Show less" else "See all (${myProfileFeedEntries.size})",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = LenoPrimary
+                    )
                 }
             }
-        } else if (!isTeacherProfile) {
-            Spacer(modifier = Modifier.height(20.dp))
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-            ) {
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+
+        if (myProfileFeedEntries.isEmpty()) {
+            LenoSectionCard {
                 Column(
-                    modifier = Modifier.padding(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp)
+                        .testTag("profile_posts_empty"),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.size(46.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.School, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(24.dp))
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text("Student Learning Hub 📚", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface)
+                    Text(
+                        text = "No Community posts yet",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "You are logged in with student access. Explore subjects, study Quran and skills, and enroll in classes from the Class tab.",
+                        text = "Share updates, questions, and study notes in the Community tab.",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 16.dp)
+                        textAlign = TextAlign.Center
                     )
+                }
+            }
+        } else {
+            val visibleEntries = if (showAllMyPosts) myProfileFeedEntries else myProfileFeedEntries.take(2)
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("profile_posts_list")
+                ) {
+                    visibleEntries.forEachIndexed { index, (_, post, meta) ->
+                        val myUid = user?.userId ?: ""
+                        val isPostOwner = myUid.isNotBlank() && post.authorId == myUid
+                        com.example.ui.components.CommunityPostCard(
+                            post = post,
+                            isLiked = likedPostIds.contains(post.id),
+                            isReposted = repostedPostIds.contains(post.id),
+                            isSaved = savedPostIds.contains(post.id),
+                            repostedByLabel = meta.second,
+                            canDelete = isPostOwner || user?.isAdmin == true || user?.isOwner == true,
+                            canEdit = isPostOwner,
+                            authorOverride = usersMap[post.authorId] ?: user,
+                            authorSolvedCount = helpfulSolutionsCounts[post.authorId] ?: 0,
+                            knownUsernames = knownUsernames,
+                            onAuthorClick = {},
+                            onPostClick = { viewModel.openCommentsForPost(post.id) },
+                            onLikeClick = { viewModel.toggleCommunityLike(post) },
+                            onRepostClick = { viewModel.toggleCommunityRepost(post) },
+                            onCommentClick = { viewModel.openCommentsForPost(post.id) },
+                            onBookmarkClick = {
+                                val savedNow = viewModel.toggleSaveCommunityPost(post.id)
+                                Toast.makeText(
+                                    context,
+                                    if (savedNow) "Post saved to Profile" else "Removed from Saved",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            onShareClick = {
+                                val liveAuthor = usersMap[post.authorId] ?: user
+                                com.example.ui.components.shareCommunityPost(
+                                    context = context,
+                                    post = post,
+                                    authorNameOverride = liveAuthor?.displayName,
+                                    authorUsernameOverride = liveAuthor?.username
+                                )
+                            },
+                            onHashtagClick = { tag -> viewModel.openHashtagFeed(tag) },
+                            onMentionClick = { username ->
+                                viewModel.resolveUserIdForMention(
+                                    username = username,
+                                    mentionUids = post.mentionUids,
+                                    mentionUsernames = post.mentionUsernames
+                                ) { targetUid ->
+                                    if (targetUid != null && targetUid != myUid) {
+                                        onOpenProfile(targetUid)
+                                    }
+                                }
+                            },
+                            onImageClick = { url ->
+                                communityImageToPreview = Pair(
+                                    url,
+                                    user?.displayName?.ifBlank { user.username } ?: post.authorName
+                                )
+                            },
+                            onEditClick = { communityPostToEdit = post },
+                            onDeleteClick = { communityPostToDelete = post },
+                            onReportClick = { communityPostToReport = post },
+                            showBottomDivider = index < visibleEntries.lastIndex
+                        )
+                    }
                 }
             }
         }
@@ -1710,7 +2003,7 @@ fun ProfileScreen(
                     }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "View pending connection requests, class updates, and system alerts.",
+                        text = "View Community likes, comments, mentions, followers, and class alerts.",
                         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1976,7 +2269,7 @@ fun ProfileScreen(
 }
 
     // Avatar Selection Options Dialog
-    if (showAvatarOptionsDialog && user != null && user.isOfficial != true) {
+    if (showAvatarOptionsDialog && user != null && user.userId != LenoRepository.OFFICIAL_LENO_ID) {
         AlertDialog(
             onDismissRequest = { showAvatarOptionsDialog = false },
             title = { Text("Profile Picture", fontWeight = FontWeight.Bold) },
@@ -1986,11 +2279,35 @@ fun ProfileScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Choose how you would like to update your Leno profile photo:",
+                        text = "View or update your Leno profile photo:",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(6.dp))
+
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                showAvatarOptionsDialog = false
+                                showFullAvatarViewer = true
+                            }
+                            .testTag("view_full_avatar_option"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.ZoomIn, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text("View Full Photo", fontWeight = FontWeight.Bold)
+                                Text("Zoom in or save to gallery", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
 
                     Card(
                         modifier = Modifier
@@ -2079,12 +2396,15 @@ fun ProfileScreen(
     }
 
     // Edit Profile Modal Dialog
-    if (showEditDialog && user != null && user.isOfficial != true) {
-        var editName by remember { mutableStateOf(user.displayName) }
-        var editUsername by remember { mutableStateOf(user.username) }
-        var editBio by remember { mutableStateOf(user.bio) }
-        var editStatus by remember { mutableStateOf(user.statusMessage) }
-        var editAvatarUrl by remember { mutableStateOf(user.avatarUrl) }
+    if (showEditDialog && user != null && user.userId != LenoRepository.OFFICIAL_LENO_ID) {
+        var editName by remember(user.userId, showEditDialog) { mutableStateOf(user.displayName) }
+        var editUsername by remember(user.userId, showEditDialog) { mutableStateOf(user.username) }
+        var editBio by remember(user.userId, showEditDialog) { mutableStateOf(user.bio) }
+        var editStatus by remember(user.userId, showEditDialog) { mutableStateOf(user.statusMessage) }
+        var editAvatarUrl by remember(user.userId, showEditDialog) { mutableStateOf(user.avatarUrl) }
+        var editStateLocation by remember(user.userId, showEditDialog) { mutableStateOf(user.stateLocation) }
+        var editStudyTrack by remember(user.userId, showEditDialog) { mutableStateOf(user.studyTrack) }
+        var showStatePicker by remember { mutableStateOf(false) }
         var isSavingProfile by remember { mutableStateOf(false) }
 
         val dialogGalleryLauncher = rememberLauncherForActivityResult(
@@ -2310,6 +2630,74 @@ fun ProfileScreen(
                         label = { Text("Bio") },
                         modifier = Modifier.fillMaxWidth().testTag("edit_bio_input")
                     )
+
+                    // Optional Nigerian State Picker
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showStatePicker = true }
+                            .testTag("edit_state_picker_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LocationOn,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "State (Optional)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = editStateLocation.ifBlank { "Select your Nigerian state" },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (editStateLocation.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Choose State",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    // Optional Study Track / Focus Chips
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Study Track / Focus (Optional)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(NigeriaProfileOptions.STUDY_TRACKS) { track ->
+                                val selected = editStudyTrack.equals(track, ignoreCase = true)
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        editStudyTrack = if (selected) "" else track
+                                    },
+                                    label = { Text(track, fontSize = 12.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = LenoPrimary,
+                                        selectedLabelColor = Color.White
+                                    ),
+                                    modifier = Modifier.testTag("study_track_chip_$track")
+                                )
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -2321,7 +2709,9 @@ fun ProfileScreen(
                             username = editUsername.trim().replace("@", ""),
                             bio = editBio,
                             avatarUrl = editAvatarUrl,
-                            statusMessage = editStatus
+                            statusMessage = editStatus,
+                            stateLocation = editStateLocation,
+                            studyTrack = editStudyTrack
                         ) { result ->
                             isSavingProfile = false
                             if (result.isSuccess) {
@@ -2361,6 +2751,14 @@ fun ProfileScreen(
                 }
             }
         )
+
+        if (showStatePicker) {
+            NigerianStatePickerDialog(
+                selectedState = editStateLocation,
+                onSelectState = { editStateLocation = it },
+                onDismiss = { showStatePicker = false }
+            )
+        }
     }
 
     if (showAdminApplicationsDialog) {
@@ -2399,7 +2797,9 @@ fun ProfileScreen(
     }
 
     if (showCreateClassDialog && isTeacherProfile) {
-        val approvedSubject = userTeacherRole?.effectiveApprovedSubject ?: "Mathematics"
+        val approvedSubject = user?.effectiveSubject?.takeIf { it.isNotBlank() }
+            ?: userTeacherRole?.effectiveApprovedSubject?.takeIf { it.isNotBlank() }
+            ?: "Mathematics"
         CreateClassDialog(
             approvedSubject = approvedSubject,
             onDismiss = { showCreateClassDialog = false },
@@ -2437,30 +2837,630 @@ fun ProfileScreen(
         )
     }
 
-    selectedClassForDetail?.let { detailClass ->
+    selectedClassForDetail?.let { rawDetailClass ->
+        val detailClass = createdClasses.find { it.classId == rawDetailClass.classId }
+            ?: enrolledClasses.find { it.classId == rawDetailClass.classId }
+            ?: rawDetailClass
         val isOwner = currentUser?.userId == detailClass.instructorUserId
-        val isTeacherAccount = currentUser?.isTeacher == true || currentUser?.role.equals("TEACHER", true) || currentUser?.teacherStatus.equals("APPROVED", true)
-        val isAnotherTeacher = isTeacherAccount && !isOwner && !(currentUser?.isAdmin == true)
-        if (isAnotherTeacher) {
-            selectedClassForDetail = null
-            Toast.makeText(context, "Access Denied: Teachers cannot access another teacher's class.", Toast.LENGTH_SHORT).show()
-            return@let
+        val isAdmin = currentUser?.isAdmin == true
+        DisposableEffect(detailClass.classId) {
+            viewModel.startClassroomListeners(detailClass.classId)
+            onDispose {
+                if (selectedClassForGroupRoom?.classId != detailClass.classId &&
+                    selectedLessonForView?.second?.classId != detailClass.classId
+                ) {
+                    viewModel.stopClassroomListeners()
+                }
+            }
         }
         val classLessons by viewModel.getLessonsForClass(detailClass.classId).collectAsState(initial = emptyList<LessonEntity>())
         ClassDetailDialog(
             classItem = detailClass,
-            isEnrolled = true,
+            isEnrolled = enrolledClasses.any { it.classId == detailClass.classId } || isOwner,
             isInstructor = isOwner,
-            isAdmin = currentUser?.isAdmin == true,
+            isAdmin = isAdmin,
             isAnotherTeacher = false,
             lessons = classLessons,
             currentUserId = currentUser?.userId ?: "",
+            instructorAvatarUrl = usersMap[detailClass.instructorUserId]?.avatarUrl,
             onDismiss = { selectedClassForDetail = null },
-            onJoin = {},
+            onEnterClassroom = {
+                val targetClass = detailClass
+                selectedClassForDetail = null
+                selectedClassForGroupRoom = targetClass
+            },
+            onJoin = {
+                val targetClass = detailClass
+                selectedClassForDetail = null
+                if (targetClass.isPaid && !targetClass.price.equals("FREE", ignoreCase = true)) {
+                    classForPaymentCheckout = targetClass
+                } else {
+                    viewModel.enrollInClass(targetClass.classId, targetClass.instructorUserId) { success ->
+                        if (success) {
+                            joinedClassConfirmation = targetClass
+                            Toast.makeText(context, "Successfully joined ${targetClass.title}! 🎉", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Could not join class. Please try again.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            },
             onChatWithInstructor = {
                 selectedClassForDetail = null
                 onOpenChat(detailClass.instructorUserId)
+            },
+            onOpenLesson = { lesson ->
+                selectedLessonForView = Pair(lesson, detailClass)
+            },
+            onAddLesson = {
+                if (isOwner || isAdmin) {
+                    classForAddingLesson = detailClass
+                } else {
+                    Toast.makeText(context, "Unauthorized: Only the creator of this class can add lessons.", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onOpenCertificate = { certClass ->
+                selectedClassForCertificate = certClass
+            },
+            onEditClass = {
+                val target = detailClass
+                selectedClassForDetail = null
+                classForEditing = target
+            },
+            onOpenInstructorProfile = {
+                val targetUid = detailClass.instructorUserId
+                if (targetUid.isNotBlank()) {
+                    selectedClassForDetail = null
+                    onOpenProfile(targetUid)
+                }
             }
+        )
+    }
+
+    classForPaymentCheckout?.let { payClass ->
+        com.example.ui.components.PaymentCheckoutDialog(
+            classItem = payClass,
+            currentUser = currentUser,
+            onDismiss = { classForPaymentCheckout = null },
+            onMessageInstructor = {
+                val instructorId = payClass.instructorUserId
+                classForPaymentCheckout = null
+                if (instructorId.isNotBlank()) {
+                    onOpenChat(instructorId)
+                }
+            },
+            onContactSupport = {
+                classForPaymentCheckout = null
+                showContactSupportDialog = true
+            }
+        )
+    }
+
+    joinedClassConfirmation?.let { joinedCls ->
+        com.example.ui.components.JoinConfirmationDialog(
+            classTitle = joinedCls.title,
+            instructorName = joinedCls.instructorName,
+            instructorLinoId = joinedCls.instructorLinoId,
+            onDismiss = { joinedClassConfirmation = null },
+            onGoToClass = {
+                joinedClassConfirmation = null
+                selectedClassForGroupRoom = joinedCls
+            },
+            onChatWithInstructor = {
+                joinedClassConfirmation = null
+                if (joinedCls.instructorUserId.isNotBlank()) {
+                    onOpenChat(joinedCls.instructorUserId)
+                }
+            }
+        )
+    }
+
+    selectedClassForGroupRoom?.let { rawGroupClass ->
+        val groupClass = createdClasses.find { it.classId == rawGroupClass.classId }
+            ?: enrolledClasses.find { it.classId == rawGroupClass.classId }
+            ?: rawGroupClass
+        val isInstructor = currentUser?.userId == groupClass.instructorUserId
+        val isAdmin = currentUser?.isAdmin == true
+        DisposableEffect(groupClass.classId) {
+            viewModel.startClassroomListeners(groupClass.classId)
+            onDispose {
+                if (selectedClassForDetail?.classId != groupClass.classId &&
+                    selectedLessonForView?.second?.classId != groupClass.classId
+                ) {
+                    viewModel.stopClassroomListeners()
+                }
+            }
+        }
+        val groupLessons by viewModel.getLessonsForClass(groupClass.classId).collectAsState(initial = emptyList<LessonEntity>())
+        val groupQuestions by viewModel.getQuestionsForClass(groupClass.classId).collectAsState(initial = emptyList<ClassQuestionEntity>())
+        val enrolledStudents by viewModel.getEnrolledStudentsForClass(groupClass.classId).collectAsState(initial = emptyList<UserEntity>())
+
+        ClassRoomGroupDialog(
+            classItem = groupClass,
+            currentUser = currentUser,
+            isInstructor = isInstructor,
+            isAdmin = isAdmin,
+            lessons = groupLessons,
+            questions = groupQuestions,
+            enrolledStudents = enrolledStudents,
+            onAskQuestion = { qText, audioUrl, durationSec, sRole ->
+                viewModel.askQuestionInClass(
+                    classId = groupClass.classId,
+                    questionText = qText,
+                    audioUrl = audioUrl,
+                    audioDurationSeconds = durationSec,
+                    senderRole = sRole
+                ) { _, msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            },
+            onAnswerQuestion = { qId, ansText, audioUrl, durationSec ->
+                viewModel.answerQuestionInClass(
+                    classId = groupClass.classId,
+                    questionId = qId,
+                    answerText = ansText,
+                    audioUrl = audioUrl,
+                    audioDurationSeconds = durationSec
+                ) { _, msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { selectedClassForGroupRoom = null },
+            onChatWithInstructor = {
+                selectedClassForGroupRoom = null
+                onOpenChat(groupClass.instructorUserId)
+            },
+            onOpenLesson = { lesson ->
+                selectedLessonForView = Pair(lesson, groupClass)
+            },
+            onAddLesson = {
+                if (isInstructor || isAdmin) {
+                    classForAddingLesson = groupClass
+                } else {
+                    Toast.makeText(context, "Unauthorized: Only the creator of this class can add lessons.", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onOpenCertificate = { certClass ->
+                selectedClassForCertificate = certClass
+            },
+            viewModel = viewModel,
+            onRemoveStudent = { sId, sName ->
+                viewModel.removeStudentFromClass(groupClass.classId, sId, sName) { _, msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            },
+            onAddStudent = { sId, sLinoId, sName ->
+                viewModel.enrollStudentByTeacher(groupClass.classId, sId, sLinoId, sName) { _, msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            },
+            onEditClass = {
+                val target = groupClass
+                selectedClassForGroupRoom = null
+                classForEditing = target
+            },
+            seenByMap = lessonSeenByMap,
+            onEditLesson = { targetLesson ->
+                if (isInstructor || isAdmin) {
+                    lessonForEditing = Pair(groupClass, targetLesson)
+                }
+            },
+            onDeleteLesson = { targetLesson ->
+                if (isInstructor || isAdmin) {
+                    lessonToDelete = Pair(groupClass, targetLesson)
+                }
+            },
+            onOpenProfile = { uid ->
+                if (uid.isNotBlank()) {
+                    selectedClassForGroupRoom = null
+                    onOpenProfile(uid)
+                }
+            }
+        )
+    }
+
+    classForAddingLesson?.let { cls ->
+        val isOwner = cls.instructorUserId == (currentUser?.userId ?: "")
+        val isAdmin = currentUser?.isAdmin == true
+        if (!isOwner && !isAdmin) {
+            classForAddingLesson = null
+            Toast.makeText(context, "Unauthorized: Teachers cannot add lessons to another teacher's class.", Toast.LENGTH_SHORT).show()
+        } else {
+            val clsLessons by viewModel.getLessonsForClass(cls.classId).collectAsState(initial = emptyList<LessonEntity>())
+            val existingModules = remember(clsLessons) {
+                val bracketRegex = Regex("""^\[([^\]]+)]\s*""")
+                clsLessons.mapNotNull { bracketRegex.find(it.summary.trim())?.groupValues?.getOrNull(1)?.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+            }
+            AddLessonDialog(
+                classId = cls.classId,
+                classTitle = cls.title,
+                existingModules = existingModules,
+                onDismiss = { classForAddingLesson = null },
+                onSubmitLesson = { title, content, summary, onResult ->
+                    viewModel.addLessonToClass(cls.classId, title, content, summary) { success, msg ->
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        onResult(success, msg)
+                    }
+                }
+            )
+        }
+    }
+
+    lessonForEditing?.let { (cls, targetLesson) ->
+        val isOwner = cls.instructorUserId == (currentUser?.userId ?: "")
+        val isAdmin = currentUser?.isAdmin == true
+        if (!isOwner && !isAdmin) {
+            lessonForEditing = null
+            Toast.makeText(context, "Unauthorized: Only the creator of this class can edit lessons.", Toast.LENGTH_SHORT).show()
+        } else {
+            val clsLessons by viewModel.getLessonsForClass(cls.classId).collectAsState(initial = emptyList<LessonEntity>())
+            val existingModules = remember(clsLessons) {
+                val bracketRegex = Regex("""^\[([^\]]+)]\s*""")
+                clsLessons.mapNotNull { bracketRegex.find(it.summary.trim())?.groupValues?.getOrNull(1)?.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+            }
+            AddLessonDialog(
+                classId = cls.classId,
+                classTitle = cls.title,
+                initialLesson = targetLesson,
+                existingModules = existingModules,
+                onDismiss = { lessonForEditing = null },
+                onSubmitLesson = { title, content, summary, onResult ->
+                    viewModel.updateLessonInClass(cls.classId, targetLesson.lessonId, title, content, summary) { success, msg ->
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        onResult(success, msg)
+                    }
+                }
+            )
+        }
+    }
+
+    lessonToDelete?.let { (cls, targetLesson) ->
+        AlertDialog(
+            onDismissRequest = { lessonToDelete = null },
+            title = { Text("Delete Lesson?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Remove \"${targetLesson.title}\" from ${cls.title}? Students will no longer see it.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        lessonToDelete = null
+                        viewModel.deleteLessonFromClass(cls.classId, targetLesson.lessonId) { _, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { lessonToDelete = null }) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurface)
+                }
+            }
+        )
+    }
+
+    classForEditing?.let { editClass ->
+        val isOwner = editClass.instructorUserId == (currentUser?.userId ?: "")
+        val isAdmin = currentUser?.isAdmin == true
+        if (!isOwner && !isAdmin) {
+            classForEditing = null
+            Toast.makeText(context, "Unauthorized: Only the teacher who published this class can edit it.", Toast.LENGTH_SHORT).show()
+        } else {
+            EditClassDialog(
+                classItem = editClass,
+                onDismiss = { classForEditing = null },
+                onUpdateClass = { title, desc, level, isPaid, price, sched, type, status, img, vid ->
+                    viewModel.updateClass(
+                        classId = editClass.classId,
+                        title = title,
+                        shortDescription = desc,
+                        level = level,
+                        isPaid = isPaid,
+                        price = price,
+                        schedule = sched,
+                        lessonType = type,
+                        status = status,
+                        imageUrl = img,
+                        videoUrl = vid
+                    ) { success, msg ->
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        if (success) {
+                            classForEditing = null
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    selectedLessonForView?.let { (lesson, rawParentClass) ->
+        val parentClass = createdClasses.find { it.classId == rawParentClass.classId }
+            ?: enrolledClasses.find { it.classId == rawParentClass.classId }
+            ?: rawParentClass
+        DisposableEffect(parentClass.classId) {
+            viewModel.startClassroomListeners(parentClass.classId)
+            onDispose {
+                if (selectedClassForDetail?.classId != parentClass.classId &&
+                    selectedClassForGroupRoom?.classId != parentClass.classId
+                ) {
+                    viewModel.stopClassroomListeners()
+                }
+            }
+        }
+        val parentLessons by viewModel.getLessonsForClass(parentClass.classId).collectAsState(initial = emptyList<LessonEntity>())
+        LessonViewerDialog(
+            lesson = lesson,
+            parentClass = parentClass,
+            currentUserId = currentUser?.userId ?: "",
+            allLessons = parentLessons,
+            onSelectLesson = { targetLesson ->
+                selectedLessonForView = Pair(targetLesson, parentClass)
+            },
+            onMarkLessonSeen = { viewedLesson ->
+                viewModel.markLessonSeen(context, parentClass.classId, viewedLesson.lessonId)
+            },
+            onDismiss = { selectedLessonForView = null },
+            onAskTeacherInChat = { formulaQuote ->
+                selectedLessonForView = null
+                if (!formulaQuote.isNullOrBlank()) {
+                    viewModel.sendMessage(
+                        receiverId = parentClass.instructorUserId,
+                        text = formulaQuote
+                    )
+                }
+                onOpenChat(parentClass.instructorUserId)
+            }
+        )
+    }
+
+    selectedClassForCertificate?.let { certClass ->
+        val studentName = user?.displayName?.ifBlank { user.username } ?: "Leno Student"
+        CourseCertificateDialog(
+            classItem = certClass,
+            studentName = studentName,
+            studentUserId = user?.userId ?: "",
+            onDismiss = { selectedClassForCertificate = null }
+        )
+    }
+
+    if (showFullAvatarViewer && user != null) {
+        val isOfficialAccount = user.userId == LenoRepository.OFFICIAL_LENO_ID || user.username.equals("leno", ignoreCase = true)
+        FullScreenImageViewerDialog(
+            imageUrl = if (isOfficialAccount) null else user.avatarUrl,
+            drawableResId = if (isOfficialAccount) com.example.R.drawable.ic_official_leno_avatar else null,
+            title = user.displayName.ifBlank { user.username },
+            subtitle = "@${user.username}",
+            usernameFallback = user.username,
+            allowSave = isOfficialAccount || !user.avatarUrl.isNullOrBlank(),
+            saveFilePrefix = "Leno_Profile_${user.username.ifBlank { user.userId }}",
+            onDismiss = { showFullAvatarViewer = false }
+        )
+    }
+
+    followSheetInitialTab?.let { initTab ->
+        user?.let { curr ->
+            val myFollowingIds = remember(myFollowing) { myFollowing.map { it.followedId }.toSet() }
+            val myFollowerIds = remember(myFollowers) { myFollowers.map { it.followerId }.toSet() }
+            FollowersFollowingBottomSheet(
+                titleName = curr.displayName.ifBlank { curr.username },
+                initialTab = initTab,
+                followers = myFollowers,
+                following = myFollowing,
+                currentUserId = curr.userId,
+                myFollowingIds = myFollowingIds,
+                myFollowerIds = myFollowerIds,
+                usersMap = usersMap,
+                onDismiss = { followSheetInitialTab = null },
+                onOpenProfile = onOpenProfile,
+                onToggleFollow = { target ->
+                    viewModel.toggleFollowUser(target) { _, msg ->
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            )
+        }
+    }
+
+    val activeProfilePost = activeCommentsPostId?.let { cid ->
+        userProfilePosts.firstOrNull { it.id == cid }
+            ?: userProfileRepostedPosts.firstOrNull { it.second.id == cid }?.second
+    }
+    if (activeProfilePost != null) {
+        val activeAuthor = usersMap[activeProfilePost.authorId] ?: currentUser
+        val activeRepostLabel = if (userProfileRepostedPosts.any { it.second.id == activeProfilePost.id }) {
+            "You reposted"
+        } else {
+            null
+        }
+        com.example.ui.components.CommunityCommentsSheet(
+            post = activeProfilePost,
+            comments = activePostComments,
+            currentUser = currentUser,
+            registeredUsers = registeredUsers,
+            knownUsernames = knownUsernames,
+            usersMap = usersMap,
+            helpfulSolutionsCounts = helpfulSolutionsCounts,
+            isLiked = likedPostIds.contains(activeProfilePost.id),
+            isReposted = repostedPostIds.contains(activeProfilePost.id),
+            repostedByLabel = activeRepostLabel,
+            onLikeClick = { viewModel.toggleCommunityLike(activeProfilePost) },
+            onRepostClick = { viewModel.toggleCommunityRepost(activeProfilePost) },
+            onShareClick = {
+                com.example.ui.components.shareCommunityPost(
+                    context = context,
+                    post = activeProfilePost,
+                    authorNameOverride = activeAuthor?.displayName,
+                    authorUsernameOverride = activeAuthor?.username
+                )
+            },
+            onImageClick = { img ->
+                communityImageToPreview = Pair(
+                    img,
+                    activeAuthor?.displayName?.ifBlank { activeAuthor.username } ?: activeProfilePost.authorName
+                )
+            },
+            onMarkSolution = { comment ->
+                viewModel.markCommentAsAcceptedSolution(activeProfilePost, comment) { _, msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            },
+            onClearSolution = {
+                viewModel.clearAcceptedSolution(activeProfilePost) { _, msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            },
+            onMessageUser = { uid ->
+                viewModel.closeCommentsSheet()
+                onOpenChat(uid)
+            },
+            onDismiss = { viewModel.closeCommentsSheet() },
+            onAuthorClick = { uid ->
+                viewModel.closeCommentsSheet()
+                if (uid.isNotBlank() && uid != currentUser?.userId) {
+                    onOpenProfile(uid)
+                }
+            },
+            onHashtagClick = { tag ->
+                viewModel.closeCommentsSheet()
+                viewModel.openHashtagFeed(tag)
+            },
+            onMentionClick = { username, uUids, uNames ->
+                viewModel.resolveUserIdForMention(
+                    username = username,
+                    mentionUids = uUids,
+                    mentionUsernames = uNames
+                ) { targetUid ->
+                    if (targetUid != null && targetUid != currentUser?.userId) {
+                        viewModel.closeCommentsSheet()
+                        onOpenProfile(targetUid)
+                    }
+                }
+            },
+            onSendComment = { text, replyTo, onDone ->
+                viewModel.addCommunityComment(activeProfilePost, text, replyTo, onDone)
+            },
+            onDeleteComment = { comment ->
+                viewModel.deleteCommunityComment(activeProfilePost.id, comment.id) { _, msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
+
+    communityPostToEdit?.let { editing ->
+        com.example.ui.components.CommunityComposerDialog(
+            currentUser = currentUser,
+            registeredUsers = registeredUsers,
+            editingPost = editing,
+            onDismiss = { communityPostToEdit = null },
+            onPublish = { text, _, postType, helpTopic, _, onDone ->
+                viewModel.editCommunityPost(editing, text, postType, helpTopic) { ok, msg ->
+                    if (ok) communityPostToEdit = null
+                    onDone(ok, msg)
+                }
+            }
+        )
+    }
+
+    communityPostToDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { communityPostToDelete = null },
+            title = { Text("Delete Post?", fontWeight = FontWeight.Bold) },
+            text = { Text("This post and its comments will be permanently removed from Leno Community.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val removing = target
+                        communityPostToDelete = null
+                        viewModel.deleteCommunityPost(removing) { _, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Delete", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { communityPostToDelete = null }) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurface)
+                }
+            }
+        )
+    }
+
+    communityPostToReport?.let { target ->
+        com.example.ui.components.CommunityReportDialog(
+            onDismiss = { communityPostToReport = null },
+            onSubmit = { reason ->
+                val reporting = target
+                communityPostToReport = null
+                viewModel.reportCommunityPost(reporting, reason) { _, msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
+
+    communityImageToPreview?.let { (url, authorName) ->
+        FullScreenImageViewerDialog(
+            imageUrl = url,
+            title = authorName,
+            subtitle = "Leno Community Photo",
+            saveFilePrefix = "Leno_Community",
+            onDismiss = { communityImageToPreview = null }
+        )
+    }
+
+    if (showCreateSchoolDialog) {
+        CreateOrEditSchoolDialog(
+            onDismiss = { showCreateSchoolDialog = false },
+            onSave = { name, desc, cat, stateLoc, city, uri, fallback, notice, onDone ->
+                viewModel.createSchool(
+                    name = name,
+                    description = desc,
+                    category = cat,
+                    stateLocation = stateLoc,
+                    city = city,
+                    avatarUri = uri,
+                    fallbackAvatarUrl = fallback,
+                    pinnedNotice = notice,
+                    context = context
+                ) { ok, msg, created ->
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    onDone(ok, msg)
+                    if (ok && created != null) {
+                        viewModel.openSchoolDetail(created.schoolId)
+                    }
+                }
+            }
+        )
+    }
+
+    val activeSchool = remember(activeSchoolId, schools) {
+        activeSchoolId?.let { id -> schools.firstOrNull { it.schoolId == id } }
+    }
+    if (activeSchool != null) {
+        SchoolDetailDialog(
+            school = activeSchool,
+            viewModel = viewModel,
+            registeredUsers = registeredUsers,
+            onOpenProfile = { uid ->
+                viewModel.closeSchoolDetail()
+                onOpenProfile(uid)
+            },
+            onOpenChat = { uid ->
+                viewModel.closeSchoolDetail()
+                onOpenChat(uid)
+            },
+            onDismiss = { viewModel.closeSchoolDetail() }
         )
     }
 }

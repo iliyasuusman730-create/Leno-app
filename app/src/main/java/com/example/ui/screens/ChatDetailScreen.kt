@@ -16,11 +16,15 @@ import java.io.FileOutputStream
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -72,11 +76,11 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
@@ -85,6 +89,8 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.PhotoCamera
@@ -98,6 +104,7 @@ import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Badge
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.layout.defaultMinSize
@@ -156,6 +163,7 @@ import coil.compose.AsyncImage
 import com.example.data.LenoRepository
 import com.example.data.entity.MessageEntity
 import com.example.data.service.FirebaseStorageService
+import com.example.ui.components.FullScreenImageViewerDialog
 import com.example.ui.components.LenoAvatar
 import com.example.ui.components.LenoSearchPill
 import com.example.ui.components.OfficialProfileDialog
@@ -211,12 +219,19 @@ fun LenoChatDoodleBackground(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
+    val isDark = LocalLenoDarkTheme.current
+    val canvasColor = if (isDark) Color(0xFF111A16) else LenoChatBackground
+    val doodleColor = if (isDark) {
+        MaterialTheme.colorScheme.secondary.copy(alpha = 0.05f)
+    } else {
+        LenoPrimary.copy(alpha = 0.035f)
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(LenoChatBackground)
+            .background(canvasColor)
             .drawBehind {
-                val bubbleColor = LenoPrimary.copy(alpha = 0.035f)
+                val bubbleColor = doodleColor
                 val stepX = 64.dp.toPx()
                 val stepY = 64.dp.toPx()
                 val bubbleWidth = 24.dp.toPx()
@@ -279,6 +294,7 @@ fun ChatDetailScreen(
 
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val storageService = remember { FirebaseStorageService() }
 
     DisposableEffect(partnerId) {
         viewModel.openChat(partnerId)
@@ -312,6 +328,10 @@ fun ChatDetailScreen(
     val isBlocked = remember(blockedUsers, partnerId) {
         blockedUsers.any { it.targetId == partnerId && it.isBlocked }
     }
+    val mutedChatIds by viewModel.mutedChatIds.collectAsState()
+    val isChatMuted = remember(mutedChatIds, partnerId) {
+        mutedChatIds.contains(partnerId)
+    }
 
     var textInput by remember { mutableStateOf("") }
     var inChatSearchOpen by remember { mutableStateOf(false) }
@@ -333,9 +353,12 @@ fun ChatDetailScreen(
     var menuExpanded by remember { mutableStateOf(false) }
     var showBlockDialog by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
+    var showClearHistoryDialog by remember { mutableStateOf(false) }
+    var showDeleteConversationDialog by remember { mutableStateOf(false) }
     var showPhotoPickerModal by remember { mutableStateOf(false) }
     var showOfficialProfileDialog by remember { mutableStateOf(false) }
     var showStarredMessagesDialog by remember { mutableStateOf(false) }
+    var fullScreenPhotoMessage by remember { mutableStateOf<MessageEntity?>(null) }
     val starredMessageIds by viewModel.starredMessageIds.collectAsState()
     var reportReasonInput by remember { mutableStateOf("") }
 
@@ -431,10 +454,18 @@ fun ChatDetailScreen(
                 showImagePreviewDialog = true
             } catch (e: Exception) {
                 Log.e("ChatDetailScreen", "Error saving camera photo: ${e.message}")
-                photoErrorMessage = "Failed to save camera photo."
+                val msg = "Failed to save camera photo."
+                photoErrorMessage = msg
+                if (!showPhotoPickerModal) {
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
             }
         } else {
-            photoErrorMessage = "No photo captured."
+            val msg = "No photo captured."
+            photoErrorMessage = msg
+            if (!showPhotoPickerModal) {
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -446,10 +477,18 @@ fun ChatDetailScreen(
                 cameraLauncher.launch(null)
             } catch (e: Exception) {
                 Log.e("ChatDetailScreen", "Error launching camera: ${e.message}")
-                photoErrorMessage = "Camera launch error."
+                val msg = "Camera launch error."
+                photoErrorMessage = msg
+                if (!showPhotoPickerModal) {
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
             }
         } else {
-            photoErrorMessage = "Camera permission is required to capture photos."
+            val msg = "Camera permission is required to capture photos."
+            photoErrorMessage = msg
+            if (!showPhotoPickerModal) {
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -503,9 +542,10 @@ fun ChatDetailScreen(
                         Box {
                             LenoAvatar(
                                 avatarUrl = partner?.avatarUrl,
-                                isOfficial = isOfficialAccount || partner?.isOfficial == true || partner?.isVerified == true || partner?.isOwner == true,
+                                isOfficial = isOfficialAccount,
                                 size = 40.dp,
                                 contentDescription = partner?.displayName ?: "Official Leno",
+                                userId = partnerId,
                                 username = partner?.username
                             )
                             if (partner?.isOnline == true && !isOfficialAccount) {
@@ -536,9 +576,12 @@ fun ChatDetailScreen(
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
-                                if (isOfficialAccount || partner?.hasVerifiedBadge == true || partner?.isOfficial == true || partnerId == LenoRepository.OFFICIAL_LENO_ID) {
+                                if (isOfficialAccount || partner?.hasVerifiedBadge == true || partnerId == LenoRepository.OFFICIAL_LENO_ID) {
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    OfficialVerifiedBadge(size = 16.dp)
+                                    OfficialVerifiedBadge(
+                                        size = 16.dp,
+                                        isGold = isOfficialAccount || partnerId == LenoRepository.OFFICIAL_LENO_ID || partner?.hasGoldBadge == true
+                                    )
                                 }
                             }
                             if (partnerId == LenoRepository.OFFICIAL_LENO_ID) {
@@ -650,6 +693,25 @@ fun ChatDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
+                                text = { Text(if (isChatMuted) "Unmute Notifications" else "Mute Notifications") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isChatMuted) Icons.Default.Notifications else Icons.Default.NotificationsOff,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    val mutedNow = viewModel.toggleMuteChat(partnerId)
+                                    Toast.makeText(
+                                        context,
+                                        if (mutedNow) "Notifications muted for this chat" else "Notifications unmuted",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                modifier = Modifier.testTag("chat_menu_mute_toggle")
+                            )
+                            DropdownMenuItem(
                                 text = { Text("View Profile") },
                                 leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
                                 onClick = {
@@ -676,6 +738,30 @@ fun ChatDetailScreen(
                                     menuExpanded = false
                                     showReportDialog = true
                                 }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Clear Chat History") },
+                                leadingIcon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    showClearHistoryDialog = true
+                                },
+                                modifier = Modifier.testTag("chat_menu_clear_history")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete Conversation", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    showDeleteConversationDialog = true
+                                },
+                                modifier = Modifier.testTag("chat_menu_delete_conversation")
                             )
                         }
                     }
@@ -763,6 +849,39 @@ fun ChatDetailScreen(
                         .padding(horizontal = 14.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
+                    item(key = "chat_security_header") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp, bottom = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (isDarkChat) Color(0xFF192720).copy(alpha = 0.85f) else Color.White.copy(alpha = 0.78f),
+                                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Lock,
+                                        contentDescription = "Secure cloud sync",
+                                        tint = LenoPrimary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Messages are synced securely via cloud",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                    }
                     if (displayMessages.isEmpty()) {
                         item(key = "empty_chat_state_greeting") {
                             Box(
@@ -825,8 +944,9 @@ fun ChatDetailScreen(
                                 ) {
                                     Surface(
                                         shape = RoundedCornerShape(50),
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                                        shadowElevation = 0.dp
+                                        color = if (isDarkChat) Color(0xFF1B2B23).copy(alpha = 0.92f) else Color.White.copy(alpha = 0.92f),
+                                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                        shadowElevation = 0.5.dp
                                     ) {
                                         Text(
                                             text = currentDateLabel,
@@ -875,6 +995,9 @@ fun ChatDetailScreen(
                                 onDelete = { delMsg ->
                                     viewModel.deleteMessage(delMsg.messageId)
                                     Toast.makeText(context, "Message deleted", Toast.LENGTH_SHORT).show()
+                                },
+                                onOpenPhoto = { photoMsg ->
+                                    fullScreenPhotoMessage = photoMsg
                                 }
                             )
                         }
@@ -957,29 +1080,6 @@ fun ChatDetailScreen(
                 }
             }
 
-            // Bottom encryption note: lock icon + "Messages are end-to-end encrypted" - #9CA3AF, 12px, centered, 24px above input
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 24.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Lock,
-                    contentDescription = "Encrypted",
-                    tint = Color(0xFF9CA3AF),
-                    modifier = Modifier.size(13.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Messages are end-to-end encrypted",
-                    color = Color(0xFF9CA3AF),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Normal
-                )
-            }
-
             // Input Bar or Official Announcement Banner
             if (currentUser?.isRestricted == true) {
                 Card(
@@ -1012,6 +1112,48 @@ fun ChatDetailScreen(
                             fontSize = 13.sp,
                             fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
                         )
+                    }
+                }
+            } else if (isBlocked) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("blocked_chat_input_guard"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Block,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = "Blocked user — unblock to send messages.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        TextButton(onClick = { viewModel.unblockUser(partnerId) }) {
+                            Text("Unblock", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             } else if (isOfficialAccount && !isAuthorizedOfficialPoster) {
@@ -1056,7 +1198,7 @@ fun ChatDetailScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
-                                OfficialVerifiedBadge(size = 14.dp)
+                                OfficialVerifiedBadge(size = 14.dp, isGold = true)
                             }
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
@@ -1258,9 +1400,15 @@ fun ChatDetailScreen(
                                         val audioFile = result.getOrNull()
                                         if (audioFile != null && audioFile.exists() && audioFile.length() > 44L) {
                                             coroutineScope.launch {
-                                                val storageService = FirebaseStorageService()
                                                 val storageResult = storageService.uploadVoiceNoteFile(audioFile, partnerId)
-                                                val audioUrl = storageResult.getOrDefault(convertAudioFileToBase64DataUrl(audioFile))
+                                                val audioUrl = storageResult.getOrElse { err ->
+                                                    android.widget.Toast.makeText(
+                                                        context,
+                                                        err.message ?: "Voice note exceeds the 650 KB limit. Try a shorter recording.",
+                                                        android.widget.Toast.LENGTH_LONG
+                                                    ).show()
+                                                    return@launch
+                                                }
                                                 viewModel.sendMessage(
                                                     receiverId = partnerId,
                                                     text = "🎤 Voice Note ($timeStr)",
@@ -1281,7 +1429,7 @@ fun ChatDetailScreen(
                                     modifier = Modifier
                                         .size(40.dp)
                                         .clip(CircleShape)
-                                        .background(Color(0xFF00A86B)),
+                                        .background(LenoPrimary),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
@@ -1294,84 +1442,98 @@ fun ChatDetailScreen(
                             }
                         }
                     } else {
-                        // STANDARD INPUT BAR MODE
+                        // STANDARD INPUT BAR MODE (Sleek floating capsule + morphing action pill)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .navigationBarsPadding()
-                                .padding(horizontal = 4.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.Bottom
                         ) {
-                            IconButton(
-                                onClick = {
-                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                                },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("chat_camera_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.PhotoCamera,
-                                    contentDescription = "Take Photo with Camera",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                            }
-
-                            IconButton(
-                                onClick = {
-                                    photoPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("chat_attach_photo_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.AddPhotoAlternate,
-                                    contentDescription = "Attach Photo from Gallery",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.width(2.dp))
-
-                            OutlinedTextField(
-                                value = textInput,
-                                onValueChange = { textInput = it },
-                                placeholder = {
-                                    Text(
-                                        text = when {
-                                            editingMessage != null -> "Edit message..."
-                                            isOfficialAccount -> "Broadcast..."
-                                            else -> "Message..."
-                                        },
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontSize = 16.sp,
-                                        maxLines = 1,
-                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                    )
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("chat_text_input"),
-                                shape = RoundedCornerShape(24.dp),
-                                maxLines = 4,
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    focusedBorderColor = Color.Transparent,
-                                    unfocusedBorderColor = Color.Transparent,
-                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                    cursorColor = Color(0xFF00A86B)
+                            Surface(
+                                shape = RoundedCornerShape(26.dp),
+                                color = if (isDarkChat) Color(0xFF182620) else Color.White,
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDarkChat) 0.45f else 0.65f)
                                 ),
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp)
-                            )
+                                shadowElevation = 1.dp,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(start = 2.dp, end = 6.dp)
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                        },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("chat_camera_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.PhotoCamera,
+                                            contentDescription = "Take Photo with Camera",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                    }
 
-                            Spacer(modifier = Modifier.width(4.dp))
+                                    IconButton(
+                                        onClick = {
+                                            photoPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("chat_attach_photo_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.AddPhotoAlternate,
+                                            contentDescription = "Attach Photo from Gallery",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                    }
+
+                                    OutlinedTextField(
+                                        value = textInput,
+                                        onValueChange = { textInput = it },
+                                        placeholder = {
+                                            Text(
+                                                text = when {
+                                                    editingMessage != null -> "Edit message..."
+                                                    isOfficialAccount -> "Broadcast..."
+                                                    else -> "Message..."
+                                                },
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                                fontSize = 15.5.sp,
+                                                maxLines = 1,
+                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("chat_text_input"),
+                                        shape = RoundedCornerShape(22.dp),
+                                        maxLines = 4,
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedContainerColor = Color.Transparent,
+                                            unfocusedContainerColor = Color.Transparent,
+                                            focusedBorderColor = Color.Transparent,
+                                            unfocusedBorderColor = Color.Transparent,
+                                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                            cursorColor = LenoPrimary
+                                        ),
+                                        textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.5.sp)
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.width(8.dp))
 
                             Box(
                                 modifier = Modifier
@@ -1428,27 +1590,42 @@ fun ChatDetailScreen(
                                     .testTag(if (textInput.isBlank()) "chat_voice_button" else "chat_send_button"),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(CircleShape)
-                                        .background(LenoPrimary),
-                                    contentAlignment = Alignment.Center
+                                Surface(
+                                    shape = CircleShape,
+                                    color = LenoPrimary,
+                                    shadowElevation = 3.dp,
+                                    modifier = Modifier.size(44.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = when {
-                                            editingMessage != null -> Icons.Default.Done
-                                            textInput.isBlank() -> Icons.Default.Mic
-                                            else -> Icons.AutoMirrored.Filled.Send
-                                        },
-                                        contentDescription = when {
-                                            editingMessage != null -> "Save Edit"
-                                            textInput.isBlank() -> "Record Voice Note"
-                                            else -> "Send"
-                                        },
-                                        tint = Color(0xFFFFFFFF),
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                    val actionMode = when {
+                                        editingMessage != null -> 2
+                                        textInput.isBlank() -> 0
+                                        else -> 1
+                                    }
+                                    Box(contentAlignment = Alignment.Center) {
+                                        AnimatedContent(
+                                            targetState = actionMode,
+                                            transitionSpec = {
+                                                (fadeIn(tween(150)) + scaleIn(initialScale = 0.8f, animationSpec = tween(150)))
+                                                    .togetherWith(fadeOut(tween(120)) + scaleOut(targetScale = 0.8f, animationSpec = tween(120)))
+                                            },
+                                            label = "composerActionIcon"
+                                        ) { mode ->
+                                            Icon(
+                                                imageVector = when (mode) {
+                                                    2 -> Icons.Default.Done
+                                                    0 -> Icons.Default.Mic
+                                                    else -> Icons.AutoMirrored.Filled.Send
+                                                },
+                                                contentDescription = when (mode) {
+                                                    2 -> "Save Edit"
+                                                    0 -> "Record Voice Note"
+                                                    else -> "Send"
+                                                },
+                                                tint = Color.White,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1707,6 +1884,67 @@ fun ChatDetailScreen(
         )
     }
 
+    if (showClearHistoryDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearHistoryDialog = false },
+            title = { Text("Clear Chat History?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("This removes messages with ${partner?.displayName ?: "this user"} from your view. Messages you already sent are also removed from cloud sync.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearHistoryDialog = false
+                        viewModel.clearChatHistory(partnerId) { ok, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_clear_history_btn")
+                ) {
+                    Text("Clear History")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearHistoryDialog = false }) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurface)
+                }
+            }
+        )
+    }
+
+    if (showDeleteConversationDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConversationDialog = false },
+            title = { Text("Delete Conversation?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("This clears your chat history and removes ${partner?.displayName ?: "this conversation"} from your Chats list. You can message them again anytime via Search.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConversationDialog = false
+                        viewModel.deleteConversation(partnerId) { ok, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            if (ok) {
+                                onBack()
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_delete_conversation_btn")
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConversationDialog = false }) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurface)
+                }
+            }
+        )
+    }
+
     // Report Confirmation Dialog
     if (showReportDialog) {
         AlertDialog(
@@ -1918,1474 +2156,24 @@ fun ChatDetailScreen(
             }
         )
     }
-}
 
-@Composable
-private fun MessageActionsToolbar(
-    message: MessageEntity,
-    isFromMe: Boolean = false,
-    isStarred: Boolean = false,
-    onToggleStar: (MessageEntity) -> Unit = {},
-    onReact: (String) -> Unit = {},
-    onReply: (MessageEntity) -> Unit,
-    onEdit: ((MessageEntity) -> Unit)? = null,
-    onForward: (MessageEntity) -> Unit,
-    onCopy: (MessageEntity) -> Unit,
-    onDelete: (MessageEntity) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val quickEmojis = listOf("❤️", "👍", "🔥", "😂", "😮", "🙏")
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 6.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-        modifier = Modifier
-            .padding(top = 4.dp, bottom = 4.dp)
-            .testTag("actions_row_${message.messageId}")
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            // Quick Emoji Reaction Bar
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(bottom = 6.dp)
-            ) {
-                quickEmojis.forEach { emoji ->
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                            .clickable {
-                                onDismiss()
-                                onReact(emoji)
-                            }
-                            .testTag("reaction_opt_${emoji}_${message.messageId}"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(text = emoji, fontSize = 18.sp)
-                    }
-                }
-            }
-
-            // Subtle divider
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-            )
-
-            // Action Buttons
-            Row(
-                modifier = Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .padding(top = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                IconButton(
-                    onClick = {
-                        onDismiss()
-                        onToggleStar(message)
-                    },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("action_star_${message.messageId}")
-                ) {
-                    Icon(
-                        imageVector = if (isStarred) Icons.Default.Star else Icons.Default.StarBorder,
-                        contentDescription = if (isStarred) "Unstar" else "Star",
-                        tint = if (isStarred) Color(0xFFF59E0B) else LenoEmeraldSent,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = {
-                        onDismiss()
-                        onReply(message)
-                    },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("action_reply_${message.messageId}")
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_reply),
-                        contentDescription = "Reply",
-                        tint = LenoEmeraldSent,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = {
-                        onDismiss()
-                        onForward(message)
-                    },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("action_forward_${message.messageId}")
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_forward),
-                        contentDescription = "Forward",
-                        tint = LenoEmeraldSent,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = {
-                        onDismiss()
-                        onCopy(message)
-                    },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("action_copy_${message.messageId}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ContentCopy,
-                        contentDescription = "Copy",
-                        tint = LenoEmeraldSent,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-
-                if (isFromMe && onEdit != null && message.imageUrl.isNullOrBlank() && message.audioUrl.isNullOrBlank() && !message.isSystemMessage) {
-                    IconButton(
-                        onClick = {
-                            onDismiss()
-                            onEdit(message)
-                        },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("action_edit_${message.messageId}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = "Edit",
-                            tint = LenoEmeraldSent,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = {
-                        onDismiss()
-                        onDelete(message)
-                    },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("action_delete_${message.messageId}")
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_delete),
-                        contentDescription = "Delete",
-                        tint = Color(0xFFEF4444),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
+    fullScreenPhotoMessage?.let { photoMsg ->
+        val isFromMe = photoMsg.senderId == (currentUser?.userId ?: "me") || photoMsg.senderId == "me"
+        val senderLabel = when {
+            isFromMe -> "You"
+            photoMsg.senderId == LenoRepository.OFFICIAL_LENO_ID || photoMsg.isSystemMessage -> "Official Leno"
+            else -> partner?.displayName?.ifBlank { partner?.username } ?: "Partner"
         }
-    }
-}
-
-private fun formatChatDateHeader(timestamp: Long): String {
-    val cal = Calendar.getInstance().apply { timeInMillis = timestamp }
-    val now = Calendar.getInstance()
-    val sameYear = cal.get(Calendar.YEAR) == now.get(Calendar.YEAR)
-    val dayDiff = now.get(Calendar.DAY_OF_YEAR) - cal.get(Calendar.DAY_OF_YEAR)
-    return when {
-        sameYear && dayDiff == 0 -> "Today"
-        sameYear && dayDiff == 1 -> "Yesterday"
-        sameYear -> SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(timestamp))
-        else -> SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(timestamp))
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-fun MessageBubble(
-    message: MessageEntity,
-    isFromMe: Boolean,
-    prevSameSender: Boolean = false,
-    nextSameSender: Boolean = false,
-    isStarred: Boolean = false,
-    lowDataMode: Boolean = false,
-    onToggleStar: (MessageEntity) -> Unit = {},
-    reaction: String? = null,
-    onReact: (String) -> Unit = {},
-    onRetry: () -> Unit = {},
-    onReply: (MessageEntity) -> Unit = {},
-    onEdit: ((MessageEntity) -> Unit)? = null,
-    onForward: (MessageEntity) -> Unit = {},
-    onCopy: (MessageEntity) -> Unit = {},
-    onDelete: (MessageEntity) -> Unit = {}
-) {
-    val isOfficialMsg = !isFromMe && (message.senderId == LenoRepository.OFFICIAL_LENO_ID || message.isSystemMessage)
-    val align = if (isFromMe) Alignment.End else Alignment.Start
-
-    // Determine dark mode accurately from current theme background
-    val isDark = LocalLenoDarkTheme.current
-
-    // Grouped consecutive chat bubble radii for smooth modern message flow
-    val bubbleShape = if (isFromMe) {
-        RoundedCornerShape(
-            topStart = 18.dp,
-            topEnd = if (prevSameSender) 6.dp else 18.dp,
-            bottomStart = 18.dp,
-            bottomEnd = if (nextSameSender) 6.dp else 4.dp
+        val sentAtLabel = remember(photoMsg.timestamp) {
+            SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(photoMsg.timestamp))
+        }
+        FullScreenImageViewerDialog(
+            imageUrl = photoMsg.imageUrl,
+            title = senderLabel,
+            subtitle = sentAtLabel,
+            allowSave = true,
+            saveFilePrefix = "Leno_Chat",
+            onDismiss = { fullScreenPhotoMessage = null }
         )
-    } else {
-        RoundedCornerShape(
-            topStart = if (prevSameSender) 6.dp else 18.dp,
-            topEnd = 18.dp,
-            bottomStart = if (nextSameSender) 6.dp else 4.dp,
-            bottomEnd = 18.dp
-        )
-    }
-
-    // Modern vibrant emerald gradient for sent messages; crisp clean white with subtle border for received messages
-    val sentBrush = Brush.linearGradient(
-        colors = if (isDark) {
-            listOf(Color(0xFF087F5B), Color(0xFF066347))
-        } else {
-            listOf(Color(0xFF087F5B), Color(0xFF0B9E71))
-        },
-        start = Offset(0f, 0f),
-        end = Offset(400f, 400f)
-    )
-
-    val receiveBrush = Brush.linearGradient(
-        colors = if (isDark) {
-            listOf(Color(0xFF1B2822), Color(0xFF15221C))
-        } else {
-            listOf(Color(0xFFFFFFFF), Color(0xFFFFFFFF))
-        },
-        start = Offset(0f, 0f),
-        end = Offset(400f, 400f)
-    )
-
-    // Clear, visible border so received messages are crisp and never blend into background
-    val receiveBorder = if (isDark) Color(0xFF2C3E35) else Color(0xFFD0DCD5)
-
-    val textColor = when {
-        isFromMe -> Color.White
-        isDark -> Color(0xFFECFDF5)
-        else -> Color(0xFF14241F)
-    }
-
-    // Time inside bubble (clear readable contrast)
-    val timeColor = if (isFromMe) {
-        Color.White.copy(alpha = 0.80f)
-    } else {
-        if (isDark) Color(0xFFA2B5AB) else Color(0xFF5D7269)
-    }
-
-    // Status delivery ticks
-    val isRead = message.isRead || message.read || message.status.equals("READ", ignoreCase = true)
-    val isDelivered = message.status.equals("DELIVERED", ignoreCase = true)
-
-    val tickMuted = Color.White.copy(alpha = 0.78f)
-    val tickRead = LenoTickCyan
-
-    val (statusIcon, statusTint, statusDesc) = when {
-        isRead -> Triple(Icons.Default.DoneAll, tickRead, "Read")
-        isDelivered -> Triple(Icons.Default.DoneAll, tickMuted, "Delivered")
-        else -> Triple(Icons.Default.Done, tickMuted, "Sent")
-    }
-
-    val isVoiceMessage = !message.audioUrl.isNullOrBlank() ||
-            message.text.contains("Voice note", ignoreCase = true) ||
-            message.text.contains("Voice Note", ignoreCase = true) ||
-            message.text.contains("🎤")
-
-    var showActionsRow by remember(message.messageId) {
-        mutableStateOf(false)
-    }
-
-    var revealPhotoInLowData by remember(message.messageId, message.imageUrl) {
-        mutableStateOf(false)
-    }
-
-    val formattedTime = remember(message.timestamp) {
-        val sdf = SimpleDateFormat("h:mm a", Locale.getDefault())
-        sdf.format(Date(message.timestamp))
-    }
-
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val availableWidth = maxWidth
-        val bubbleMaxWidth = (availableWidth * 0.74f).coerceAtMost(310.dp)
-
-        if (isOfficialMsg) {
-        // ========================================================
-        // OFFICIAL LENO BROADCAST CARD (VIP Verified Broadcast Design)
-        // High contrast, clear typography, authoritative card styling
-        // ========================================================
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 6.dp, horizontal = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Column(
-                modifier = Modifier.widthIn(max = availableWidth * 0.90f),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (isDark) Color(0xFF162720) else Color.White,
-                    border = BorderStroke(1.dp, if (isDark) Color(0xFF244033) else Color(0xFFD6E6DE)),
-                    shadowElevation = 2.dp,
-                    modifier = Modifier
-                        .testTag("chat_bubble_${message.messageId}")
-                        .clip(RoundedCornerShape(16.dp))
-                        .combinedClickable(
-                            onClick = {},
-                            onLongClick = { showActionsRow = !showActionsRow }
-                        )
-                ) {
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        // Vertical signature emerald accent stripe on left edge
-                        Box(
-                            modifier = Modifier
-                                .width(4.5.dp)
-                                .defaultMinSize(minHeight = 80.dp)
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(LenoPrimary, LenoActionGreen)
-                                    )
-                                )
-                        )
-
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(start = 12.dp, end = 14.dp, top = 12.dp, bottom = 10.dp)
-                        ) {
-                            // Official Channel Header
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                LenoAvatar(
-                                    avatarUrl = null,
-                                    isOfficial = true,
-                                    size = 28.dp,
-                                    contentDescription = "Official Leno"
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = "Official Leno",
-                                            style = MaterialTheme.typography.titleSmall.copy(
-                                                fontSize = 13.5.sp,
-                                                fontWeight = FontWeight.Bold
-                                            ),
-                                            color = if (isDark) Color(0xFFE8F5E9) else LenoTextPrimary
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        OfficialVerifiedBadge(size = 14.dp)
-                                    }
-                                    Text(
-                                        text = "@leno • Official Channel",
-                                        fontSize = 10.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (isDark) Color(0xFF1F3D2F) else Color(0xFFE8F7F0),
-                                    border = BorderStroke(0.5.dp, if (isDark) Color(0xFF2C5642) else Color(0xFFBBE5D2))
-                                ) {
-                                    Text(
-                                        text = "ANNOUNCEMENT",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 0.5.sp
-                                        ),
-                                        color = if (isDark) Color(0xFFA7F3D0) else Color(0xFF065F46),
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            if (!message.imageUrl.isNullOrBlank()) {
-                                val isRemotePhoto = message.imageUrl.startsWith("http", ignoreCase = true) ||
-                                    message.imageUrl.startsWith("data:", ignoreCase = true)
-                                if (lowDataMode && isRemotePhoto && !revealPhotoInLowData) {
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(110.dp)
-                                            .clickable { revealPhotoInLowData = true }
-                                            .testTag("low_data_photo_placeholder_${message.messageId}")
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.fillMaxSize().padding(12.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Photo,
-                                                contentDescription = "Load Photo",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(28.dp)
-                                            )
-                                            Spacer(modifier = Modifier.height(6.dp))
-                                            Text(
-                                                text = "Photo • Tap to load (Low-Data Mode)",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                textAlign = TextAlign.Center
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(180.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                    ) {
-                                        AsyncImage(
-                                            model = message.imageUrl,
-                                            contentDescription = "Photo Attachment",
-                                            modifier = Modifier.fillMaxSize(),
-                                            contentScale = ContentScale.Crop
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(8.dp))
-                            }
-
-                            // Announcement Body Text - High Contrast & Crystal Clear
-                            if (message.text.isNotBlank()) {
-                                Text(
-                                    text = message.text,
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontSize = 14.5.sp,
-                                        lineHeight = 21.sp,
-                                        letterSpacing = 0.1.sp
-                                    ),
-                                    color = if (isDark) Color(0xFFF1FAF5) else LenoTextPrimary
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            // Official Footer: Shield tag + Formatted time
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Default.Shield,
-                                        contentDescription = "Verified Broadcast",
-                                        tint = LenoPrimary,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "Verified Broadcast",
-                                        fontSize = 10.sp,
-                                        color = if (isDark) Color(0xFFA5B8AF) else LenoTextSecondary,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-
-                                Text(
-                                    text = formattedTime,
-                                    fontSize = 10.5.sp,
-                                    color = if (isDark) Color(0xFFA5B8AF) else LenoTextSecondary,
-                                    fontWeight = FontWeight.Normal
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Reaction Chip anchored to the bubble
-                if (reaction != null) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isDark) Color(0xFF1E2D26) else Color.White,
-                        border = BorderStroke(1.dp, if (isDark) Color(0xFF2C3E35) else Color(0xFFE2E8F0)),
-                        shadowElevation = 2.dp,
-                        modifier = Modifier
-                            .padding(top = 2.dp)
-                            .clickable { onReact(reaction) }
-                            .testTag("reaction_badge_${message.messageId}")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        ) {
-                            Text(text = reaction, fontSize = 13.sp)
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = "1",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isDark) Color.White.copy(alpha = 0.9f) else Color(0xFF4B5563)
-                            )
-                        }
-                    }
-                }
-
-                // Message Actions Toolbar
-                AnimatedVisibility(
-                    visible = showActionsRow,
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
-                ) {
-                    MessageActionsToolbar(
-                        message = message,
-                        isStarred = isStarred,
-                        onToggleStar = onToggleStar,
-                        onReact = onReact,
-                        onReply = onReply,
-                        onForward = onForward,
-                        onCopy = onCopy,
-                        onDelete = onDelete,
-                        onDismiss = { showActionsRow = false }
-                    )
-                }
-            }
-        }
-    } else if (isVoiceMessage) {
-        // ========================================================
-        // VOICE NOTE BUBBLE (Compact single-flow, visible audio wave)
-        // ========================================================
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 1.5.dp),
-            horizontalAlignment = align
-        ) {
-            Column(
-                modifier = Modifier.widthIn(min = 185.dp, max = (availableWidth * 0.70f).coerceAtMost(250.dp)),
-                horizontalAlignment = if (isFromMe) Alignment.End else Alignment.Start
-            ) {
-                Surface(
-                    shape = bubbleShape,
-                    color = Color.Transparent,
-                    border = if (isFromMe) BorderStroke(0.5.dp, Color.White.copy(alpha = 0.22f)) else BorderStroke(1.dp, receiveBorder),
-                    shadowElevation = 1.5.dp,
-                    modifier = Modifier.testTag("chat_bubble_${message.messageId}")
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .background(if (isFromMe) sentBrush else receiveBrush)
-                            .combinedClickable(
-                                onClick = {},
-                                onLongClick = { showActionsRow = !showActionsRow }
-                            )
-                            .padding(horizontal = 9.dp, vertical = 6.dp)
-                    ) {
-                        Column {
-                            if (!message.replyToText.isNullOrBlank()) {
-                                QuotedReplyPreviewBlock(
-                                    senderName = message.replyToSenderName,
-                                    replyText = message.replyToText,
-                                    isFromMe = isFromMe,
-                                    isDark = isDark
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                            }
-                            VoiceNotePlayerView(
-                                message = message,
-                                isFromMe = isFromMe,
-                                formattedTime = formattedTime,
-                                isStarred = isStarred,
-                                statusIcon = statusIcon,
-                                statusDesc = statusDesc,
-                                statusTint = statusTint
-                            )
-                        }
-                    }
-                }
-
-                // Reaction Chip anchored to the bubble
-                if (reaction != null) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isFromMe) Color(0xFF064E3B) else (if (isDark) Color(0xFF1E2D26) else Color.White),
-                        border = BorderStroke(1.dp, if (isFromMe) Color(0xFF10B981).copy(alpha = 0.6f) else (if (isDark) Color(0xFF2C3E35) else Color(0xFFE2E8F0))),
-                        shadowElevation = 2.dp,
-                        modifier = Modifier
-                            .padding(top = 2.dp, start = if (isFromMe) 0.dp else 8.dp, end = if (isFromMe) 8.dp else 0.dp)
-                            .clickable { onReact(reaction) }
-                            .testTag("reaction_badge_${message.messageId}")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        ) {
-                            Text(text = reaction, fontSize = 13.sp)
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = "1",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isFromMe) Color.White.copy(alpha = 0.9f) else (if (isDark) Color.White.copy(alpha = 0.9f) else Color(0xFF4B5563))
-                            )
-                        }
-                    }
-                }
-
-                // Message actions: Reply, Forward, Copy, Delete + Emoji reactions
-                AnimatedVisibility(
-                    visible = showActionsRow,
-                    modifier = Modifier.align(if (isFromMe) Alignment.End else Alignment.Start)
-                ) {
-                    MessageActionsToolbar(
-                        message = message,
-                        isFromMe = isFromMe,
-                        isStarred = isStarred,
-                        onToggleStar = onToggleStar,
-                        onReact = onReact,
-                        onReply = onReply,
-                        onEdit = onEdit,
-                        onForward = onForward,
-                        onCopy = onCopy,
-                        onDelete = onDelete,
-                        onDismiss = { showActionsRow = false }
-                    )
-                }
-            }
-        }
-    } else {
-        // ========================================================
-        // TEXT & PHOTO BUBBLE (Compact inline layout, crisp contrast)
-        // ========================================================
-        val isShortSingleLine = remember(message.text, message.imageUrl, message.replyToText, message.editedAt) {
-            message.imageUrl.isNullOrBlank() &&
-                    message.replyToText.isNullOrBlank() &&
-                    message.editedAt == null &&
-                    message.text.length <= 26 &&
-                    !message.text.contains('\n')
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 1.dp),
-            horizontalAlignment = align
-        ) {
-            Column(
-                modifier = Modifier.widthIn(max = bubbleMaxWidth),
-                horizontalAlignment = if (isFromMe) Alignment.End else Alignment.Start
-            ) {
-                Surface(
-                    shape = bubbleShape,
-                    color = Color.Transparent,
-                    border = if (isFromMe) BorderStroke(0.5.dp, Color.White.copy(alpha = 0.20f)) else BorderStroke(1.dp, receiveBorder),
-                    shadowElevation = 1.5.dp,
-                    modifier = Modifier.testTag("chat_bubble_${message.messageId}")
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .background(if (isFromMe) sentBrush else receiveBrush)
-                            .combinedClickable(
-                                onClick = {},
-                                onLongClick = { showActionsRow = !showActionsRow }
-                            )
-                    ) {
-                        if (isShortSingleLine) {
-                            // Ultra-compact single-line layout: Text and Time inline with minimal padding
-                            Row(
-                                verticalAlignment = Alignment.Bottom,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.5.dp)
-                            ) {
-                                Text(
-                                    text = message.text,
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontSize = 14.5.sp,
-                                        lineHeight = 18.5.sp
-                                    ),
-                                    color = textColor
-                                )
-                                Spacer(modifier = Modifier.width(7.dp))
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(bottom = 0.5.dp)
-                                ) {
-                                    if (isStarred) {
-                                        Icon(
-                                            imageVector = Icons.Default.Star,
-                                            contentDescription = "Starred",
-                                            tint = Color(0xFFFBBF24),
-                                            modifier = Modifier
-                                                .size(9.dp)
-                                                .padding(end = 2.dp)
-                                        )
-                                    }
-                                    Text(
-                                        text = formattedTime,
-                                        fontSize = 9.5.sp,
-                                        color = timeColor,
-                                        fontWeight = FontWeight.Normal
-                                    )
-                                    if (isFromMe) {
-                                        Spacer(modifier = Modifier.width(3.dp))
-                                        Icon(
-                                            imageVector = statusIcon,
-                                            contentDescription = statusDesc,
-                                            tint = statusTint,
-                                            modifier = Modifier
-                                                .size(12.dp)
-                                                .testTag("message_status_${message.messageId}")
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            // Multi-line or Photo layout with tight spacing
-                            Column(
-                                modifier = Modifier.padding(
-                                    start = 9.dp,
-                                    end = 9.dp,
-                                    top = if (!message.imageUrl.isNullOrBlank()) 5.dp else 5.5.dp,
-                                    bottom = 4.dp
-                                )
-                            ) {
-                                if (!message.replyToText.isNullOrBlank()) {
-                                    QuotedReplyPreviewBlock(
-                                        senderName = message.replyToSenderName,
-                                        replyText = message.replyToText,
-                                        isFromMe = isFromMe,
-                                        isDark = isDark
-                                    )
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                }
-
-                                if (!message.imageUrl.isNullOrBlank()) {
-                                    val isRemotePhoto = message.imageUrl.startsWith("http", ignoreCase = true) ||
-                                        message.imageUrl.startsWith("data:", ignoreCase = true)
-                                    if (lowDataMode && isRemotePhoto && !revealPhotoInLowData) {
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = if (isFromMe) Color.Black.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (isFromMe) Color.White.copy(alpha = 0.25f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                            ),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(110.dp)
-                                                .clickable { revealPhotoInLowData = true }
-                                                .testTag("low_data_photo_placeholder_${message.messageId}")
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.fillMaxSize().padding(12.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Photo,
-                                                    contentDescription = "Load Photo",
-                                                    tint = if (isFromMe) Color.White else MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(28.dp)
-                                                )
-                                                Spacer(modifier = Modifier.height(6.dp))
-                                                Text(
-                                                    text = "Photo • Tap to load (Low-Data Mode)",
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = if (isFromMe) Color.White.copy(alpha = 0.92f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    textAlign = TextAlign.Center
-                                                )
-                                            }
-                                        }
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(180.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                        ) {
-                                            AsyncImage(
-                                                model = message.imageUrl,
-                                                contentDescription = "Photo Attachment",
-                                                modifier = Modifier.fillMaxSize(),
-                                                contentScale = ContentScale.Crop
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(40.dp)
-                                                    .align(Alignment.BottomCenter)
-                                                    .background(
-                                                        Brush.verticalGradient(
-                                                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.40f))
-                                                        )
-                                                    )
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                }
-
-                                if (message.text.isNotBlank()) {
-                                    Text(
-                                        text = message.text,
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontSize = 14.5.sp,
-                                            lineHeight = 19.5.sp,
-                                            letterSpacing = 0.1.sp
-                                        ),
-                                        color = textColor
-                                    )
-                                }
-
-                                // Bottom right time and check mark
-                                Row(
-                                    modifier = Modifier
-                                        .align(Alignment.End)
-                                        .padding(top = 1.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (isStarred) {
-                                        Icon(
-                                            imageVector = Icons.Default.Star,
-                                            contentDescription = "Starred",
-                                            tint = Color(0xFFFBBF24),
-                                            modifier = Modifier
-                                                .size(9.dp)
-                                                .padding(end = 2.dp)
-                                        )
-                                    }
-                                    if (message.editedAt != null) {
-                                        Text(
-                                            text = "Edited · ",
-                                            fontSize = 9.5.sp,
-                                            color = timeColor,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                    }
-                                    Text(
-                                        text = formattedTime,
-                                        fontSize = 9.5.sp,
-                                        color = timeColor,
-                                        fontWeight = FontWeight.Normal
-                                    )
-
-                                    if (isFromMe) {
-                                        Spacer(modifier = Modifier.width(3.dp))
-                                        Icon(
-                                            imageVector = statusIcon,
-                                            contentDescription = statusDesc,
-                                            tint = statusTint,
-                                            modifier = Modifier
-                                                .size(12.dp)
-                                                .testTag("message_status_${message.messageId}")
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Reaction Chip anchored to the bubble
-                if (reaction != null) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isFromMe) Color(0xFF064E3B) else (if (isDark) Color(0xFF1E2D26) else Color.White),
-                        border = BorderStroke(1.dp, if (isFromMe) Color(0xFF10B981).copy(alpha = 0.6f) else (if (isDark) Color(0xFF2C3E35) else Color(0xFFE2E8F0))),
-                        shadowElevation = 2.dp,
-                        modifier = Modifier
-                            .padding(top = 2.dp, start = if (isFromMe) 0.dp else 8.dp, end = if (isFromMe) 8.dp else 0.dp)
-                            .clickable { onReact(reaction) }
-                            .testTag("reaction_badge_${message.messageId}")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        ) {
-                            Text(text = reaction, fontSize = 13.sp)
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = "1",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isFromMe) Color.White.copy(alpha = 0.9f) else (if (isDark) Color.White.copy(alpha = 0.9f) else Color(0xFF4B5563))
-                            )
-                        }
-                    }
-                }
-
-                // Simple message actions: Reply, Forward, Copy, Delete + Quick Reactions
-                AnimatedVisibility(
-                    visible = showActionsRow,
-                    modifier = Modifier.align(if (isFromMe) Alignment.End else Alignment.Start)
-                ) {
-                    MessageActionsToolbar(
-                        message = message,
-                        isFromMe = isFromMe,
-                        isStarred = isStarred,
-                        onToggleStar = onToggleStar,
-                        onReact = onReact,
-                        onReply = onReply,
-                        onEdit = onEdit,
-                        onForward = onForward,
-                        onCopy = onCopy,
-                        onDelete = onDelete,
-                        onDismiss = { showActionsRow = false }
-                    )
-                }
-            }
-        }
-    }
-    }
-}
-
-@Composable
-private fun QuotedReplyPreviewBlock(
-    senderName: String?,
-    replyText: String,
-    isFromMe: Boolean,
-    isDark: Boolean
-) {
-    val containerColor = if (isFromMe) {
-        Color.White.copy(alpha = 0.16f)
-    } else if (isDark) {
-        Color.White.copy(alpha = 0.08f)
-    } else {
-        Color(0xFFF1F5F3)
-    }
-    val barColor = if (isFromMe) Color.White else LenoPrimary
-    val titleColor = if (isFromMe) Color.White else MaterialTheme.colorScheme.onSurface
-    val bodyColor = if (isFromMe) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
-
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = containerColor,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .height(26.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(barColor)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = senderName?.ifBlank { "Message" } ?: "Message",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = titleColor,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                )
-                Text(
-                    text = replyText,
-                    fontSize = 11.5.sp,
-                    color = bodyColor,
-                    maxLines = 2,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun VoiceNotePlayerView(
-    message: MessageEntity,
-    isFromMe: Boolean = false,
-    formattedTime: String = "",
-    isStarred: Boolean = false,
-    statusIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    statusDesc: String = "",
-    statusTint: Color = Color.Unspecified
-) {
-    val context = LocalContext.current
-    var isPlaying by remember { mutableStateOf(false) }
-    var currentPosSec by remember { mutableIntStateOf(0) }
-    var progressFraction by remember { mutableFloatStateOf(0f) }
-    val durationSec = remember(message.audioDurationSeconds) {
-        if (message.audioDurationSeconds > 0) message.audioDurationSeconds else 5
-    }
-
-    val audioPlayerHelper = remember { AudioPlayerHelper(context) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            audioPlayerHelper.stop()
-        }
-    }
-
-    // Playback Speed Toggle (1.0x, 1.5x, 2.0x)
-    val speeds = listOf(1.0f to "1.0x", 1.5f to "1.5x", 2.0f to "2.0x")
-    var speedIndex by remember { mutableIntStateOf(0) }
-
-    // 22 sculpted frequency bars for clean compact waveform
-    val waveformHeights = remember {
-        listOf(
-            6, 11, 16, 12, 8, 15, 18, 12,
-            7, 15, 19, 14, 9, 17, 13, 8,
-            14, 18, 11, 7, 12, 6
-        )
-    }
-
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        // Compact Play/Pause Circular Button (34dp)
-        Surface(
-            shape = CircleShape,
-            color = if (isFromMe) Color.White else LenoEmeraldSent,
-            shadowElevation = 2.dp,
-            modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .clickable {
-                    if (isPlaying) {
-                        audioPlayerHelper.pause()
-                        isPlaying = false
-                    } else {
-                        isPlaying = true
-                        audioPlayerHelper.playAudio(
-                            filePathOrUri = message.audioUrl,
-                            expectedDurationSeconds = durationSec,
-                            onProgress = { posMs, totalMs ->
-                                currentPosSec = posMs / 1000
-                                if (totalMs > 0) {
-                                    progressFraction = (posMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
-                                }
-                            },
-                            onCompletion = {
-                                isPlaying = false
-                                currentPosSec = 0
-                                progressFraction = 0f
-                            },
-                            onError = {
-                                isPlaying = false
-                            }
-                        )
-                        audioPlayerHelper.setPlaybackSpeed(speeds[speedIndex].first)
-                    }
-                }
-                .testTag("voice_play_pause_btn_${message.messageId}"),
-            contentColor = if (isFromMe) LenoEmeraldSent else Color.White
-        ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (isPlaying) "Pause" else "Play",
-                    tint = if (isFromMe) LenoEmeraldSent else Color.White,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.width(8.dp))
-
-        // Center & Right: Waveform and Metadata
-        Column(modifier = Modifier.weight(1f)) {
-            // Interactive Waveform
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(16.dp)
-                    .pointerInput(Unit) {
-                        detectTapGestures { offset ->
-                            val frac = (offset.x / size.width).coerceIn(0f, 1f)
-                            progressFraction = frac
-                            val targetMs = (frac * (durationSec * 1000)).toInt()
-                            currentPosSec = targetMs / 1000
-                            audioPlayerHelper.seekTo(targetMs)
-                        }
-                    }
-            ) {
-                val barWidth = 2.2.dp.toPx()
-                val barCount = waveformHeights.size
-                val totalWidth = size.width
-                val spacing = if (barCount > 1) {
-                    ((totalWidth - (barWidth * barCount)) / (barCount - 1)).coerceAtLeast(1f)
-                } else 0f
-                val cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
-
-                val playedColor = if (isFromMe) Color.White else LenoPrimary
-                // Sharp, clearly visible sage green for received unplayed bars:
-                val unplayedColor = if (isFromMe) Color.White.copy(alpha = 0.40f) else Color(0xFF97AEA2)
-
-                waveformHeights.forEachIndexed { index, h ->
-                    val hPx = h.dp.toPx().coerceIn(3.dp.toPx(), 15.dp.toPx())
-                    val x = index * (barWidth + spacing)
-                    val y = (size.height - hPx) / 2f
-                    val isPlayed = (index.toFloat() / barCount.toFloat()) <= progressFraction
-
-                    drawRoundRect(
-                        color = if (isPlayed) playedColor else unplayedColor,
-                        topLeft = Offset(x, y),
-                        size = Size(barWidth, hPx),
-                        cornerRadius = cornerRadius
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(2.dp))
-
-            // Metadata row: [Duration] [1.0x] -------- [Time] [Checks]
-            val isDarkVoice = LocalLenoDarkTheme.current
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val elapsedMins = currentPosSec / 60
-                    val elapsedSecs = currentPosSec % 60
-                    val totalMins = durationSec / 60
-                    val totalSecs = durationSec % 60
-                    val durationText = if (isPlaying || progressFraction > 0f) {
-                        String.format(Locale.getDefault(), "%d:%02d / %d:%02d", elapsedMins, elapsedSecs, totalMins, totalSecs)
-                    } else {
-                        String.format(Locale.getDefault(), "%d:%02d", totalMins, totalSecs)
-                    }
-
-                    Text(
-                        text = durationText,
-                        fontSize = 10.sp,
-                        color = when {
-                            isFromMe -> Color.White.copy(alpha = 0.88f)
-                            isDarkVoice -> Color(0xFFECFDF5)
-                            else -> Color(0xFF14241F)
-                        },
-                        fontWeight = FontWeight.Medium
-                    )
-
-                    Spacer(modifier = Modifier.width(6.dp))
-
-                    // Compact Speed Toggle Chip
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = when {
-                            isFromMe -> Color.White.copy(alpha = 0.22f)
-                            isDarkVoice -> Color(0xFF263830)
-                            else -> Color(0xFFE5EFE9)
-                        },
-                        border = when {
-                            isFromMe -> null
-                            isDarkVoice -> BorderStroke(0.5.dp, Color(0xFF3A5247))
-                            else -> BorderStroke(0.5.dp, Color(0xFFB5CAC0))
-                        },
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable {
-                                speedIndex = (speedIndex + 1) % speeds.size
-                                audioPlayerHelper.setPlaybackSpeed(speeds[speedIndex].first)
-                            }
-                            .testTag("voice_speed_toggle_${message.messageId}")
-                    ) {
-                        Text(
-                            text = speeds[speedIndex].second,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isFromMe) Color.White else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                        )
-                    }
-                }
-
-                // Time + Checks
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isStarred) {
-                        Icon(
-                            imageVector = Icons.Default.Star,
-                            contentDescription = "Starred",
-                            tint = Color(0xFFFBBF24),
-                            modifier = Modifier
-                                .size(9.dp)
-                                .padding(end = 2.dp)
-                        )
-                    }
-                    if (message.editedAt != null) {
-                        Text(
-                            text = "Edited · ",
-                            fontSize = 9.5.sp,
-                            color = when {
-                                isFromMe -> Color.White.copy(alpha = 0.80f)
-                                isDarkVoice -> Color(0xFFA2B5AB)
-                                else -> Color(0xFF5D7269)
-                            },
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                    Text(
-                        text = formattedTime,
-                        fontSize = 9.5.sp,
-                        color = when {
-                            isFromMe -> Color.White.copy(alpha = 0.80f)
-                            isDarkVoice -> Color(0xFFA2B5AB)
-                            else -> Color(0xFF5D7269)
-                        },
-                        fontWeight = FontWeight.Normal
-                    )
-                    if (isFromMe && statusIcon != null) {
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Icon(
-                            imageVector = statusIcon,
-                            contentDescription = statusDesc,
-                            tint = statusTint,
-                            modifier = Modifier
-                                .size(12.dp)
-                                .testTag("voice_message_status_${message.messageId}")
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun RecordingWaveformAnimation(
-    liveAmplitude: Float = 0f
-) {
-    val transition = rememberInfiniteTransition(label = "waveform")
-    val pulseAlpha by transition.animateFloat(
-        initialValue = 0.4f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "pulse"
-    )
-
-    // Calculate dynamic bar expansion from real hardware PCM amplitude
-    val ampBoost = (liveAmplitude * 18f).coerceIn(0f, 18f)
-
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        // Red pulsating recording status dot
-        Box(
-            modifier = Modifier
-                .size(10.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.error.copy(alpha = pulseAlpha))
-        )
-
-        Spacer(modifier = Modifier.width(2.dp))
-
-        // Dynamic audio equalizer bars reacting directly to user speech
-        val barScales = listOf(0.4f, 0.75f, 1.0f, 0.6f, 0.9f, 0.5f, 0.8f, 0.65f)
-        barScales.forEach { scale ->
-            val dynamicH = (5f + (ampBoost * scale) + (4f * pulseAlpha * scale)).coerceIn(5f, 24f)
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .height(dynamicH.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(MaterialTheme.colorScheme.error)
-            )
-        }
-    }
-}
-
-@Composable
-fun HeaderTypingDots() {
-    val transition = rememberInfiniteTransition(label = "header_typing_dots")
-    val alpha1 by transition.animateFloat(
-        initialValue = 0.2f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(500, delayMillis = 0, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "hd1"
-    )
-    val alpha2 by transition.animateFloat(
-        initialValue = 0.2f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(500, delayMillis = 180, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "hd2"
-    )
-    val alpha3 by transition.animateFloat(
-        initialValue = 0.2f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(500, delayMillis = 360, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "hd3"
-    )
-
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(modifier = Modifier.size(3.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = alpha1)))
-        Box(modifier = Modifier.size(3.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = alpha2)))
-        Box(modifier = Modifier.size(3.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = alpha3)))
-    }
-}
-
-@Composable
-fun AnimatedTypingDots() {
-    val transition = rememberInfiniteTransition(label = "bubble_typing_dots")
-    val alpha1 by transition.animateFloat(
-        initialValue = 0.35f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(420, delayMillis = 0, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "td1"
-    )
-    val alpha2 by transition.animateFloat(
-        initialValue = 0.35f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(420, delayMillis = 140, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "td2"
-    )
-    val alpha3 by transition.animateFloat(
-        initialValue = 0.35f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(420, delayMillis = 280, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "td3"
-    )
-    val offset1 by transition.animateFloat(
-        initialValue = 0f, targetValue = -3.5f,
-        animationSpec = infiniteRepeatable(tween(420, delayMillis = 0, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "to1"
-    )
-    val offset2 by transition.animateFloat(
-        initialValue = 0f, targetValue = -3.5f,
-        animationSpec = infiniteRepeatable(tween(420, delayMillis = 140, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "to2"
-    )
-    val offset3 by transition.animateFloat(
-        initialValue = 0f, targetValue = -3.5f,
-        animationSpec = infiniteRepeatable(tween(420, delayMillis = 280, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "to3"
-    )
-
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .offset(y = offset1.dp)
-                .size(7.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = alpha1))
-        )
-        Box(
-            modifier = Modifier
-                .offset(y = offset2.dp)
-                .size(7.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = alpha2))
-        )
-        Box(
-            modifier = Modifier
-                .offset(y = offset3.dp)
-                .size(7.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = alpha3))
-        )
-    }
-}
-
-@Composable
-fun TypingIndicatorBubble(
-    partnerName: String,
-    partnerAvatarUrl: String?
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp)
-            .testTag("typing_indicator_bubble"),
-        horizontalArrangement = Arrangement.Start,
-        verticalAlignment = Alignment.Bottom
-    ) {
-        LenoAvatar(
-            avatarUrl = partnerAvatarUrl,
-            size = 28.dp,
-            isOfficial = false,
-            username = partnerName,
-            contentDescription = partnerName
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Surface(
-            shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 18.dp, bottomStart = 4.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-            tonalElevation = 1.dp
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                AnimatedTypingDots()
-                Text(
-                    text = "typing...",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                    fontWeight = FontWeight.Medium
-                )
-            }
-        }
-    }
-}
-
-private fun convertFileToBase64DataUrl(file: File): String {
-    return try {
-        val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return file.absolutePath
-        val maxDimension = 800
-        val width = bitmap.width
-        val height = bitmap.height
-        val scaledBitmap = if (width > maxDimension || height > maxDimension) {
-            val ratio = width.toFloat() / height.toFloat()
-            val (newWidth, newHeight) = if (width > height) {
-                maxDimension to (maxDimension / ratio).toInt()
-            } else {
-                (maxDimension * ratio).toInt() to maxDimension
-            }
-            val scaled = Bitmap.createScaledBitmap(bitmap, newWidth, newHeight, true)
-            bitmap.recycle()
-            scaled
-        } else {
-            bitmap
-        }
-        val baos = ByteArrayOutputStream()
-        scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 75, baos)
-        val byteArray = baos.toByteArray()
-        scaledBitmap.recycle()
-        val base64String = Base64.encodeToString(byteArray, Base64.NO_WRAP)
-        "data:image/jpeg;base64,$base64String"
-    } catch (e: Exception) {
-        Log.e("ChatDetailScreen", "Error encoding photo to base64: ${e.message}")
-        file.absolutePath
-    }
-}
-
-private fun convertAudioFileToBase64DataUrl(file: File): String {
-    return try {
-        if (!file.exists() || file.length() <= 0L) return file.absolutePath
-        val bytes = file.readBytes()
-        val mime = if (file.name.endsWith(".wav", ignoreCase = true)) "audio/wav" else "audio/mp4"
-        val base64String = Base64.encodeToString(bytes, Base64.NO_WRAP)
-        "data:$mime;base64,$base64String"
-    } catch (e: Exception) {
-        Log.e("ChatDetailScreen", "Error encoding audio to base64: ${e.message}")
-        file.absolutePath
     }
 }

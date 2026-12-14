@@ -1,7 +1,5 @@
 package com.example.ui.screens
 
-import com.example.ui.components.AddContactDialog
-
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -14,7 +12,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.platform.LocalContext
 import android.widget.Toast
@@ -39,9 +36,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
-import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Badge
@@ -87,6 +85,7 @@ import coil.compose.AsyncImage
 import com.example.data.LenoRepository
 import com.example.data.entity.UserEntity
 import com.example.ui.components.LenoAvatar
+import com.example.ui.components.LenoChatSkeletonList
 import com.example.ui.components.OfficialProfileDialog
 import com.example.ui.components.OfficialVerifiedBadge
 import com.example.ui.theme.LenoBadgeNotificationBg
@@ -105,6 +104,7 @@ import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.DropdownMenu
@@ -113,7 +113,6 @@ import androidx.compose.material3.Surface
 import com.example.ui.theme.LenoPrimary
 import com.example.ui.theme.LenoActionGreen
 import com.example.ui.theme.LocalLenoDarkTheme
-import com.example.ui.theme.OnlineGreen
 import com.example.viewmodel.LenoViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -121,9 +120,7 @@ import java.util.Locale
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AlternateEmail
-import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.foundation.lazy.LazyRow
@@ -140,28 +137,30 @@ import com.example.util.isSmallScreen
 import com.example.util.responsiveHorizontalPadding
 import com.example.util.responsiveTitleSize
 import com.example.util.MaxContentWidth
+import com.example.util.TimeUtils
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.text.style.TextAlign
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatsListScreen(
     viewModel: LenoViewModel,
     onOpenChat: (String) -> Unit,
     onOpenProfile: (String) -> Unit = {},
-    onNavigateToDiscover: () -> Unit = {},
     onOpenNotifications: () -> Unit = {},
     onOpenSettings: () -> Unit = {}
 ) {
     val currentUser by viewModel.currentUser.collectAsState()
     val chatPartnersList by viewModel.chatPartners.collectAsState()
-    val contactsList by viewModel.contactsList.collectAsState()
     val allUsersList by viewModel.allUsers.collectAsState()
     val unreadSenderIds by viewModel.unreadSenderIds.collectAsState()
     val unreadNotificationCount by viewModel.unreadNotificationCount.collectAsState()
-    val pendingRequests by viewModel.pendingRequests.collectAsState()
     val isFetchingUsers by viewModel.isFetchingUserData.collectAsState()
     val isCloudAuthenticated by viewModel.isCloudAuthenticated.collectAsState()
+    val isRestoringCloudSession by viewModel.isRestoringCloudSession.collectAsState()
     val pinnedChatIds by viewModel.pinnedChatIds.collectAsState()
-    val totalAlertBadgeCount = unreadNotificationCount + pendingRequests.size
+    val lastMessageTimestamps by viewModel.lastMessageTimestamps.collectAsState()
+    val totalAlertBadgeCount = unreadNotificationCount
     var chatFilterQuery by remember { mutableStateOf("") }
     var isSearchOpen by remember { mutableStateOf(false) }
     var selectedChatFilter by remember { mutableStateOf("All") }
@@ -172,7 +171,15 @@ fun ChatsListScreen(
     val context = LocalContext.current
 
     val myId = currentUser?.userId ?: ""
-    val chatPartners = remember(chatPartnersList, chatFilterQuery, myId, pinnedChatIds, selectedChatFilter, unreadSenderIds) {
+    val chatPartners = remember(
+        chatPartnersList,
+        chatFilterQuery,
+        myId,
+        pinnedChatIds,
+        selectedChatFilter,
+        unreadSenderIds,
+        lastMessageTimestamps
+    ) {
         val base = chatPartnersList
             .distinctBy { it.userId }
             .filter { it.userId != myId && it.userId.isNotBlank() }
@@ -198,7 +205,15 @@ fun ChatsListScreen(
                 it.linoId.contains(chatFilterQuery, ignoreCase = true)
             }
         }
-        matches.sortedWith(compareByDescending<UserEntity> { pinnedChatIds.contains(it.userId) })
+        matches.sortedWith(
+            compareByDescending<UserEntity> { pinnedChatIds.contains(it.userId) }
+                .thenByDescending { partner ->
+                    lastMessageTimestamps[partner.userId]
+                        ?: (if (partner.username.isNotBlank()) lastMessageTimestamps[partner.username] else null)
+                        ?: (if (partner.linoId.isNotBlank()) lastMessageTimestamps[partner.linoId] else null)
+                        ?: partner.lastSeen
+                }
+        )
     }
 
     androidx.compose.runtime.LaunchedEffect(currentUser?.userId) {
@@ -214,7 +229,7 @@ fun ChatsListScreen(
     }
 
     var showNewChatDialog by remember { mutableStateOf(false) }
-    var showAddContactDialog by remember { mutableStateOf(false) }
+    var userSearchInitialQuery by remember { mutableStateOf("") }
 
     var showChatsMenu by remember { mutableStateOf(false) }
 
@@ -284,20 +299,14 @@ fun ChatsListScreen(
                         onDismissRequest = { showChatsMenu = false }
                     ) {
                         DropdownMenuItem(
-                            text = { Text("New chat") },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null) },
+                            text = { Text("Search people & chat") },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                             onClick = {
                                 showChatsMenu = false
+                                userSearchInitialQuery = ""
                                 showNewChatDialog = true
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Add contact") },
-                            leadingIcon = { Icon(Icons.Default.PersonAdd, contentDescription = null) },
-                            onClick = {
-                                showChatsMenu = false
-                                showAddContactDialog = true
-                            }
+                            },
+                            modifier = Modifier.testTag("chats_menu_search_people_item")
                         )
                         DropdownMenuItem(
                             text = {
@@ -351,7 +360,7 @@ fun ChatsListScreen(
                 visible = isSearchOpen || chatFilterQuery.isNotEmpty(),
                 query = chatFilterQuery,
                 onQueryChange = { chatFilterQuery = it },
-                placeholder = "Search messages & friends...",
+                placeholder = "Search conversations...",
                 onCloseOrClear = {
                     if (chatFilterQuery.isNotEmpty()) chatFilterQuery = "" else isSearchOpen = false
                 },
@@ -359,31 +368,11 @@ fun ChatsListScreen(
             )
 
             if (isFetchingUsers && chatPartners.isEmpty() && !fetchTimeout && selectedChatFilter == "All") {
-                Box(
+                LenoChatSkeletonList(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .testTag("chats_list_loading_progress"),
-                            color = MaterialTheme.colorScheme.primary,
-                            strokeWidth = 3.dp
-                        )
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text(
-                            text = "Loading conversations...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                        .weight(1f)
+                )
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -400,12 +389,23 @@ fun ChatsListScreen(
                         ) {
                             items(filters) { f ->
                                 val selected = selectedChatFilter == f
+                                val chipLabel = if (f == "Unread") {
+                                    val unreadChatsCount = chatPartnersList.count { p ->
+                                        p.userId != myId && (
+                                            p.userId in unreadSenderIds ||
+                                            (p.username.isNotBlank() && p.username in unreadSenderIds) ||
+                                            (p.linoId.isNotBlank() && p.linoId in unreadSenderIds) ||
+                                            viewModel.repository.getCachedUnreadCount(p.userId) > 0
+                                        )
+                                    }
+                                    if (unreadChatsCount > 0) "Unread ($unreadChatsCount)" else "Unread"
+                                } else f
                                 FilterChip(
                                     selected = selected,
                                     onClick = { selectedChatFilter = f },
                                     label = {
                                         Text(
-                                            text = f,
+                                            text = chipLabel,
                                             fontSize = 12.sp,
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                         )
@@ -428,7 +428,7 @@ fun ChatsListScreen(
                         }
                     }
 
-                    if (currentUser != null && !isCloudAuthenticated && !dismissCloudSyncBanner) {
+                    if (currentUser != null && !isCloudAuthenticated && !isRestoringCloudSession && !dismissCloudSyncBanner) {
                         item(key = "chats_cloud_sync_banner") {
                             val hasLinkedEmail = !currentUser?.googleEmail.isNullOrBlank()
                             Card(
@@ -465,14 +465,14 @@ fun ChatsListScreen(
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = if (hasLinkedEmail) "Cloud Sync Paused" else "Enable Cloud Messaging",
+                                            text = if (hasLinkedEmail) "Google Connected • Sync Paused" else "Enable Cloud Messaging",
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
                                             text = if (hasLinkedEmail) {
-                                                "Sign in with Google (${currentUser?.googleEmail}) to sync live messages."
+                                                "Google (${currentUser?.googleEmail}) is still connected. Verify your session to sync live messages."
                                             } else {
                                                 "Your account is saved on this device. Connect Google anytime to chat across devices."
                                             },
@@ -494,7 +494,7 @@ fun ChatsListScreen(
                                                     scope = coroutineScope,
                                                     onAuthSuccess = { firebaseUser ->
                                                         if (hasLinkedEmail) {
-                                                            viewModel.completeGoogleSignIn(firebaseUser) { res ->
+                                                            viewModel.resumeGoogleSessionForCurrentUser(firebaseUser) { res ->
                                                                 isLinkingGoogleFromChats = false
                                                                 if (res.isFailure) {
                                                                     Toast.makeText(
@@ -538,7 +538,7 @@ fun ChatsListScreen(
                                                 .testTag("chats_cloud_sync_btn")
                                         ) {
                                             Text(
-                                                text = if (isLinkingGoogleFromChats) "Connecting..." else if (hasLinkedEmail) "Sync with Google" else "Connect Google",
+                                                text = if (isLinkingGoogleFromChats) "Verifying..." else if (hasLinkedEmail) "Resume Sync" else "Connect Google",
                                                 fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
@@ -563,12 +563,32 @@ fun ChatsListScreen(
                     if (chatPartners.isEmpty()) {
                         item(key = "chats_empty_state") {
                             LenoEmptyState(
-                                icon = Icons.AutoMirrored.Filled.Chat,
-                                title = if (selectedChatFilter != "All") "No $selectedChatFilter conversations" else "No chats yet",
-                                subtitle = if (selectedChatFilter != "All") "Switch back to All above to view every conversation." else "Start a conversation with a classmate, teacher, or friend.",
-                                actionLabel = if (selectedChatFilter != "All") "Show All" else "New Chat",
+                                icon = if (chatFilterQuery.isNotBlank()) Icons.Default.Search else Icons.AutoMirrored.Filled.Chat,
+                                title = when {
+                                    chatFilterQuery.isNotBlank() -> "No conversation matching \"$chatFilterQuery\""
+                                    selectedChatFilter != "All" -> "No $selectedChatFilter conversations"
+                                    else -> "No chats yet"
+                                },
+                                subtitle = when {
+                                    chatFilterQuery.isNotBlank() -> "Search registered Leno members directly by Leno ID, @username, or name."
+                                    selectedChatFilter != "All" -> "Switch back to All above to view every conversation."
+                                    else -> "Tap the button below to search any Leno member by Leno ID, @username, or name."
+                                },
+                                actionLabel = when {
+                                    chatFilterQuery.isNotBlank() -> "Search People on Leno"
+                                    selectedChatFilter != "All" -> "Show All"
+                                    else -> "Search People"
+                                },
                                 onAction = {
-                                    if (selectedChatFilter != "All") selectedChatFilter = "All" else showNewChatDialog = true
+                                    if (chatFilterQuery.isNotBlank()) {
+                                        userSearchInitialQuery = chatFilterQuery
+                                        showNewChatDialog = true
+                                    } else if (selectedChatFilter != "All") {
+                                        selectedChatFilter = "All"
+                                    } else {
+                                        userSearchInitialQuery = ""
+                                        showNewChatDialog = true
+                                    }
                                 }
                             )
                         }
@@ -578,8 +598,12 @@ fun ChatsListScreen(
                                 viewModel = viewModel,
                                 partner = partner,
                                 onTogglePin = {
-                                    val pinned = viewModel.togglePinChat(partner.userId)
-                                    Toast.makeText(context, if (pinned) "Chat pinned" else "Chat unpinned", Toast.LENGTH_SHORT).show()
+                                    val msg = when (viewModel.togglePinChatOutcome(partner.userId)) {
+                                        com.example.data.PinChatOutcome.PINNED -> "Chat pinned"
+                                        com.example.data.PinChatOutcome.UNPINNED -> "Chat unpinned"
+                                        com.example.data.PinChatOutcome.LIMIT_REACHED -> "Pin limit reached (max 3). Unpin a chat first."
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 },
                                 onMarkRead = {
                                     viewModel.markChatRead(partner.userId)
@@ -605,9 +629,12 @@ fun ChatsListScreen(
             }
         }
 
-        // Single Clean Floating Action Button
+        // Clean Floating Action Button -> Opens Direct User Search Sheet
         FloatingActionButton(
-            onClick = { showNewChatDialog = true },
+            onClick = {
+                userSearchInitialQuery = ""
+                showNewChatDialog = true
+            },
             shape = RoundedCornerShape(16.dp),
             containerColor = LenoPrimary,
             contentColor = Color.White,
@@ -617,168 +644,245 @@ fun ChatsListScreen(
                 .size(56.dp)
                 .testTag("new_chat_fab")
         ) {
-            Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "New Chat", tint = Color.White)
+            Icon(Icons.Default.Search, contentDescription = "Search users to chat", tint = Color.White)
         }
     }
 
     if (showNewChatDialog) {
-        var pickerQuery by remember { mutableStateOf("") }
+        var pickerQuery by remember(userSearchInitialQuery) { mutableStateOf(userSearchInitialQuery) }
+        var isSearchingRemote by remember { mutableStateOf(false) }
         val searchResults by viewModel.repository.searchUsers(pickerQuery, myId).collectAsState(initial = emptyList())
-        val allKnownUsers = (contactsList + chatPartnersList + allUsersList)
-            .distinctBy { it.userId }
-            .filter { it.userId != myId && it.userId.isNotBlank() }
-        val displayUsers = if (pickerQuery.isBlank()) allKnownUsers else searchResults
+        val currentUsernameLower = currentUser?.username?.trim()?.lowercase().orEmpty()
+        val currentLenoUpper = currentUser?.linoId?.trim()?.uppercase().orEmpty()
+        val allKnownUsers = remember(chatPartnersList, allUsersList, myId, currentUsernameLower, currentLenoUpper) {
+            viewModel.repository.deduplicateCanonicalUsersList(allUsersList + chatPartnersList)
+                .filter { u ->
+                    u.userId.isNotBlank() &&
+                        u.userId != myId &&
+                        (currentUsernameLower.isBlank() || u.username.trim().lowercase() != currentUsernameLower) &&
+                        (currentLenoUpper.isBlank() || u.linoId.trim().uppercase() != currentLenoUpper)
+                }
+        }
+        val displayUsers = remember(pickerQuery, allKnownUsers, searchResults, myId, currentUsernameLower, currentLenoUpper) {
+            val base = if (pickerQuery.isBlank()) allKnownUsers else searchResults
+            viewModel.repository.deduplicateCanonicalUsersList(base)
+                .filter { u ->
+                    u.userId.isNotBlank() &&
+                        u.userId != myId &&
+                        (currentUsernameLower.isBlank() || u.username.trim().lowercase() != currentUsernameLower) &&
+                        (currentLenoUpper.isBlank() || u.linoId.trim().uppercase() != currentLenoUpper)
+                }
+        }
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-        AlertDialog(
+        androidx.compose.runtime.LaunchedEffect(showNewChatDialog) {
+            if (showNewChatDialog && viewModel.repository.isCloudAuthenticated()) {
+                isSearchingRemote = true
+                try {
+                    viewModel.repository.syncAllRemoteUsersIntoRoom()
+                } catch (_: Exception) {
+                } finally {
+                    isSearchingRemote = false
+                }
+            }
+        }
+
+        androidx.compose.runtime.LaunchedEffect(pickerQuery) {
+            val q = pickerQuery.trim()
+            if (q.length >= 2) {
+                isSearchingRemote = true
+                kotlinx.coroutines.delay(250)
+                try {
+                    viewModel.repository.searchUserByLinoOrUsername(q)
+                } catch (_: Exception) {
+                } finally {
+                    isSearchingRemote = false
+                }
+            } else {
+                isSearchingRemote = false
+            }
+        }
+
+        ModalBottomSheet(
             onDismissRequest = { showNewChatDialog = false },
-            title = { Text("Start New Chat", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Search People on Leno",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Find anyone by Leno ID, @username, or name",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = { showNewChatDialog = false },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Close")
+                    }
+                }
+
+                OutlinedTextField(
+                    value = pickerQuery,
+                    onValueChange = { pickerQuery = it },
+                    placeholder = { Text("Enter Leno ID (e.g. LEN-...), @username, or name...") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = LenoPrimary) },
+                    trailingIcon = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (isSearchingRemote) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .padding(end = 4.dp),
+                                    strokeWidth = 2.dp,
+                                    color = LenoPrimary
+                                )
+                            }
+                            if (pickerQuery.isNotEmpty()) {
+                                IconButton(onClick = { pickerQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(50),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        focusedBorderColor = LenoPrimary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(380.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .testTag("chats_user_search_input")
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(380.dp)
                 ) {
-                    // Leno style "New Contact" entry at the top
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                showNewChatDialog = false
-                                showAddContactDialog = true
-                            }
-                            .testTag("dialog_add_new_contact_option"),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Icons.Default.PersonAdd,
-                                    contentDescription = "New Contact",
-                                    tint = MaterialTheme.colorScheme.onPrimary
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "New Contact",
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Text(
-                                    text = "Find someone by Leno ID, username or name",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                                )
-                            }
-                            Icon(
-                                Icons.Default.Add,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = pickerQuery,
-                        onValueChange = { pickerQuery = it },
-                        placeholder = { Text("Search by Leno ID, username or name...") },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
                     if (displayUsers.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = if (pickerQuery.isBlank()) "No contacts yet. Search above to find users." else "No users found matching \"$pickerQuery\"",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                            )
-                        }
+                        LenoEmptyState(
+                            icon = Icons.Default.Search,
+                            title = if (pickerQuery.isBlank()) "Search by Leno ID or name" else if (isSearchingRemote) "Searching Leno..." else "No matching user found",
+                            subtitle = if (pickerQuery.isBlank()) {
+                                "Type someone's Leno ID (e.g. LEN-50638964), @username, or name above to message them or view their profile."
+                            } else {
+                                "Check the exact Leno ID, @username, or name for \"$pickerQuery\"."
+                            }
+                        )
                     } else {
                         LazyColumn(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.fillMaxSize()
                         ) {
                             items(displayUsers, key = { it.userId }) { u ->
-                                Card(
+                                val isOfficial = u.isOfficial || u.userId == LenoRepository.OFFICIAL_LENO_ID
+                                Surface(
+                                    onClick = {
+                                        showNewChatDialog = false
+                                        onOpenProfile(u.userId)
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable {
-                                            showNewChatDialog = false
-                                            viewModel.markChatRead(u.userId)
-                                            onOpenChat(u.userId)
-                                        },
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                                        .testTag("user_search_result_${u.username}")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(10.dp),
+                                        modifier = Modifier.padding(12.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Box(
-                                            modifier = Modifier.clickable {
-                                                showNewChatDialog = false
-                                                onOpenProfile(u.userId)
-                                            }
-                                        ) {
-                                            LenoAvatar(
-                                                avatarUrl = u.avatarUrl,
-                                                isOfficial = u.isOfficial || u.userId == LenoRepository.OFFICIAL_LENO_ID,
-                                                size = 40.dp,
-                                                contentDescription = u.displayName,
-                                                username = u.username
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(10.dp))
+                                        LenoAvatar(
+                                            avatarUrl = u.avatarUrl,
+                                            isOfficial = isOfficial,
+                                            size = 44.dp,
+                                            contentDescription = u.displayName,
+                                            userId = u.userId,
+                                            username = u.username
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(u.displayName, fontWeight = FontWeight.Bold)
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    text = u.displayName.ifBlank { u.username },
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                if (u.hasVerifiedBadge || isOfficial) {
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    OfficialVerifiedBadge(
+                                                        size = 14.dp,
+                                                        isGold = isOfficial || u.hasGoldBadge
+                                                    )
+                                                }
+                                            }
                                             Text(
                                                 text = if (u.linoId.isNotBlank()) "@${u.username} • ${u.linoId}" else "@${u.username}",
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "Select", tint = MaterialTheme.colorScheme.primary)
+                                        IconButton(
+                                            onClick = {
+                                                showNewChatDialog = false
+                                                viewModel.markChatRead(u.userId)
+                                                onOpenChat(u.userId)
+                                            },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("user_search_chat_${u.username}")
+                                        ) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = LenoPrimary.copy(alpha = 0.14f),
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        Icons.AutoMirrored.Filled.Chat,
+                                                        contentDescription = "Message ${u.displayName}",
+                                                        tint = LenoPrimary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showNewChatDialog = false }) {
-                    Text("Cancel", color = MaterialTheme.colorScheme.onSurface)
-                }
             }
-        )
-    }
-
-    if (showAddContactDialog) {
-        AddContactDialog(
-            viewModel = viewModel,
-            onDismiss = { showAddContactDialog = false },
-            onContactAdded = { newUserId ->
-                showAddContactDialog = false
-                onOpenChat(newUserId)
-            }
-        )
+        }
     }
 }
 
@@ -806,25 +910,35 @@ fun ChatItemRow(
     val isPinned = remember(pinnedChatIds, partner.userId) {
         pinnedChatIds.contains(partner.userId)
     }
+    val mutedChatIds by viewModel.mutedChatIds.collectAsState()
+    val isMuted = remember(mutedChatIds, partner.userId) {
+        mutedChatIds.contains(partner.userId)
+    }
 
     var showContextMenu by remember { mutableStateOf(false) }
+    var showClearConfirm by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val timeFormatted = remember(lastMessage?.timestamp) {
         if (lastMessage == null) ""
-        else {
-            val sdf = SimpleDateFormat("h:mm a", Locale.getDefault())
-            sdf.format(Date(lastMessage!!.timestamp))
-        }
+        else TimeUtils.formatConversationTime(lastMessage!!.timestamp)
     }
 
+    val isDarkRow = LocalLenoDarkTheme.current
     val isOfficialChannel = partner.userId == LenoRepository.OFFICIAL_LENO_ID
-    val isVerifiedPartner = isOfficialChannel || partner.hasVerifiedBadge || partner.isOfficial
+    val isVerifiedPartner = isOfficialChannel || partner.hasVerifiedBadge
+    val isGoldPartner = isOfficialChannel || partner.hasGoldBadge
     val isVoiceMessage = !lastMessage?.audioUrl.isNullOrBlank() ||
         lastMessage?.text?.contains("Voice Note", ignoreCase = true) == true
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                if (isPinned) LenoPrimary.copy(alpha = if (isDarkRow) 0.11f else 0.055f)
+                else Color.Transparent
+            )
             .combinedClickable(
                 onClick = {
                     viewModel.markChatRead(partner.userId)
@@ -834,34 +948,25 @@ fun ChatItemRow(
                     showContextMenu = true
                 }
             )
-            .padding(horizontal = 4.dp, vertical = 10.dp)
+            .padding(horizontal = 6.dp, vertical = 10.dp)
             .testTag("chat_row_${partner.username}")
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Avatar with Online indicator - clicking opens profile
+            // Avatar - clicking opens profile
             Box(
                 modifier = Modifier.clickable { onOpenProfile(partner.userId) }
             ) {
                 LenoAvatar(
                     avatarUrl = partner.avatarUrl,
-                    isOfficial = isVerifiedPartner,
+                    isOfficial = isOfficialChannel,
                     size = 52.dp,
                     contentDescription = partner.displayName,
+                    userId = partner.userId,
                     username = partner.username
                 )
-                if (partner.isOnline && !partner.isOfficial && !isOfficialChannel) {
-                    Box(
-                        modifier = Modifier
-                            .size(14.dp)
-                            .clip(CircleShape)
-                            .background(OnlineGreen)
-                            .border(2.dp, MaterialTheme.colorScheme.background, CircleShape)
-                            .align(Alignment.BottomEnd)
-                    )
-                }
             }
 
             Spacer(modifier = Modifier.width(14.dp))
@@ -886,10 +991,20 @@ fun ChatItemRow(
                         )
                         if (isVerifiedPartner) {
                             Spacer(modifier = Modifier.width(4.dp))
-                            OfficialVerifiedBadge(size = 16.dp)
+                            OfficialVerifiedBadge(size = 16.dp, isGold = isGoldPartner)
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (isMuted) {
+                            Icon(
+                                imageVector = Icons.Default.NotificationsOff,
+                                contentDescription = "Muted chat",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .padding(end = 3.dp)
+                            )
+                        }
                         if (isPinned) {
                             Icon(
                                 imageVector = Icons.Default.PushPin,
@@ -1046,9 +1161,10 @@ fun ChatItemRow(
                 ) {
                     LenoAvatar(
                         avatarUrl = partner.avatarUrl,
-                        isOfficial = partner.hasVerifiedBadge || partner.isOfficial || partner.userId == LenoRepository.OFFICIAL_LENO_ID,
+                        isOfficial = partner.isOfficial || partner.userId == LenoRepository.OFFICIAL_LENO_ID,
                         size = 40.dp,
                         contentDescription = partner.displayName,
+                        userId = partner.userId,
                         username = partner.username
                     )
                     Spacer(modifier = Modifier.width(12.dp))
@@ -1095,11 +1211,44 @@ fun ChatItemRow(
                         .defaultMinSize(minHeight = 48.dp)
                         .clickable {
                             showContextMenu = false
-                            val pinned = viewModel.togglePinChat(partner.userId)
-                            val msg = if (pinned) "Chat pinned to top" else "Chat unpinned"
+                            val msg = when (viewModel.togglePinChatOutcome(partner.userId)) {
+                                com.example.data.PinChatOutcome.PINNED -> "Chat pinned to top"
+                                com.example.data.PinChatOutcome.UNPINNED -> "Chat unpinned"
+                                com.example.data.PinChatOutcome.LIMIT_REACHED -> "Pin limit reached (max 3). Unpin a chat first."
+                            }
                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         }
                         .testTag("ctx_pin_${partner.userId}")
+                )
+
+                ListItem(
+                    headlineContent = {
+                        Text(
+                            text = if (isMuted) "Unmute Notifications" else "Mute Notifications",
+                            fontWeight = FontWeight.Medium
+                        )
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = if (isMuted) Icons.Default.Notifications else Icons.Default.NotificationsOff,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clickable {
+                            showContextMenu = false
+                            val mutedNow = viewModel.toggleMuteChat(partner.userId)
+                            Toast.makeText(
+                                context,
+                                if (mutedNow) "Chat notifications muted" else "Chat notifications unmuted",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        .testTag("ctx_mute_${partner.userId}")
                 )
 
                 ListItem(
@@ -1152,8 +1301,117 @@ fun ChatItemRow(
                         }
                         .testTag("ctx_profile_${partner.userId}")
                 )
+
+                if (!isOfficialChannel) {
+                    ListItem(
+                        headlineContent = {
+                            Text(
+                                text = "Clear Chat History",
+                                fontWeight = FontWeight.Medium
+                            )
+                        },
+                        leadingContent = {
+                            Icon(
+                                imageVector = Icons.Default.DeleteSweep,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clickable {
+                                showContextMenu = false
+                                showClearConfirm = true
+                            }
+                            .testTag("ctx_clear_${partner.userId}")
+                    )
+
+                    ListItem(
+                        headlineContent = {
+                            Text(
+                                text = "Delete Conversation",
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        },
+                        leadingContent = {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clickable {
+                                showContextMenu = false
+                                showDeleteConfirm = true
+                            }
+                            .testTag("ctx_delete_${partner.userId}")
+                    )
+                }
             }
         }
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("Clear Chat History?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("This clears all messages with ${partner.displayName} from your view.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearConfirm = false
+                        viewModel.clearChatHistory(partner.userId) { _, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Clear")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete Conversation?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("This clears your history and removes ${partner.displayName} from your Chats list. You can message them again via Search.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        viewModel.deleteConversation(partner.userId) { _, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

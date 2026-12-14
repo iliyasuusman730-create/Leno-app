@@ -5,7 +5,6 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import com.example.data.entity.BlockReportEntity
-import com.example.data.entity.CallEntity
 import com.example.data.entity.ClassEntity
 import com.example.data.entity.ClassQuestionEntity
 import com.example.data.entity.EnrollmentEntity
@@ -19,10 +18,12 @@ import com.example.data.entity.UserSettingsEntity
 import com.example.data.model.TeacherApplicationItem
 import com.example.data.model.SupportChatItem
 import com.example.data.model.SupportMessageItem
+import com.example.data.service.CommunityService
+import com.example.data.service.SchoolService
 import com.example.data.service.SupportChatService
 import com.example.data.repository.MessageRepository
-import com.example.data.service.FriendService
 import com.example.data.service.RemoteAccountService
+import com.example.util.GoogleAuthHelper
 import com.example.util.AccountBackupStore
 import com.example.util.AuthSecurity
 import com.example.util.LessonProgressManager
@@ -56,6 +57,12 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
+enum class PinChatOutcome {
+    PINNED,
+    UNPINNED,
+    LIMIT_REACHED
+}
+
 class LenoRepository(
     private val database: AppDatabase,
     private val context: Context? = null,
@@ -67,7 +74,6 @@ class LenoRepository(
     private val blockReportDao = database.blockReportDao()
     private val settingsDao = database.userSettingsDao()
     private val notificationDao = database.notificationDao()
-    private val callDao = database.callDao()
     private val classDao = database.classDao()
     private val enrollmentDao = database.enrollmentDao()
     private val teacherRoleDao = database.teacherRoleDao()
@@ -78,14 +84,18 @@ class LenoRepository(
     val messageRepository = MessageRepository()
     val accountBackupStore = context?.let { AccountBackupStore(it) }
     val messageBackupStore = context?.let { com.example.util.MessageBackupStore(it) }
-    private val friendService = FriendService()
     val supportChatService: SupportChatService = SupportChatService()
+    val communityService: CommunityService = CommunityService(remoteAccountService)
+    val schoolService: SchoolService = SchoolService(remoteAccountService)
     private val syncChatsMutex = Mutex()
     private val repositoryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val deviceAccountsVersion = MutableStateFlow(0)
 
     @Volatile
     var isAuthTransitionInProgress: Boolean = false
+
+    @Volatile
+    private var activeSessionUserIdFallback: String? = sessionManager?.getActiveUserId()
 
     val activeChatPartnerIdFlow = MutableStateFlow<String?>(null)
     var activeChatPartnerIdSupplier: (() -> String?)? = null
@@ -102,8 +112,148 @@ class LenoRepository(
 
     fun getCachedUnreadCount(otherUserId: String): Int = unreadCountCache[otherUserId] ?: 0
 
+    @Volatile
+    var lastGoogleSignInCreatedNewAccount: Boolean = false
+
+    private fun isCanonicalAccountId(userId: String): Boolean =
+        userId.isNotBlank() &&
+            userId != "usr_officialjaiby_2026" &&
+            !userId.startsWith("usr_") &&
+            !userId.startsWith("user_len_") &&
+            !userId.startsWith("LEN-", ignoreCase = true)
+
+    private fun pickCanonicalUser(candidates: List<UserEntity>): UserEntity {
+        val sorted = candidates.sortedWith(
+            compareByDescending<UserEntity> { it.isCurrentUser }
+                .thenByDescending { isCanonicalAccountId(it.userId) }
+                .thenByDescending { it.googleEmail.isNotBlank() }
+                .thenByDescending { it.isOwner || it.isAdmin || it.isApprovedTeacher }
+                .thenByDescending { it.updatedAt }
+                .thenByDescending { it.lastSeen }
+        )
+        var merged = sorted.first()
+        for (other in sorted.drop(1)) {
+            if (merged.googleEmail.isBlank() && other.googleEmail.isNotBlank()) {
+                merged = merged.copy(googleEmail = other.googleEmail.trim().lowercase())
+            }
+            if (merged.recoveryEmail.isBlank() && other.recoveryEmail.isNotBlank()) {
+                merged = merged.copy(recoveryEmail = other.recoveryEmail.trim().lowercase())
+            }
+            if (merged.passwordHash.isBlank() && other.passwordHash.isNotBlank()) {
+                merged = merged.copy(passwordHash = other.passwordHash, passwordSalt = other.passwordSalt)
+            }
+            if (merged.recoveryCode.isBlank() && other.recoveryCode.isNotBlank()) {
+                merged = merged.copy(recoveryCode = other.recoveryCode)
+            }
+            if (merged.stateLocation.isBlank() && other.stateLocation.isNotBlank()) {
+                merged = merged.copy(stateLocation = other.stateLocation)
+            }
+            if (merged.studyTrack.isBlank() && other.studyTrack.isNotBlank()) {
+                merged = merged.copy(studyTrack = other.studyTrack)
+            }
+        }
+        return merged
+    }
+
+    internal fun deduplicateCanonicalUsersList(users: List<UserEntity>): List<UserEntity> {
+        val merged = mutableListOf<UserEntity>()
+        for (u in users) {
+            if (u.userId.isBlank()) continue
+            val normUser = u.username.trim().lowercase()
+            val normLeno = u.linoId.trim().uppercase()
+            val normGoogle = u.googleEmail.trim().lowercase()
+            val matchIdx = merged.indexOfFirst { existing ->
+                existing.userId == u.userId ||
+                    (normGoogle.isNotBlank() && normGoogle.contains("@") && existing.googleEmail.trim().lowercase() == normGoogle) ||
+                    (normLeno.isNotBlank() && existing.linoId.trim().uppercase() == normLeno) ||
+                    (normUser.isNotBlank() && existing.username.trim().lowercase() == normUser)
+            }
+            if (matchIdx >= 0) {
+                merged[matchIdx] = pickCanonicalUser(listOf(merged[matchIdx], u))
+            } else {
+                merged.add(u)
+            }
+        }
+        return merged
+    }
+
+    private suspend fun consolidateDuplicatesForCanonicalUser(canonical: UserEntity) {
+        if (canonical.userId.isBlank() || canonical.userId == OFFICIAL_LENO_ID) return
+        val normUser = canonical.username.trim().lowercase()
+        val normLeno = canonical.linoId.trim().uppercase()
+        val normGoogle = canonical.googleEmail.trim().lowercase()
+        val duplicates = userDao.getAllUsersSync().filter { other ->
+            other.userId != canonical.userId &&
+                other.userId != OFFICIAL_LENO_ID && (
+                    (normUser.isNotBlank() && other.username.trim().lowercase() == normUser) ||
+                        (normLeno.isNotBlank() && other.linoId.trim().uppercase() == normLeno) ||
+                        (normGoogle.isNotBlank() && normGoogle.contains("@") && other.googleEmail.trim().lowercase() == normGoogle) ||
+                        (canonical.isOwner && (other.userId == "usr_officialjaiby_2026" || other.username.equals("officialjaiby", ignoreCase = true)))
+                    )
+        }
+        if (duplicates.isEmpty()) return
+
+        var merged = canonical
+        for (dup in duplicates) {
+            if (dup.userId.isBlank() || dup.userId == canonical.userId) continue
+            if (merged.googleEmail.isBlank() && dup.googleEmail.isNotBlank()) {
+                merged = merged.copy(googleEmail = dup.googleEmail.trim().lowercase())
+            }
+            if (merged.recoveryEmail.isBlank() && dup.recoveryEmail.isNotBlank()) {
+                merged = merged.copy(recoveryEmail = dup.recoveryEmail.trim().lowercase())
+            }
+            if (merged.passwordHash.isBlank() && dup.passwordHash.isNotBlank()) {
+                merged = merged.copy(passwordHash = dup.passwordHash, passwordSalt = dup.passwordSalt)
+            }
+            if (merged.recoveryCode.isBlank() && dup.recoveryCode.isNotBlank()) {
+                merged = merged.copy(recoveryCode = dup.recoveryCode)
+            }
+            if (merged.stateLocation.isBlank() && dup.stateLocation.isNotBlank()) {
+                merged = merged.copy(stateLocation = dup.stateLocation)
+            }
+            if (merged.studyTrack.isBlank() && dup.studyTrack.isNotBlank()) {
+                merged = merged.copy(studyTrack = dup.studyTrack)
+            }
+            if ((merged.email.isBlank() || merged.email.endsWith("@leno.chat", ignoreCase = true)) &&
+                dup.email.isNotBlank() && !dup.email.endsWith("@leno.chat", ignoreCase = true)
+            ) {
+                merged = merged.copy(email = dup.email.trim().lowercase())
+            }
+            try {
+                messageDao.migrateSenderId(dup.userId, canonical.userId)
+                messageDao.migrateReceiverId(dup.userId, canonical.userId)
+                messageBackupStore?.migrateUserId(dup.userId, canonical.userId)
+                notificationDao.migrateUserId(dup.userId, canonical.userId)
+                enrollmentDao.migrateStudentUserId(dup.userId, canonical.userId)
+            } catch (_: Exception) {}
+            userDao.deleteUser(dup.userId)
+            accountBackupStore?.deleteAccount(dup.userId)
+            sessionManager?.removeDeviceAccountId(dup.userId)
+        }
+        if (merged != canonical) {
+            userDao.insertUser(merged)
+            if (merged.isCurrentUser) {
+                recordDeviceOwnedAccount(merged)
+            }
+        }
+    }
+
     private fun recordDeviceOwnedAccount(user: UserEntity) {
         if (user.userId.isBlank() || user.isOfficial || user.userId == OFFICIAL_LENO_ID) return
+        val normUser = user.username.trim().lowercase()
+        val normLeno = user.linoId.trim().uppercase()
+        val normGoogle = user.googleEmail.trim().lowercase()
+        accountBackupStore?.getAllAccounts()?.forEach { existing ->
+            val isSamePerson = existing.userId != user.userId && (
+                (normUser.isNotBlank() && existing.username.trim().lowercase() == normUser) ||
+                    (normLeno.isNotBlank() && existing.linoId.trim().uppercase() == normLeno) ||
+                    (normGoogle.isNotBlank() && normGoogle.contains("@") && existing.googleEmail.trim().lowercase() == normGoogle)
+                )
+            if (isSamePerson) {
+                accountBackupStore.deleteAccount(existing.userId)
+                sessionManager?.removeDeviceAccountId(existing.userId)
+            }
+        }
         sessionManager?.addDeviceAccountId(user.userId)
         accountBackupStore?.saveAccount(user.copy(isCurrentUser = false))
         deviceAccountsVersion.value = deviceAccountsVersion.value + 1
@@ -181,26 +331,141 @@ class LenoRepository(
     )
     val pinnedChatIds: StateFlow<Set<String>> = _pinnedChatIds.asStateFlow()
 
-    fun togglePinChat(partnerId: String): Boolean {
-        if (partnerId.isBlank()) return false
+    fun togglePinChatOutcome(partnerId: String): PinChatOutcome {
+        if (partnerId.isBlank()) return PinChatOutcome.UNPINNED
         val current = _pinnedChatIds.value.toMutableSet()
-        val willPin = if (current.contains(partnerId)) {
+        val outcome = if (current.contains(partnerId)) {
             current.remove(partnerId)
-            false
+            PinChatOutcome.UNPINNED
         } else {
             if (current.size >= 3) {
-                val first = current.first()
-                current.remove(first)
+                return PinChatOutcome.LIMIT_REACHED
             }
             current.add(partnerId)
-            true
+            PinChatOutcome.PINNED
         }
         _pinnedChatIds.value = current
         chatPrefs?.edit()?.putStringSet("pinned_chat_ids", current)?.apply()
-        return willPin
+        return outcome
     }
 
+    fun togglePinChat(partnerId: String): Boolean =
+        togglePinChatOutcome(partnerId) == PinChatOutcome.PINNED
+
     fun isChatPinned(partnerId: String): Boolean = _pinnedChatIds.value.contains(partnerId)
+
+    private val _mutedChatIds = MutableStateFlow<Set<String>>(
+        chatPrefs?.getStringSet("muted_chat_ids", emptySet())?.toSet() ?: emptySet()
+    )
+    val mutedChatIds: StateFlow<Set<String>> = _mutedChatIds.asStateFlow()
+
+    fun toggleMuteChat(partnerId: String): Boolean {
+        if (partnerId.isBlank()) return false
+        val current = _mutedChatIds.value.toMutableSet()
+        val willMute = if (current.contains(partnerId)) {
+            current.remove(partnerId)
+            false
+        } else {
+            current.add(partnerId)
+            true
+        }
+        _mutedChatIds.value = current
+        chatPrefs?.edit()?.putStringSet("muted_chat_ids", current)?.apply()
+        return willMute
+    }
+
+    fun isChatMuted(partnerId: String): Boolean = _mutedChatIds.value.contains(partnerId)
+
+    private val _savedPostIds = MutableStateFlow<Set<String>>(
+        chatPrefs?.getStringSet("saved_post_ids", emptySet())?.toSet() ?: emptySet()
+    )
+    val savedPostIds: StateFlow<Set<String>> = _savedPostIds.asStateFlow()
+
+    fun toggleSaveCommunityPost(postId: String): Boolean {
+        if (postId.isBlank()) return false
+        val current = _savedPostIds.value.toMutableSet()
+        val willSave = if (current.contains(postId)) {
+            current.remove(postId)
+            false
+        } else {
+            current.add(postId)
+            true
+        }
+        _savedPostIds.value = current
+        chatPrefs?.edit()?.putStringSet("saved_post_ids", current)?.apply()
+        return willSave
+    }
+
+    private val _savedLessonIds = MutableStateFlow<Set<String>>(
+        chatPrefs?.getStringSet("saved_lesson_ids", emptySet())?.toSet() ?: emptySet()
+    )
+    val savedLessonIds: StateFlow<Set<String>> = _savedLessonIds.asStateFlow()
+
+    fun toggleSaveLesson(lessonId: String): Boolean {
+        if (lessonId.isBlank()) return false
+        val current = _savedLessonIds.value.toMutableSet()
+        val willSave = if (current.contains(lessonId)) {
+            current.remove(lessonId)
+            false
+        } else {
+            current.add(lessonId)
+            true
+        }
+        _savedLessonIds.value = current
+        chatPrefs?.edit()?.putStringSet("saved_lesson_ids", current)?.apply()
+        return willSave
+    }
+
+    private fun clearedChatKey(myId: String, partnerKey: String): String =
+        "cleared_chat_${myId}_$partnerKey"
+
+    fun getClearedChatTimestamp(myAliases: Collection<String>, partnerAliases: Collection<String>): Long {
+        val prefs = chatPrefs ?: return 0L
+        var maxTs = 0L
+        for (u in myAliases) {
+            if (u.isBlank()) continue
+            for (p in partnerAliases) {
+                if (p.isBlank()) continue
+                val ts = prefs.getLong(clearedChatKey(u, p), 0L)
+                if (ts > maxTs) maxTs = ts
+            }
+        }
+        return maxTs
+    }
+
+    private fun recordClearedChatTimestamp(
+        myAliases: Collection<String>,
+        partnerAliases: Collection<String>,
+        timestamp: Long
+    ) {
+        val editor = chatPrefs?.edit() ?: return
+        for (u in myAliases) {
+            if (u.isBlank()) continue
+            for (p in partnerAliases) {
+                if (p.isBlank()) continue
+                editor.putLong(clearedChatKey(u, p), timestamp)
+            }
+        }
+        editor.apply()
+    }
+
+    private suspend fun filterMessagesNotCleared(myUserId: String, messages: List<MessageEntity>): List<MessageEntity> {
+        if (messages.isEmpty() || chatPrefs == null || myUserId.isBlank()) return messages
+        val myAliases = getUserAliasesSync(myUserId).toSet()
+        val cache = mutableMapOf<String, Long>()
+        return messages.filter { msg ->
+            val partnerId = if (msg.senderId in myAliases) msg.receiverId else msg.senderId
+            if (partnerId.isBlank() || partnerId == OFFICIAL_LENO_ID) {
+                true
+            } else {
+                val clearedAt = cache.getOrPut(partnerId) {
+                    val partnerAliases = getUserAliasesSync(partnerId)
+                    getClearedChatTimestamp(myAliases, partnerAliases)
+                }
+                msg.timestamp > clearedAt
+            }
+        }
+    }
 
     private val _starredMessageIds = MutableStateFlow<Set<String>>(
         chatPrefs?.getStringSet("starred_msg_ids", emptySet())?.toSet() ?: emptySet()
@@ -346,10 +611,13 @@ class LenoRepository(
                 accountBackupStore?.purgeDemoAccounts()
                 ensureOfficialLenoAccountCreated()
 
-                val currentLocalUser = userDao.getCurrentUserSync()
-                val savedUserId = sessionManager?.getActiveUserId()
+                val currentLocalUser = if (isAuthTransitionInProgress) null else userDao.getCurrentUserSync()
+                val savedUserId = if (isAuthTransitionInProgress) null else sessionManager?.getActiveUserId()
 
-                if (currentLocalUser != null) {
+                if (isAuthTransitionInProgress) {
+                    // Auth transition (login/logout/delete) is actively running; do not touch session state.
+                } else if (currentLocalUser != null) {
+                    activeSessionUserIdFallback = currentLocalUser.userId
                     sessionManager?.saveActiveUserId(currentLocalUser.userId)
                     recordDeviceOwnedAccount(currentLocalUser)
                     syncRemoteContactsIntoRoom(currentLocalUser.userId)
@@ -359,9 +627,10 @@ class LenoRepository(
                         ?: accountBackupStore?.findAccount(savedUserId)
                         ?: remoteAccountService.findRemoteUserById(savedUserId)
 
-                    if (existing != null && sessionManager?.getActiveUserId() == savedUserId) {
+                    if (existing != null && !isAuthTransitionInProgress && sessionManager?.getActiveUserId() == savedUserId) {
                         val restored = existing.copy(userId = savedUserId, isCurrentUser = true, isOnline = true)
                         userDao.switchActiveUserAtomic(restored)
+                        activeSessionUserIdFallback = savedUserId
                         recordDeviceOwnedAccount(restored)
                         syncRemoteContactsIntoRoom(savedUserId)
                         syncAllUserChatsAndMessages(savedUserId)
@@ -369,37 +638,51 @@ class LenoRepository(
                 } else {
                     val authEmail = sessionManager?.getAuthEmail()
                     val authPass = sessionManager?.getAuthPass()
-                    if (!authEmail.isNullOrBlank() && !authPass.isNullOrBlank()) {
-                        var fbUser: com.google.firebase.auth.FirebaseUser? = remoteAccountService.getCurrentAuthUser()
-                        if (fbUser == null || !fbUser.email.equals(authEmail, ignoreCase = true)) {
-                            try {
-                                val authRes = remoteAccountService.signInWithFirebaseAuth(authEmail, authPass)
-                                if (authRes.isSuccess) {
-                                    fbUser = remoteAccountService.getCurrentAuthUser()
-                                } else {
-                                    sessionManager?.clearAuthCredentials()
-                                }
-                            } catch (e: Exception) {
-                                Log.w("LenoRepository", "Auto re-auth notice: ${e.message}")
+                    var fbUser: com.google.firebase.auth.FirebaseUser? = remoteAccountService.getCurrentAuthUser()
+                    if ((fbUser == null || (!authEmail.isNullOrBlank() && !GoogleAuthHelper.resolveFirebaseUserEmail(fbUser).equals(authEmail, ignoreCase = true))) &&
+                        !authEmail.isNullOrBlank() && !authPass.isNullOrBlank()
+                    ) {
+                        try {
+                            val authRes = remoteAccountService.signInWithFirebaseAuth(authEmail, authPass)
+                            if (authRes.isSuccess) {
+                                fbUser = remoteAccountService.getCurrentAuthUser()
+                            } else {
                                 sessionManager?.clearAuthCredentials()
                             }
+                        } catch (e: Exception) {
+                            Log.w("LenoRepository", "Auto re-auth notice: ${e.message}")
+                            sessionManager?.clearAuthCredentials()
                         }
+                    }
 
-                        if (fbUser != null && sessionManager?.getAuthEmail() == authEmail) {
-                            val existing = remoteAccountService.findRemoteUserById(fbUser.uid)
-                                ?: (if (!fbUser.email.isNullOrBlank()) remoteAccountService.findRemoteUser(fbUser.email!!) else null)
-                                ?: userDao.getUserByIdSync(fbUser.uid)
-                                ?: accountBackupStore?.findAccount(fbUser.uid)
+                    if (fbUser != null && sessionManager?.getActiveUserId().isNullOrBlank()) {
+                        val fbEmail = GoogleAuthHelper.resolveFirebaseUserEmail(fbUser)
+                        val existing = userDao.getUserByIdSync(fbUser.uid)
+                            ?: accountBackupStore?.findAccount(fbUser.uid)
+                            ?: remoteAccountService.findRemoteUserById(fbUser.uid)
+                            ?: (if (!fbEmail.isNullOrBlank()) {
+                                userDao.getUserByGoogleEmailSync(fbEmail)
+                                    ?: accountBackupStore?.findAccount(fbEmail)
+                                    ?: remoteAccountService.findRemoteUser(fbEmail)
+                            } else null)
 
-                            if (existing != null && sessionManager?.getAuthEmail() == authEmail) {
-                                val restored = existing.copy(userId = fbUser.uid, isCurrentUser = true, isOnline = true)
-                                userDao.switchActiveUserAtomic(restored)
-                                sessionManager?.saveActiveUserId(fbUser.uid)
-                                recordDeviceOwnedAccount(restored)
-                                remoteAccountService.saveUserToRemote(restored.copy(lastSeen = System.currentTimeMillis()))
-                                syncRemoteContactsIntoRoom(fbUser.uid)
-                                syncAllUserChatsAndMessages(fbUser.uid)
+                        if (existing != null) {
+                            val resolvedEmail = existing.googleEmail.ifBlank { fbEmail.orEmpty() }
+                            val restored = existing.copy(
+                                userId = fbUser.uid,
+                                googleEmail = resolvedEmail,
+                                isCurrentUser = true,
+                                isOnline = true
+                            )
+                            userDao.switchActiveUserAtomic(restored)
+                            sessionManager?.saveActiveUserId(fbUser.uid)
+                            if (resolvedEmail.isNotBlank()) {
+                                sessionManager?.saveAuthCredentials(resolvedEmail, "")
                             }
+                            recordDeviceOwnedAccount(restored)
+                            remoteAccountService.saveUserToRemote(restored.copy(lastSeen = System.currentTimeMillis()))
+                            syncRemoteContactsIntoRoom(fbUser.uid)
+                            syncAllUserChatsAndMessages(fbUser.uid)
                         }
                     }
                 }
@@ -410,7 +693,9 @@ class LenoRepository(
     }
 
     fun isSessionActive(): Boolean {
-        return !sessionManager?.getActiveUserId().isNullOrBlank()
+        return !sessionManager?.getActiveUserId().isNullOrBlank() ||
+            !activeSessionUserIdFallback.isNullOrBlank() ||
+            (!isAuthTransitionInProgress && remoteAccountService.getCurrentAuthUser() != null)
     }
 
     /**
@@ -443,6 +728,7 @@ class LenoRepository(
 
         // 1. Keep existing logged-in session safe! Never wipe active user!
         if (currentLocal != null) {
+            activeSessionUserIdFallback = currentLocal.userId
             sessionManager?.saveActiveUserId(currentLocal.userId)
             recordDeviceOwnedAccount(currentLocal)
             return
@@ -468,36 +754,48 @@ class LenoRepository(
         // 3. Fallback to Firebase Auth user ONLY when there is an active auth session and no transition in flight
         val fbUser = remoteAccountService.getCurrentAuthUser()
         if (fbUser != null && !isAuthTransitionInProgress) {
+            val fbEmail = GoogleAuthHelper.resolveFirebaseUserEmail(fbUser)
             val remoteUser = remoteAccountService.findRemoteUserById(fbUser.uid)
-                ?: (if (!fbUser.email.isNullOrBlank()) remoteAccountService.findRemoteUser(fbUser.email!!) else null)
+                ?: (if (!fbEmail.isNullOrBlank()) remoteAccountService.findRemoteUser(fbEmail) else null)
             if (remoteUser != null && !isAuthTransitionInProgress) {
-                val restored = remoteUser.copy(isCurrentUser = true, isOnline = true)
+                val restored = remoteUser.copy(
+                    googleEmail = remoteUser.googleEmail.ifBlank { fbEmail.orEmpty() },
+                    isCurrentUser = true,
+                    isOnline = true
+                )
                 userDao.switchActiveUserAtomic(restored)
                 sessionManager?.saveActiveUserId(restored.userId)
                 recordDeviceOwnedAccount(restored)
-                syncRemoteContactsIntoRoom(restored.userId)
                 syncAllUserChatsAndMessages(restored.userId)
                 return
             } else {
                 val cached = userDao.getUserByIdSync(fbUser.uid)
+                    ?: (if (!fbEmail.isNullOrBlank()) userDao.getUserByGoogleEmailSync(fbEmail) else null)
                 if (cached != null && !isAuthTransitionInProgress) {
-                    val restored = cached.copy(isCurrentUser = true, isOnline = true)
+                    val restored = cached.copy(
+                        googleEmail = cached.googleEmail.ifBlank { fbEmail.orEmpty() },
+                        isCurrentUser = true,
+                        isOnline = true
+                    )
                     userDao.switchActiveUserAtomic(restored)
                     sessionManager?.saveActiveUserId(restored.userId)
                     recordDeviceOwnedAccount(restored)
-                    syncRemoteContactsIntoRoom(restored.userId)
                     syncAllUserChatsAndMessages(restored.userId)
                     return
                 }
             }
 
-            val backupUser = if (!fbUser.email.isNullOrBlank()) accountBackupStore?.findAccount(fbUser.email!!) else null
+            val backupUser = accountBackupStore?.findAccount(fbUser.uid)
+                ?: (if (!fbEmail.isNullOrBlank()) accountBackupStore?.findAccount(fbEmail) else null)
             if (backupUser != null && !isAuthTransitionInProgress) {
-                val restored = backupUser.copy(isCurrentUser = true, isOnline = true)
+                val restored = backupUser.copy(
+                    googleEmail = backupUser.googleEmail.ifBlank { fbEmail.orEmpty() },
+                    isCurrentUser = true,
+                    isOnline = true
+                )
                 userDao.switchActiveUserAtomic(restored)
                 sessionManager?.saveActiveUserId(restored.userId)
                 recordDeviceOwnedAccount(restored)
-                syncRemoteContactsIntoRoom(restored.userId)
                 syncAllUserChatsAndMessages(restored.userId)
                 return
             }
@@ -550,17 +848,22 @@ class LenoRepository(
                         listOf(otherUserId) + partnerAliases
                     ).associateBy { it.messageId }
 
-                    val adjustedMessages = remoteMessages.map { msg ->
-                        val local = existingLocalMessages[msg.messageId]
-                        val isAlreadyReadLocally = local != null && (local.status.equals("READ", ignoreCase = true) || local.read || local.isRead)
-                        if (isChatActive || isAlreadyReadLocally) {
-                            msg.copy(status = "READ", read = true)
-                        } else {
-                            msg
+                    val adjustedMessages = filterMessagesNotCleared(
+                        current.userId,
+                        remoteMessages.map { msg ->
+                            val local = existingLocalMessages[msg.messageId]
+                            val isAlreadyReadLocally = local != null && (local.status.equals("READ", ignoreCase = true) || local.read || local.isRead)
+                            if (isChatActive || isAlreadyReadLocally) {
+                                msg.copy(status = "READ", read = true)
+                            } else {
+                                msg
+                            }
                         }
-                    }
+                    )
 
-                    insertMessagesMonotonic(adjustedMessages, forceRead = isChatActive)
+                    if (adjustedMessages.isNotEmpty()) {
+                        insertMessagesMonotonic(adjustedMessages, forceRead = isChatActive)
+                    }
                     remoteMessages.forEach { msg ->
                         if (msg.receiverId == current.userId && (msg.status == "SENT" || msg.status == "DELIVERED")) {
                             val local = existingLocalMessages[msg.messageId]
@@ -591,18 +894,20 @@ class LenoRepository(
             if (remoteUsers.isNotEmpty()) {
                 val currentUid = sessionManager?.getActiveUserId().orEmpty()
                 val validRemote = remoteUsers.filter { u ->
+                    val normUname = u.username.trim().lowercase()
                     u.userId != currentUid &&
                     !u.userId.endsWith("_teacher") &&
                     u.userId != "user_len_50638964" &&
                     u.userId != "test_dummy_user_to_purge" &&
-                    u.username !in setOf("bello_maths", "ibrahim_quran", "fatima_english", "usman_skills", "jibril")
+                    normUname !in setOf("bello_maths", "ibrahim_quran", "fatima_english", "usman_skills")
                 }
                 val nonCurrent = validRemote.map { it.copy(isCurrentUser = false) }
                 userDao.upsertRemoteUsersSafely(nonCurrent, currentUid.ifBlank { null })
+                userDao.getCurrentUserSync()?.let { consolidateDuplicatesForCanonicalUser(it) }
                 val ownedIds = sessionManager?.getDeviceAccountIds().orEmpty()
                 if (ownedIds.isNotEmpty()) {
                     accountBackupStore?.getAllAccounts()?.forEach { acc ->
-                        if (acc.userId.isNotBlank() && acc.userId !in ownedIds) {
+                        if (acc.userId.isNotBlank() && acc.userId != currentUid && acc.userId !in ownedIds) {
                             accountBackupStore.deleteAccount(acc.userId)
                         }
                     }
@@ -658,7 +963,10 @@ class LenoRepository(
             syncAllRemoteUsersIntoRoom()
 
             // 4. Directly recover all sent and received messages stored across Firestore inboxes and sent folders
-            val recoveredRemoteMsgs = remoteAccountService.getUserSentAndReceivedMessagesFromRemote(myUserId, aliases)
+            val recoveredRemoteMsgs = filterMessagesNotCleared(
+                myUserId,
+                remoteAccountService.getUserSentAndReceivedMessagesFromRemote(myUserId, aliases)
+            )
             if (recoveredRemoteMsgs.isNotEmpty()) {
                 insertMessagesMonotonic(recoveredRemoteMsgs)
                 for (recMsg in recoveredRemoteMsgs) {
@@ -703,17 +1011,22 @@ class LenoRepository(
                         listOf(otherUserId) + partnerAliases
                     ).associateBy { it.messageId }
 
-                    val adjustedMessages = remoteMessages.map { msg ->
-                        val local = existingLocalMessages[msg.messageId]
-                        val isAlreadyReadLocally = local != null && (local.status.equals("READ", ignoreCase = true) || local.read || local.isRead)
-                        if (isChatActive || isAlreadyReadLocally) {
-                            msg.copy(status = "READ", read = true)
-                        } else {
-                            msg
+                    val adjustedMessages = filterMessagesNotCleared(
+                        myUserId,
+                        remoteMessages.map { msg ->
+                            val local = existingLocalMessages[msg.messageId]
+                            val isAlreadyReadLocally = local != null && (local.status.equals("READ", ignoreCase = true) || local.read || local.isRead)
+                            if (isChatActive || isAlreadyReadLocally) {
+                                msg.copy(status = "READ", read = true)
+                            } else {
+                                msg
+                            }
                         }
-                    }
+                    )
 
-                    insertMessagesMonotonic(adjustedMessages, forceRead = isChatActive)
+                    if (adjustedMessages.isNotEmpty()) {
+                        insertMessagesMonotonic(adjustedMessages, forceRead = isChatActive)
+                    }
                     remoteMessages.forEach { msg ->
                         if (msg.receiverId == myUserId && (msg.status == "SENT" || msg.status == "DELIVERED")) {
                             val local = existingLocalMessages[msg.messageId]
@@ -738,6 +1051,11 @@ class LenoRepository(
 
     suspend fun handleIncomingMessage(message: MessageEntity, isChatActiveWithSender: Boolean) {
         try {
+            val activeUid = getCurrentUserIdSync() ?: message.receiverId
+            if (filterMessagesNotCleared(activeUid, listOf(message)).isEmpty()) {
+                remoteAccountService.deleteInboxMessage(message.receiverId, message.messageId)
+                return
+            }
             var sender = userDao.getUserByIdSync(message.senderId)
             if (sender == null) {
                 sender = fetchAndSyncUserProfile(message.senderId)
@@ -805,6 +1123,83 @@ class LenoRepository(
         } catch (e: Exception) {
             Log.w("LenoRepository", "Error deleting local messages: ${e.message}")
         }
+    }
+
+    suspend fun clearChatHistory(partnerId: String): Result<Unit> {
+        val current = userDao.getCurrentUserSync()
+            ?: return Result.failure(Exception("No signed-in account found."))
+        if (partnerId.isBlank() || partnerId == OFFICIAL_LENO_ID) {
+            return Result.failure(Exception("Official Leno channel history cannot be cleared."))
+        }
+        return try {
+            val myAliases = (getUserAliasesSync(current.userId) + current.userId).filter { it.isNotBlank() }.distinct()
+            val partnerAliases = (getUserAliasesSync(partnerId) + partnerId).filter { it.isNotBlank() }.distinct()
+            val existingMsgs = messageDao.getMessagesBetweenUserAliasesSync(myAliases, partnerAliases)
+            val now = maxOf(System.currentTimeMillis(), existingMsgs.maxOfOrNull { it.timestamp } ?: 0L)
+            recordClearedChatTimestamp(myAliases, partnerAliases, now)
+            for (u1 in myAliases) {
+                for (u2 in partnerAliases) {
+                    messageDao.deleteConversation(u1, u2)
+                }
+            }
+            messageBackupStore?.deleteConversationMessages(myAliases.toSet(), partnerAliases.toSet())
+            unreadCountCache[partnerId] = 0
+
+            val chatId = remoteAccountService.getChatId(current.userId, partnerId)
+            val myAliasSet = myAliases.toSet()
+            existingMsgs.filter { it.senderId in myAliasSet }.forEach { ownMsg ->
+                try {
+                    remoteAccountService.deleteMessageFromRemote(chatId, ownMsg.messageId)
+                } catch (_: Exception) {}
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteConversation(partnerId: String): Result<Unit> {
+        val clearRes = clearChatHistory(partnerId)
+        if (clearRes.isFailure) return clearRes
+        return try {
+            val partnerAliases = (getUserAliasesSync(partnerId) + partnerId).filter { it.isNotBlank() }.distinct()
+            partnerAliases.forEach { alias ->
+                messageBackupStore?.removeChatPartnerProfile(alias)
+            }
+            if (_pinnedChatIds.value.contains(partnerId)) {
+                val updatedPins = _pinnedChatIds.value - partnerId
+                _pinnedChatIds.value = updatedPins
+                chatPrefs?.edit()?.putStringSet("pinned_chat_ids", updatedPins)?.apply()
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun getLastMessageTimestampsForUser(userId: String): Flow<Map<String, Long>> = flow {
+        if (userId.isBlank()) {
+            emit(emptyMap())
+            return@flow
+        }
+        val aliases = getUserAliasesSync(userId).toSet()
+        emitAll(messageDao.getAllMessagesForUser(userId).map { msgs ->
+            val combined = (msgs + messageBackupStore?.getMessagesForUser(userId, aliases.toList()).orEmpty())
+                .distinctBy { it.messageId }
+            val result = mutableMapOf<String, Long>()
+            for (msg in combined) {
+                val isMine = msg.senderId in aliases || msg.senderId == userId
+                val isToMe = msg.receiverId in aliases || msg.receiverId == userId
+                if (!isMine && !isToMe) continue
+                val partnerKey = if (isMine) msg.receiverId else msg.senderId
+                if (partnerKey.isBlank() || partnerKey in aliases || partnerKey == userId) continue
+                val prev = result[partnerKey] ?: 0L
+                if (msg.timestamp > prev) {
+                    result[partnerKey] = msg.timestamp
+                }
+            }
+            result
+        })
     }
 
     fun getUserById(userId: String): Flow<UserEntity?> = userDao.getUserById(userId)
@@ -890,22 +1285,38 @@ class LenoRepository(
                 it.email.contains(cleanQuery, ignoreCase = true)
             )
         }
+        val currentLocal = try { userDao.getCurrentUserSync() } catch (_: Exception) { null }
+        val activeUserId = currentUserId.ifBlank { currentLocal?.userId.orEmpty() }
+        val activeUsername = currentLocal?.username?.trim()?.lowercase().orEmpty()
+        val activeLenoId = currentLocal?.linoId?.trim()?.uppercase().orEmpty()
+
+        fun isSelf(u: UserEntity): Boolean =
+            (activeUserId.isNotBlank() && u.userId == activeUserId) ||
+                (activeUsername.isNotBlank() && u.username.trim().lowercase() == activeUsername) ||
+                (activeLenoId.isNotBlank() && u.linoId.trim().uppercase() == activeLenoId)
+
         val lowerQuery = cleanQuery.lowercase()
+        val hasJaibyAlready = (localRoom + backupMatches + partnerMatches).any {
+            it.username.equals("officialjaiby", ignoreCase = true) ||
+                it.linoId.equals("LEN-50638964", ignoreCase = true)
+        } || activeUsername == "officialjaiby" || activeLenoId == "LEN-50638964"
+
         val officialMatches = mutableListOf<UserEntity>()
-        if (lowerQuery.contains("officialjaiby") || "officialjaiby".contains(lowerQuery) || lowerQuery.contains("50638964")) {
+        if (!hasJaibyAlready && (lowerQuery.contains("officialjaiby") || "officialjaiby".contains(lowerQuery) || lowerQuery.contains("50638964"))) {
             val officialJaiby = UserEntity(
                 userId = "usr_officialjaiby_2026",
                 username = "officialjaiby",
-                displayName = "Official Jaiby",
+                displayName = "Jibril",
                 bio = "Leno Platform Founder & Developer 🌟",
                 linoId = "LEN-50638964",
-                email = "officialjaiby@leno.chat",
+                email = "officialjaiby@gmail.com",
+                googleEmail = "officialjaiby@gmail.com",
                 role = "OWNER",
                 isOfficial = true,
                 isOnline = true,
                 createdAt = 1700000000000L
             )
-            if (officialJaiby.userId != currentUserId) officialMatches.add(officialJaiby)
+            if (!isSelf(officialJaiby)) officialMatches.add(officialJaiby)
         }
         if (lowerQuery.contains("leno") || lowerQuery.contains("00000001")) {
             val officialLeno = UserEntity(
@@ -923,66 +1334,70 @@ class LenoRepository(
                 isOfficial = true,
                 linoId = "LEN-00000001"
             )
-            if (officialLeno.userId != currentUserId) officialMatches.add(officialLeno)
+            if (!isSelf(officialLeno)) officialMatches.add(officialLeno)
         }
 
-        val initialList = (localRoom + backupMatches + partnerMatches + officialMatches)
-            .filter { it.userId != currentUserId }
-            .distinctBy { it.userId }
+        val initialList = deduplicateCanonicalUsersList(
+            (localRoom + backupMatches + partnerMatches + officialMatches)
+                .filter { !isSelf(it) }
+        )
         emit(initialList)
 
         // 2. Direct real-time fetch from Firebase Firestore so multiple devices find each other immediately
         try {
-            val remoteMatches = remoteAccountService.searchRemoteUsers(cleanQuery, currentUserId)
+            val remoteMatches = remoteAccountService.searchRemoteUsers(cleanQuery, activeUserId)
             val exactMatch = remoteAccountService.findRemoteUser(cleanQuery)
                 ?: remoteAccountService.findRemoteUserById(cleanQuery)
 
-            val ignoredUsernames = setOf("bello_maths", "ibrahim_quran", "fatima_english", "usman_skills", "jibril")
-            val fastRemote = (remoteMatches + listOfNotNull(exactMatch))
-                .filter { u ->
-                    u.userId != currentUserId &&
-                    !u.userId.endsWith("_teacher") &&
-                    u.userId != "user_len_50638964" &&
-                    u.userId != "test_dummy_user_to_purge" &&
-                    u.username !in ignoredUsernames
-                }
-                .distinctBy { it.userId }
+            val ignoredUsernames = setOf("bello_maths", "ibrahim_quran", "fatima_english", "usman_skills")
+            val fastRemote = deduplicateCanonicalUsersList(
+                (remoteMatches + listOfNotNull(exactMatch))
+                    .filter { u ->
+                        !isSelf(u) &&
+                        !u.userId.endsWith("_teacher") &&
+                        u.userId != "user_len_50638964" &&
+                        u.userId != "test_dummy_user_to_purge" &&
+                        u.username !in ignoredUsernames
+                    }
+            )
 
             if (fastRemote.isNotEmpty()) {
                 val toSave = fastRemote.map { it.copy(isCurrentUser = false) }
-                userDao.upsertRemoteUsersSafely(toSave, currentUserId.ifBlank { null })
+                userDao.upsertRemoteUsersSafely(toSave, activeUserId.ifBlank { null })
                 toSave.forEach { messageBackupStore?.saveChatPartnerProfile(it) }
-                val combined = (initialList + toSave)
-                    .filter { it.userId != currentUserId }
-                    .distinctBy { it.userId }
+                val combined = deduplicateCanonicalUsersList(
+                    (toSave + initialList).filter { !isSelf(it) }
+                )
                 emit(combined)
             } else {
                 val allRemote = remoteAccountService.fetchAllRemoteUsers(200)
-                val broadMatches = allRemote.filter {
-                    val rawLeno = it.linoId.replace("-", "").uppercase()
-                    it.userId != currentUserId && (
-                        it.username.contains(cleanQuery, ignoreCase = true) ||
-                        it.displayName.contains(cleanQuery, ignoreCase = true) ||
-                        it.linoId.contains(cleanQuery, ignoreCase = true) ||
-                        it.userId.contains(cleanQuery, ignoreCase = true) ||
-                        (cleanQueryDigits.isNotBlank() && rawLeno.contains(cleanQueryDigits)) ||
-                        it.email.contains(cleanQuery, ignoreCase = true) ||
-                        (cleanQuery.length >= 3 && it.phoneNumber.contains(cleanQuery))
-                    )
-                }.filter { u ->
-                    !u.userId.endsWith("_teacher") &&
-                    u.userId != "user_len_50638964" &&
-                    u.userId != "test_dummy_user_to_purge" &&
-                    u.username !in ignoredUsernames
-                }.distinctBy { it.userId }
+                val broadMatches = deduplicateCanonicalUsersList(
+                    allRemote.filter {
+                        val rawLeno = it.linoId.replace("-", "").uppercase()
+                        !isSelf(it) && (
+                            it.username.contains(cleanQuery, ignoreCase = true) ||
+                            it.displayName.contains(cleanQuery, ignoreCase = true) ||
+                            it.linoId.contains(cleanQuery, ignoreCase = true) ||
+                            it.userId.contains(cleanQuery, ignoreCase = true) ||
+                            (cleanQueryDigits.isNotBlank() && rawLeno.contains(cleanQueryDigits)) ||
+                            it.email.contains(cleanQuery, ignoreCase = true) ||
+                            (cleanQuery.length >= 3 && it.phoneNumber.contains(cleanQuery))
+                        )
+                    }.filter { u ->
+                        !u.userId.endsWith("_teacher") &&
+                        u.userId != "user_len_50638964" &&
+                        u.userId != "test_dummy_user_to_purge" &&
+                        u.username !in ignoredUsernames
+                    }
+                )
 
                 if (broadMatches.isNotEmpty()) {
                     val toSave = broadMatches.map { it.copy(isCurrentUser = false) }
-                    userDao.upsertRemoteUsersSafely(toSave, currentUserId.ifBlank { null })
+                    userDao.upsertRemoteUsersSafely(toSave, activeUserId.ifBlank { null })
                     toSave.forEach { messageBackupStore?.saveChatPartnerProfile(it) }
-                    val combined = (initialList + toSave)
-                        .filter { it.userId != currentUserId }
-                        .distinctBy { it.userId }
+                    val combined = deduplicateCanonicalUsersList(
+                        (toSave + initialList).filter { !isSelf(it) }
+                    )
                     emit(combined)
                 }
             }
@@ -1146,7 +1561,8 @@ class LenoRepository(
                 .groupBy { if (it.senderId in aliases) it.receiverId else it.senderId }
                 .mapValues { entry -> entry.value.maxOfOrNull { m -> m.timestamp } ?: 0L }
 
-            val allPartners = (roomPartners + extraFromBackup + extraFromAccounts + synthesized).distinctBy { it.userId }
+            val allPartners = deduplicateCanonicalUsersList(roomPartners + extraFromBackup + extraFromAccounts + synthesized)
+                .filter { it.userId != activeUid && it.userId !in aliases }
             allPartners.sortedByDescending { partner ->
                 partnerTimestamps[partner.userId]
                     ?: (if (partner.username.isNotBlank()) partnerTimestamps[partner.username] else null)
@@ -1333,8 +1749,30 @@ class LenoRepository(
         }
     }
 
+    suspend fun deleteNotification(id: String) {
+        notificationDao.deleteNotification(id)
+        val uid = getCurrentUserIdSync()
+        if (!uid.isNullOrBlank()) {
+            repositoryScope.launch {
+                remoteAccountService.deleteNotificationInRemote(uid, id)
+            }
+        }
+    }
+
+    suspend fun clearAllNotifications(userId: String) {
+        notificationDao.clearNotificationsForUser(userId)
+        if (userId.isNotBlank()) {
+            repositoryScope.launch {
+                remoteAccountService.clearAllNotificationsInRemote(userId)
+            }
+        }
+    }
+
     // LENO ONBOARDING & REGISTRATION SYSTEM
-    suspend fun checkUsernameAvailability(username: String): Result<Boolean> {
+    suspend fun checkUsernameAvailability(
+        username: String,
+        excludeUserId: String? = null
+    ): Result<Boolean> {
         val clean = username.trim().removePrefix("@").lowercase()
         if (clean.isBlank()) {
             return Result.failure(Exception("Please enter a username."))
@@ -1348,17 +1786,32 @@ class LenoRepository(
         if (clean == "leno" || clean == "lino" || clean == "official_leno" || clean == "official_lino" || clean.contains("officialleno") || clean.contains("officiallino")) {
             return Result.failure(Exception("This username is reserved for official system services."))
         }
+        val activeUser = userDao.getCurrentUserSync()
+        val fbUser = remoteAccountService.getCurrentAuthUser()
+        val isOwnerSession = (fbUser?.isEmailVerified == true && fbUser.email.equals("officialjaiby@gmail.com", ignoreCase = true)) ||
+            (activeUser?.googleEmail?.equals("officialjaiby@gmail.com", ignoreCase = true) == true) ||
+            (activeUser?.email?.equals("officialjaiby@gmail.com", ignoreCase = true) == true)
+        if (clean == "officialjaiby" && !isOwnerSession) {
+            return Result.failure(Exception("Username @officialjaiby is reserved for the platform owner."))
+        }
 
         // 1. Fast local Room & backup check
         val localUser = userDao.getUserByUsernameSync(clean)
-            ?: accountBackupStore?.findAccountByUsername(clean)
-        if (localUser != null) {
+        if (localUser != null && localUser.userId != excludeUserId) {
+            return Result.failure(Exception("This username is already taken. Please choose another username."))
+        }
+        val backupUser = accountBackupStore?.findAccountByUsername(clean)
+        if (backupUser != null && backupUser.userId != excludeUserId) {
             return Result.failure(Exception("This username is already taken. Please choose another username."))
         }
 
         // 2. Single fast remote check with strict timeout
-        val isRemoteTaken = kotlinx.coroutines.withTimeoutOrNull(2000L) {
-            remoteAccountService.isUsernameTakenInUsersCollection(clean)
+        val isRemoteTaken = kotlinx.coroutines.withTimeoutOrNull(2500L) {
+            if (!excludeUserId.isNullOrBlank()) {
+                remoteAccountService.isUsernameTakenInFirestore(clean, excludeUserId)
+            } else {
+                remoteAccountService.isUsernameTakenInUsersCollection(clean)
+            }
         } ?: false
 
         if (isRemoteTaken) {
@@ -1366,6 +1819,65 @@ class LenoRepository(
         }
 
         return Result.success(true)
+    }
+
+    suspend fun suggestAvailableUsernames(
+        displayName: String,
+        email: String,
+        excludeUserId: String? = null,
+        count: Int = 2
+    ): List<String> {
+        fun sanitize(raw: String): String = raw.lowercase()
+            .replace(Regex("[^a-z0-9_.]"), "_")
+            .replace(Regex("_+"), "_")
+            .replace(Regex("\\.+"), ".")
+            .trim('_', '.')
+            .take(16)
+
+        val nameParts = displayName.trim()
+            .split(Regex("\\s+"))
+            .map { sanitize(it).replace(".", "") }
+            .filter { it.isNotBlank() }
+
+        val emailPrefix = sanitize(email.substringBefore("@"))
+        val candidates = linkedSetOf<String>()
+
+        if (nameParts.size >= 2) {
+            candidates += sanitize("${nameParts[0]}_${nameParts[1]}")
+            candidates += sanitize("${nameParts[0]}${nameParts[1]}")
+        }
+        if (emailPrefix.length >= 3) {
+            candidates += emailPrefix
+        }
+        val primaryBase = (nameParts.firstOrNull()?.takeIf { it.length >= 3 }
+            ?: emailPrefix.takeIf { it.length >= 3 }
+            ?: "leno_user").take(12).trimEnd('_', '.')
+
+        candidates += sanitize("${primaryBase}_${(10..99).random()}")
+        candidates += sanitize("${primaryBase}${(10..99).random()}")
+        candidates += sanitize("${primaryBase}_ng")
+        repeat(6) {
+            candidates += sanitize("${primaryBase}_${(100..999).random()}")
+        }
+
+        val validCandidates = candidates.filter { candidate ->
+            candidate.length >= 3 &&
+                candidate.matches(Regex("^[a-z0-9_.]+$")) &&
+                candidate != "officialjaiby" &&
+                candidate != "leno" &&
+                candidate != "lino" &&
+                candidate != "official_leno" &&
+                candidate != "official_lino"
+        }
+
+        val available = mutableListOf<String>()
+        for (candidate in validCandidates) {
+            if (available.size >= count) break
+            if (checkUsernameAvailability(candidate, excludeUserId = excludeUserId).isSuccess) {
+                available += candidate
+            }
+        }
+        return available
     }
 
     suspend fun checkLenoIdAvailability(lenoId: String): Result<Boolean> {
@@ -1416,6 +1928,11 @@ class LenoRepository(
         }
         if (cleanUsername == "leno" || cleanUsername == "official_leno" || cleanName.equals("Official Leno", ignoreCase = true)) {
             return Result.failure(Exception("This username is reserved for official platform services."))
+        }
+        val fbRegUser = remoteAccountService.getCurrentAuthUser()
+        val isVerifiedOwnerGoogle = fbRegUser?.isEmailVerified == true && fbRegUser.email.equals("officialjaiby@gmail.com", ignoreCase = true)
+        if (cleanUsername == "officialjaiby" && !isVerifiedOwnerGoogle) {
+            return Result.failure(Exception("Username @officialjaiby is reserved for the platform owner."))
         }
         if (cleanPassword.length < 6) {
             return Result.failure(Exception("Password must be at least 6 characters."))
@@ -1491,7 +2008,7 @@ class LenoRepository(
             val currentFbUser = if (useCloudSession) remoteAccountService.getCurrentAuthUser() else null
             val isBootstrapOwner = currentFbUser != null &&
                 currentFbUser.isEmailVerified &&
-                currentFbUser.email.equals("iliyasuusman730@gmail.com", ignoreCase = true)
+                currentFbUser.email.equals("officialjaiby@gmail.com", ignoreCase = true)
             val resolvedEmail = currentFbUser?.email?.trim()?.lowercase()?.ifBlank { authEmail } ?: authEmail
             val resolvedGoogleEmail = currentFbUser?.email?.trim()?.lowercase().orEmpty()
             val photo = existingRemote?.avatarUrl?.ifBlank { currentFbUser?.photoUrl?.toString().orEmpty() }
@@ -1499,9 +2016,10 @@ class LenoRepository(
             val now = System.currentTimeMillis()
             val salt = AuthSecurity.generateSalt()
             val hash = AuthSecurity.hashPassword(cleanPassword, salt)
+            val existingSafeRole = existingRemote?.role?.ifBlank { null }?.takeIf { !it.equals("OWNER", ignoreCase = true) || isBootstrapOwner }
             val initialRole = when {
                 isBootstrapOwner -> "OWNER"
-                else -> existingRemote?.role?.ifBlank { null } ?: "USER"
+                else -> existingSafeRole ?: "USER"
             }
 
             val newUser = existingRemote?.copy(
@@ -1616,12 +2134,10 @@ class LenoRepository(
             ?: userDao.getUserByRecoveryEmailSync(cleanId.lowercase())
             ?: userDao.getUserByIdentifierSync(cleanId)
             ?: userDao.getUserByIdentifierSync(formattedLenoId)
-            ?: userDao.getUserByDisplayNameSync(cleanId)
 
-        // 2. Try by Hint (e.g. Full Name "Jibril Abdurrahman" or recovery code/email)
+        // 2. Try by Recovery Hint (recovery code or email — never by display name)
         if (user == null && cleanHint.isNotBlank()) {
-            user = userDao.getUserByDisplayNameSync(cleanHint)
-                ?: userDao.getUserByUsernameSync(cleanHint.lowercase())
+            user = userDao.getUserByUsernameSync(cleanHint.lowercase())
                 ?: userDao.getUserByLinoIdSync(hintFormattedLeno)
                 ?: (if (hintDigits.isNotBlank()) userDao.getUserByLinoIdSync(hintDigits) else null)
                 ?: userDao.getUserByEmailSync(cleanHint.lowercase())
@@ -1640,8 +2156,9 @@ class LenoRepository(
         }
 
         // 4. If matching the known owner account identifier, look up real existing owner
-        if (user == null && (cleanId == "50638964" || cleanId.equals("LEN-50638964", true) || cleanId.equals("officialjaiby", true) || cleanHint.equals("officialjaiby", true))) {
-            user = userDao.getUserByUsernameSync("officialjaiby")
+        if (user == null && (cleanId == "50638964" || cleanId.equals("LEN-50638964", true) || cleanId.equals("officialjaiby", true) || cleanId.equals("officialjaiby@gmail.com", true) || cleanHint.equals("officialjaiby", true))) {
+            user = userDao.getUserByGoogleEmailSync("officialjaiby@gmail.com")
+                ?: userDao.getUserByUsernameSync("officialjaiby")
                 ?: userDao.getUserByLinoIdSync("LEN-50638964")
         }
 
@@ -1682,7 +2199,7 @@ class LenoRepository(
             if (cleanIdentifier.equals("officialjaiby", ignoreCase = true) ||
                 cleanIdentifier.equals("50638964", ignoreCase = true) ||
                 formattedLenoId.equals("LEN-50638964", ignoreCase = true) ||
-                cleanIdentifier.equals("officialjaiby@leno.chat", ignoreCase = true)
+                cleanIdentifier.equals("officialjaiby@gmail.com", ignoreCase = true)
             ) {
                 ensureOfficialLenoAccountCreated()
             }
@@ -1707,6 +2224,14 @@ class LenoRepository(
                 localUser?.let { add(it) }
                 remoteUser?.let { add(it) }
             }.filter { it.userId != "user_len_50638964" }
+                .sortedWith(
+                    compareByDescending<UserEntity> { it.isCurrentUser }
+                        .thenByDescending { isCanonicalAccountId(it.userId) }
+                        .thenByDescending { it.googleEmail.isNotBlank() }
+                        .thenByDescending { it.isOwner || it.isAdmin || it.isApprovedTeacher }
+                        .thenByDescending { it.updatedAt }
+                        .thenByDescending { it.lastSeen }
+                )
 
             var matchedUser: UserEntity? = null
             var matchedUid: String? = null
@@ -1852,22 +2377,22 @@ class LenoRepository(
                     val dName = fbUser?.displayName?.ifBlank { null } ?: usernameFromEmail.replaceFirstChar { it.uppercase() }
                     val pPhoto = fbUser?.photoUrl?.toString() ?: ""
                     val now = System.currentTimeMillis()
-                    val isOwner = authenticatedUid == "usr_officialjaiby_2026" ||
-                        (fbUser?.isEmailVerified == true && fbUser.email.equals("iliyasuusman730@gmail.com", ignoreCase = true))
+                    val isOwner = fbUser?.isEmailVerified == true && fbUser.email.equals("officialjaiby@gmail.com", ignoreCase = true)
                     val linoId = if (isOwner) "LEN-50638964" else generateUniqueLinoId()
                     val salt = AuthSecurity.generateSalt()
                     val hash = AuthSecurity.hashPassword(cleanPassword, salt)
                     val reconstructed = UserEntity(
                         userId = authenticatedUid,
-                        username = usernameFromEmail,
-                        displayName = if (isOwner && dName.equals("Officialjaiby", true)) "Official Jaiby" else dName,
+                        username = if (isOwner) "officialjaiby" else usernameFromEmail,
+                        displayName = if (isOwner) "Jibril" else dName,
                         bio = if (isOwner) "Leno Platform Founder & Developer 🌟" else "Connecting on Leno ✨",
                         avatarUrl = pPhoto,
                         isOnline = true,
                         lastSeen = now,
                         statusMessage = if (isOwner) "Founder & Owner of Leno" else "Hey there! I am using Leno.",
                         isCurrentUser = true,
-                        email = fbUser?.email ?: "${usernameFromEmail}@leno.chat",
+                        email = if (isOwner) "officialjaiby@gmail.com" else (fbUser?.email ?: "${usernameFromEmail}@leno.chat"),
+                        googleEmail = if (isOwner) "officialjaiby@gmail.com" else (fbUser?.email?.trim()?.lowercase().orEmpty()),
                         phoneNumber = fbUser?.phoneNumber ?: "",
                         normalizedPhoneNumber = fbUser?.phoneNumber ?: "",
                         createdAt = now,
@@ -1931,14 +2456,38 @@ class LenoRepository(
             userDao.purgeDemoAccounts()
             accountBackupStore?.purgeDemoAccounts()
 
+            val backupMatch = accountBackupStore?.findAccount(authenticatedUid)
+                ?: accountBackupStore?.findAccountByUsername(profile.username)
+            val preLoginDuplicates = userDao.getAllUsersSync().filter {
+                it.userId != authenticatedUid && (
+                    (candidateUser != null && candidateUser.userId.isNotBlank() && it.userId == candidateUser.userId) ||
+                    (profile.username.isNotBlank() && it.username.isNotBlank() && it.username.equals(profile.username, ignoreCase = true)) ||
+                    (profile.linoId.isNotBlank() && it.linoId.isNotBlank() && it.linoId.equals(profile.linoId, ignoreCase = true))
+                )
+            }
+            val mergeSources = listOfNotNull(profile, candidateUser, backupMatch) + candidateUsers + preLoginDuplicates
+            val preservedGoogleEmail = mergeSources.firstNotNullOfOrNull { it.googleEmail.trim().lowercase().takeIf { e -> e.contains("@") } }.orEmpty()
+            val preservedRecoveryEmail = mergeSources.firstNotNullOfOrNull { it.recoveryEmail.trim().lowercase().takeIf { e -> e.contains("@") } }.orEmpty()
+            val preservedRealEmail = mergeSources.firstNotNullOfOrNull {
+                it.email.trim().lowercase().takeIf { e -> e.isNotBlank() && !e.endsWith("@leno.chat") }
+            } ?: profile.email
+            val preservedState = mergeSources.firstNotNullOfOrNull { it.stateLocation.trim().takeIf { s -> s.isNotBlank() } }.orEmpty()
+            val preservedTrack = mergeSources.firstNotNullOfOrNull { it.studyTrack.trim().takeIf { s -> s.isNotBlank() } }.orEmpty()
+
             val salt = if (profile.passwordSalt.isNotBlank()) profile.passwordSalt else AuthSecurity.generateSalt()
             val hash = if (profile.passwordHash.isNotBlank()) profile.passwordHash else AuthSecurity.hashPassword(cleanPassword, salt)
-            val ensuredRecoveryCode = profile.recoveryCode.ifBlank { AuthSecurity.generateRecoveryCode() }
+            val ensuredRecoveryCode = mergeSources.firstNotNullOfOrNull { it.recoveryCode.takeIf { c -> c.isNotBlank() } }
+                ?: AuthSecurity.generateRecoveryCode()
 
             // 4. Switch active user atomically & record device-owned account
             val loggedIn = profile.copy(
                 isCurrentUser = true,
                 isOnline = true,
+                email = preservedRealEmail,
+                googleEmail = preservedGoogleEmail,
+                recoveryEmail = preservedRecoveryEmail,
+                stateLocation = preservedState,
+                studyTrack = preservedTrack,
                 passwordHash = hash,
                 passwordSalt = salt,
                 recoveryCode = ensuredRecoveryCode,
@@ -1954,7 +2503,7 @@ class LenoRepository(
                 "Signed in as @${loggedIn.username}"
             )
             userDao.updateOnlineStatus(authenticatedUid, true)
-            if (profile.recoveryCode.isBlank()) {
+            if ((profile.recoveryCode.isBlank() || (loggedIn.googleEmail.isNotBlank() && profile.googleEmail.isBlank())) && canUseRemoteCloud) {
                 try {
                     remoteAccountService.saveUserToRemote(loggedIn)
                 } catch (_: Exception) {}
@@ -2013,6 +2562,11 @@ class LenoRepository(
 
         if (cleanUsername == "leno" || cleanUsername == "official_leno" || cleanUsername.contains("officialleno") || displayName.trim().equals("Official Leno", ignoreCase = true)) {
             return Result.failure(Exception("Cannot register using the Official Leno identity. This username/identity is reserved for system service."))
+        }
+        val fbReg = remoteAccountService.getCurrentAuthUser()
+        val isVerifiedOwnerGoogle = fbReg?.isEmailVerified == true && fbReg.email.equals("officialjaiby@gmail.com", ignoreCase = true)
+        if (cleanUsername == "officialjaiby" && !isVerifiedOwnerGoogle) {
+            return Result.failure(Exception("Username @officialjaiby is reserved for the platform owner."))
         }
 
         if (cleanUsername.isBlank()) {
@@ -2303,63 +2857,125 @@ class LenoRepository(
     // ACCOUNT PROTECTION (GOOGLE & EMAIL RECOVERY)
     // ==========================================
 
-    suspend fun connectGoogleAccount(userId: String, firebaseUser: FirebaseUser): Result<UserEntity> {
-        val cleanEmail = firebaseUser.email?.trim()?.lowercase().orEmpty()
+    suspend fun connectGoogleAccount(userId: String, firebaseUser: FirebaseUser): Result<UserEntity> =
+        connectVerifiedGoogleIdentity(
+            userId = userId,
+            verifiedGoogleUid = firebaseUser.uid.ifBlank { userId },
+            verifiedGoogleEmail = GoogleAuthHelper.resolveFirebaseUserEmail(firebaseUser).orEmpty()
+        )
+
+    internal suspend fun connectVerifiedGoogleIdentity(
+        userId: String,
+        verifiedGoogleUid: String,
+        verifiedGoogleEmail: String
+    ): Result<UserEntity> {
+        val cleanEmail = verifiedGoogleEmail.trim().lowercase()
         if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
             return Result.failure(Exception("Google account did not provide a valid email address."))
-        }
-
-        val existingWithGoogle = userDao.getUserByGoogleEmailSync(cleanEmail)
-        if (existingWithGoogle != null && existingWithGoogle.userId != userId) {
-            return Result.failure(Exception("This Google account is already linked to another Leno account (@${existingWithGoogle.username})."))
         }
 
         val currentUser = userDao.getUserByIdSync(userId)
             ?: return Result.failure(Exception("User not found."))
 
-        val targetUid = firebaseUser.uid.ifBlank { userId }
-        val updated = currentUser.copy(
-            userId = targetUid,
-            googleEmail = cleanEmail,
-            email = if (currentUser.email.isBlank() || currentUser.email.endsWith("@leno.chat")) cleanEmail else currentUser.email,
-            isCurrentUser = true,
-            isOnline = true
-        )
-
-        if (targetUid != userId) {
-            messageDao.migrateSenderId(userId, targetUid)
-            messageDao.migrateReceiverId(userId, targetUid)
-            messageBackupStore?.migrateUserId(userId, targetUid)
-            userDao.switchActiveUserAtomic(updated)
-            userDao.deleteUser(userId)
-            accountBackupStore?.deleteAccount(userId)
-            sessionManager?.removeDeviceAccountId(userId)
-            sessionManager?.saveActiveUserId(targetUid)
-        } else {
-            userDao.insertUser(updated)
+        val existingWithGoogle = userDao.getUserByGoogleEmailSync(cleanEmail)
+        if (existingWithGoogle != null && existingWithGoogle.userId != userId) {
+            val sameIdentity = (currentUser.username.isNotBlank() && existingWithGoogle.username.equals(currentUser.username, ignoreCase = true)) ||
+                (currentUser.linoId.isNotBlank() && existingWithGoogle.linoId.equals(currentUser.linoId, ignoreCase = true))
+            if (!sameIdentity) {
+                return Result.failure(Exception("This Google account is already linked to another Leno account (@${existingWithGoogle.username})."))
+            }
         }
 
-        recordDeviceOwnedAccount(updated)
-        if (updated.username.isNotBlank()) {
-            remoteAccountService.claimUsernameAtomic(targetUid, updated.username)
-        }
-        if (updated.linoId.isNotBlank()) {
-            remoteAccountService.claimLenoIdAtomic(targetUid, updated.linoId)
-        }
-        remoteAccountService.saveUserToRemote(updated)
-        sessionManager?.logSecurityEvent(targetUid, "Google Recovery Connected", "Linked verified $cleanEmail")
+        isAuthTransitionInProgress = true
+        try {
+            val targetUid = verifiedGoogleUid.ifBlank { userId }
+            val remoteForUid = remoteAccountService.findRemoteUserById(targetUid)
+            if (remoteForUid != null &&
+                remoteForUid.userId == targetUid &&
+                targetUid != userId &&
+                remoteForUid.username.isNotBlank() &&
+                !remoteForUid.username.equals(currentUser.username, ignoreCase = true)
+            ) {
+                return Result.failure(
+                    Exception("This Google account is already registered as @${remoteForUid.username}. Log out and sign in with Google to use that account.")
+                )
+            }
 
-        notificationDao.insertNotification(
-            NotificationEntity(
-                id = "prot_google_" + UUID.randomUUID().toString().take(8),
+            val now = System.currentTimeMillis()
+            val updated = currentUser.copy(
                 userId = targetUid,
-                title = "Account Protected ✓",
-                body = "Verified Google account ($cleanEmail) connected as a secure sign-in and recovery method.",
-                type = "SYSTEM"
+                googleEmail = cleanEmail,
+                email = if (currentUser.email.isBlank() || currentUser.email.endsWith("@leno.chat", ignoreCase = true)) cleanEmail else currentUser.email,
+                recoveryEmail = currentUser.recoveryEmail.ifBlank { remoteForUid?.recoveryEmail.orEmpty() },
+                recoveryCode = currentUser.recoveryCode.ifBlank { remoteForUid?.recoveryCode.orEmpty() },
+                stateLocation = currentUser.stateLocation.ifBlank { remoteForUid?.stateLocation.orEmpty() },
+                studyTrack = currentUser.studyTrack.ifBlank { remoteForUid?.studyTrack.orEmpty() },
+                isCurrentUser = true,
+                isOnline = true,
+                lastSeen = now,
+                updatedAt = now
             )
-        )
 
-        return Result.success(updated)
+            // Verify Cloud Firestore persists the Google connection BEFORE finalizing local state
+            val remoteRes = remoteAccountService.saveUserToRemote(updated)
+            if (remoteRes.isFailure) {
+                val err = remoteRes.exceptionOrNull()
+                return Result.failure(
+                    Exception(
+                        "Could not save your Google connection to Leno Cloud: ${err?.message ?: "network error"}. Please check your internet connection and try again.",
+                        err
+                    )
+                )
+            }
+
+            if (updated.username.isNotBlank()) {
+                remoteAccountService.claimUsernameAtomic(targetUid, updated.username)
+            }
+            if (updated.linoId.isNotBlank()) {
+                remoteAccountService.claimLenoIdAtomic(targetUid, updated.linoId)
+            }
+
+            if (targetUid != userId) {
+                messageDao.migrateSenderId(userId, targetUid)
+                messageDao.migrateReceiverId(userId, targetUid)
+                messageBackupStore?.migrateUserId(userId, targetUid)
+                try {
+                    notificationDao.migrateUserId(userId, targetUid)
+                    enrollmentDao.migrateStudentUserId(userId, targetUid)
+                } catch (_: Exception) {}
+                userDao.switchActiveUserAtomic(updated)
+                userDao.deleteUser(userId)
+                accountBackupStore?.deleteAccount(userId)
+                sessionManager?.removeDeviceAccountId(userId)
+                sessionManager?.saveActiveUserId(targetUid)
+                if (userId != OFFICIAL_LENO_ID && updated.isOwner) {
+                    try { remoteAccountService.deleteUserInFirestore(userId) } catch (_: Exception) {}
+                }
+            } else {
+                userDao.switchActiveUserAtomic(updated)
+            }
+
+            consolidateDuplicatesForCanonicalUser(updated)
+            recordDeviceOwnedAccount(updated)
+            sessionManager?.saveActiveUserId(targetUid)
+            sessionManager?.saveAuthCredentials(cleanEmail, "")
+            syncAllRemoteUsersIntoRoom()
+            sessionManager?.logSecurityEvent(targetUid, "Google Recovery Connected", "Linked verified $cleanEmail")
+
+            notificationDao.insertNotification(
+                NotificationEntity(
+                    id = "prot_google_" + UUID.randomUUID().toString().take(8),
+                    userId = targetUid,
+                    title = "Account Protected ✓",
+                    body = "Verified Google account ($cleanEmail) connected as a secure sign-in and recovery method.",
+                    type = "SYSTEM"
+                )
+            )
+
+            return Result.success(updated)
+        } finally {
+            isAuthTransitionInProgress = false
+        }
     }
 
     suspend fun connectRecoveryEmail(userId: String, recoveryEmail: String): Result<UserEntity> {
@@ -2409,7 +3025,7 @@ class LenoRepository(
             val updated = currentUser.copy(googleEmail = "")
             userDao.insertUser(updated)
             recordDeviceOwnedAccount(updated)
-            remoteAccountService.saveUserToRemote(updated)
+            remoteAccountService.clearRecoveryMethodInRemote(updated, "GOOGLE")
             sessionManager?.logSecurityEvent(userId, "Google Recovery Removed", "Disconnected Google recovery method")
             return Result.success(updated)
         } else if (isEmail) {
@@ -2419,7 +3035,7 @@ class LenoRepository(
             val updated = currentUser.copy(recoveryEmail = "")
             userDao.insertUser(updated)
             recordDeviceOwnedAccount(updated)
-            remoteAccountService.saveUserToRemote(updated)
+            remoteAccountService.clearRecoveryMethodInRemote(updated, "EMAIL")
             sessionManager?.logSecurityEvent(userId, "Recovery Email Removed", "Disconnected recovery email method")
             return Result.success(updated)
         }
@@ -2428,12 +3044,13 @@ class LenoRepository(
     }
 
     suspend fun loginWithAuthenticatedGoogleUser(firebaseUser: FirebaseUser): Result<UserEntity> {
-        val cleanEmail = firebaseUser.email?.trim()?.lowercase().orEmpty()
+        val cleanEmail = GoogleAuthHelper.resolveFirebaseUserEmail(firebaseUser).orEmpty()
         if (cleanEmail.isBlank()) {
             return Result.failure(Exception("Your Google account did not provide an email address."))
         }
         val authUid = firebaseUser.uid
-        val isBootstrapOwner = firebaseUser.isEmailVerified && cleanEmail == "iliyasuusman730@gmail.com"
+        val isBootstrapOwner = firebaseUser.isEmailVerified && cleanEmail == "officialjaiby@gmail.com"
+        lastGoogleSignInCreatedNewAccount = false
 
         isAuthTransitionInProgress = true
         try {
@@ -2449,6 +3066,7 @@ class LenoRepository(
                     userDao.getUserByUsernameSync("officialjaiby")
                         ?: userDao.getUserByIdSync("usr_officialjaiby_2026")
                         ?: accountBackupStore?.findAccountByUsername("officialjaiby")
+                        ?: remoteAccountService.findRemoteUser("officialjaiby")
                 } else null)
 
             var migratedFromUid: String? = null
@@ -2460,14 +3078,27 @@ class LenoRepository(
                     messageDao.migrateSenderId(oldUid, authUid)
                     messageDao.migrateReceiverId(oldUid, authUid)
                     messageBackupStore?.migrateUserId(oldUid, authUid)
+                    try {
+                        notificationDao.migrateUserId(oldUid, authUid)
+                        enrollmentDao.migrateStudentUserId(oldUid, authUid)
+                    } catch (_: Exception) {}
                 }
             }
 
             if (matchedUser == null) {
                 val emailPrefix = cleanEmail.substringBefore("@").replace(".", "_").filter { it.isLetterOrDigit() || it == '_' }
-                val baseUname = if (emailPrefix.length >= 3) emailPrefix.lowercase().take(15) else "user_${(1000..9999).random()}"
-                val dName = firebaseUser.displayName?.trim()?.ifBlank { null }
-                    ?: emailPrefix.ifBlank { baseUname }.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+                val baseUname = if (isBootstrapOwner) {
+                    "officialjaiby"
+                } else {
+                    val candidate = if (emailPrefix.length >= 3) emailPrefix.lowercase().take(15) else "user_${(1000..9999).random()}"
+                    if (candidate == "officialjaiby") "user_${(1000..9999).random()}" else candidate
+                }
+                val dName = if (isBootstrapOwner) {
+                    "Jibril"
+                } else {
+                    firebaseUser.displayName?.trim()?.ifBlank { null }
+                        ?: emailPrefix.ifBlank { baseUname }.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+                }
                 val genLinoId = if (isBootstrapOwner) "LEN-50638964" else generateUniqueLinoId()
                 val now = System.currentTimeMillis()
                 val initialRole = if (isBootstrapOwner) "OWNER" else "USER"
@@ -2517,9 +3148,11 @@ class LenoRepository(
                 }
 
                 userDao.switchActiveUserAtomic(newGoogleUser)
+                consolidateDuplicatesForCanonicalUser(newGoogleUser)
                 sessionManager?.saveActiveUserId(newGoogleUser.userId)
                 sessionManager?.saveAuthCredentials(cleanEmail, "")
                 recordDeviceOwnedAccount(newGoogleUser)
+                lastGoogleSignInCreatedNewAccount = true
 
                 settingsDao.insertUserSettings(
                     UserSettingsEntity(
@@ -2546,15 +3179,39 @@ class LenoRepository(
             }
 
             // Restore EXISTING account session atomically
-            val ensuredCode = matchedUser.recoveryCode.ifBlank { AuthSecurity.generateRecoveryCode() }
+            val localBackupMatch = userDao.getUserByIdSync(authUid)
+                ?: accountBackupStore?.findAccount(authUid)
+                ?: userDao.getUserByGoogleEmailSync(cleanEmail)
+            val ensuredCode = matchedUser.recoveryCode.ifBlank { localBackupMatch?.recoveryCode.orEmpty() }
+                .ifBlank { AuthSecurity.generateRecoveryCode() }
+            val resolvedDisplayName = if (isBootstrapOwner) {
+                matchedUser.displayName.takeIf {
+                    it.isNotBlank() && !it.equals("Official Jaiby", ignoreCase = true)
+                } ?: "Jibril"
+            } else {
+                matchedUser.displayName
+            }
+            val safeExistingRole = if (matchedUser.role.equals("OWNER", ignoreCase = true) && !isBootstrapOwner) {
+                "USER"
+            } else {
+                matchedUser.role
+            }
             val loggedInUser = matchedUser.copy(
                 userId = authUid,
+                username = if (isBootstrapOwner) "officialjaiby" else matchedUser.username,
+                displayName = resolvedDisplayName,
+                linoId = if (isBootstrapOwner) "LEN-50638964" else matchedUser.linoId,
                 isCurrentUser = true,
                 isOnline = true,
-                email = matchedUser.email.ifBlank { cleanEmail },
+                email = if (isBootstrapOwner) cleanEmail else matchedUser.email.ifBlank { cleanEmail },
                 googleEmail = cleanEmail,
-                role = if (isBootstrapOwner) "OWNER" else matchedUser.role,
-                isOfficial = if (isBootstrapOwner) true else matchedUser.isOfficial,
+                recoveryEmail = matchedUser.recoveryEmail.ifBlank { localBackupMatch?.recoveryEmail.orEmpty() },
+                stateLocation = matchedUser.stateLocation.ifBlank { localBackupMatch?.stateLocation.orEmpty() },
+                studyTrack = matchedUser.studyTrack.ifBlank { localBackupMatch?.studyTrack.orEmpty() },
+                passwordHash = matchedUser.passwordHash.ifBlank { localBackupMatch?.passwordHash.orEmpty() },
+                passwordSalt = matchedUser.passwordSalt.ifBlank { localBackupMatch?.passwordSalt.orEmpty() },
+                role = if (isBootstrapOwner) "OWNER" else safeExistingRole,
+                isOfficial = if (isBootstrapOwner) true else false,
                 isVerified = if (isBootstrapOwner) true else matchedUser.isVerified,
                 recoveryCode = ensuredCode,
                 lastSeen = System.currentTimeMillis()
@@ -2564,13 +3221,25 @@ class LenoRepository(
                 userDao.deleteUser(migratedFromUid)
                 accountBackupStore?.deleteAccount(migratedFromUid)
                 sessionManager?.removeDeviceAccountId(migratedFromUid)
+                if (isBootstrapOwner) {
+                    try { remoteAccountService.deleteUserInFirestore(migratedFromUid) } catch (_: Exception) {}
+                }
             }
+            if (isBootstrapOwner && authUid != "usr_officialjaiby_2026") {
+                userDao.deleteUser("usr_officialjaiby_2026")
+                accountBackupStore?.deleteAccount("usr_officialjaiby_2026")
+                sessionManager?.removeDeviceAccountId("usr_officialjaiby_2026")
+            }
+            consolidateDuplicatesForCanonicalUser(loggedInUser)
             sessionManager?.saveActiveUserId(authUid)
             sessionManager?.saveAuthCredentials(cleanEmail, "")
             recordDeviceOwnedAccount(loggedInUser)
             sessionManager?.logSecurityEvent(authUid, "Signed In via Google", "Verified Google account $cleanEmail")
             remoteAccountService.saveUserToRemote(loggedInUser)
-            syncRemoteContactsIntoRoom(authUid)
+            if (isBootstrapOwner) {
+                remoteAccountService.ensureOfficialAccountsInFirestore()
+            }
+            syncAllRemoteUsersIntoRoom()
             syncAllUserChatsAndMessages(authUid)
             ensureInitialOfficialMessageForUser(authUid)
 
@@ -2754,7 +3423,15 @@ class LenoRepository(
     }
 
     suspend fun insertMessages(messages: List<MessageEntity>) {
-        insertMessagesMonotonic(messages)
+        val activeUid = getCurrentUserIdSync().orEmpty()
+        val filtered = if (activeUid.isNotBlank()) {
+            filterMessagesNotCleared(activeUid, messages)
+        } else {
+            messages
+        }
+        if (filtered.isNotEmpty()) {
+            insertMessagesMonotonic(filtered)
+        }
     }
 
     suspend fun updateMessageStatus(messageId: String, status: String) {
@@ -2829,12 +3506,6 @@ class LenoRepository(
             senderLinoId = sender?.linoId ?: ""
         )
         remoteAccountService.saveNotificationToRemote(notifEntity)
-        friendService.sendFriendRequest(
-            senderId = currentUserId,
-            receiverId = targetId,
-            senderDisplayName = sender?.displayName ?: "",
-            senderUsername = sender?.username ?: ""
-        )
     }
 
     suspend fun acceptFriendRequest(currentUserId: String, requesterId: String) {
@@ -2866,11 +3537,6 @@ class LenoRepository(
 
         remoteAccountService.acceptFriendRequestInRemote(currentUserId, requesterId)
         remoteAccountService.saveNotificationToRemote(acceptNotif)
-        friendService.acceptFriendRequest(
-            currentUserId = currentUserId,
-            requesterId = requesterId,
-            currentDisplayName = currentUserEntity?.displayName ?: ""
-        )
     }
 
     suspend fun declineFriendRequest(currentUserId: String, requesterId: String) {
@@ -2878,10 +3544,6 @@ class LenoRepository(
         remoteAccountService.removeContactFromRemote(currentUserId, requesterId)
         remoteAccountService.removeContactFromRemote(requesterId, currentUserId)
         remoteAccountService.declineFriendRequestInRemote(currentUserId, requesterId)
-        friendService.declineFriendRequest(
-            currentUserId = currentUserId,
-            requesterId = requesterId
-        )
     }
 
     suspend fun unfollowUser(currentUserId: String, targetId: String) {
@@ -2899,24 +3561,29 @@ class LenoRepository(
         val upper = cleanNoAt.uppercase()
         val lower = cleanNoAt.lowercase()
 
-        // 0. Instant guaranteed match for Official Accounts across any device
-        if (lower == "officialjaiby" || lower == "official jaiby" || lower == "50638964" || upper == "LEN-50638964" || lower.contains("officialjaiby") || clean.contains("officialjaiby", ignoreCase = true)) {
-            val officialJaiby = UserEntity(
+        // 0. Resolve Official Accounts without introducing duplicate legacy records if Founder uses canonical Auth UID
+        if (lower == "officialjaiby" || lower == "official jaiby" || lower == "officialjaiby@gmail.com" || lower == "50638964" || upper == "LEN-50638964" || lower.contains("officialjaiby") || clean.contains("officialjaiby", ignoreCase = true)) {
+            val realJaiby = userDao.getUserByGoogleEmailSync("officialjaiby@gmail.com")
+                ?: userDao.getUserByUsernameSync("officialjaiby")
+                ?: userDao.getUserByLinoIdSync("LEN-50638964")
+                ?: remoteAccountService.findRemoteUser("officialjaiby")
+                ?: remoteAccountService.findRemoteUser("LEN-50638964")
+            val resolvedJaiby = realJaiby ?: UserEntity(
                 userId = "usr_officialjaiby_2026",
                 username = "officialjaiby",
-                displayName = "Official Jaiby",
+                displayName = "Jibril",
                 bio = "Leno Platform Founder & Developer 🌟",
                 linoId = "LEN-50638964",
-                email = "officialjaiby@leno.chat",
+                email = "officialjaiby@gmail.com",
+                googleEmail = "officialjaiby@gmail.com",
                 role = "OWNER",
                 isOfficial = true,
                 isOnline = true,
                 createdAt = 1700000000000L
             )
-            val safeUser = officialJaiby.copy(isCurrentUser = false, password = "")
+            val safeUser = resolvedJaiby.copy(isCurrentUser = false, password = "")
             userDao.upsertRemoteUsersSafely(listOf(safeUser), sessionManager?.getActiveUserId())
             messageBackupStore?.saveChatPartnerProfile(safeUser)
-            try { remoteAccountService.saveUserToRemote(safeUser) } catch (_: Exception) {}
             return Result.success(safeUser)
         }
 
@@ -2939,7 +3606,6 @@ class LenoRepository(
             val safeUser = officialLeno.copy(isCurrentUser = false, password = "")
             userDao.upsertRemoteUsersSafely(listOf(safeUser), sessionManager?.getActiveUserId())
             messageBackupStore?.saveChatPartnerProfile(safeUser)
-            try { remoteAccountService.saveUserToRemote(safeUser) } catch (_: Exception) {}
             return Result.success(safeUser)
         }
 
@@ -3097,32 +3763,52 @@ class LenoRepository(
         bio: String,
         avatarUrl: String,
         statusMessage: String,
-        phoneNumber: String = ""
+        phoneNumber: String = "",
+        stateLocation: String? = null,
+        studyTrack: String? = null
     ): Result<UserEntity> {
         if (userId == OFFICIAL_LENO_ID) return Result.failure(Exception("Cannot modify official platform service account."))
         val cleanUsername = username.trim().replace("@", "").lowercase()
+        if (cleanUsername.length < 3) {
+            return Result.failure(Exception("Username must be at least 3 characters."))
+        }
         if (cleanUsername == "leno" || cleanUsername == "official_leno" || displayName.trim().equals("Official Leno", ignoreCase = true)) {
             return Result.failure(Exception("This username is reserved for official system services."))
         }
         val existing = userDao.getUserByIdSync(userId) ?: return Result.failure(Exception("User not found."))
+        val isGenuineOwnerAccount = existing.googleEmail.equals("officialjaiby@gmail.com", ignoreCase = true) ||
+            existing.email.equals("officialjaiby@gmail.com", ignoreCase = true) ||
+            existing.userId == "usr_officialjaiby_2026"
+        if (cleanUsername == "officialjaiby" && !isGenuineOwnerAccount) {
+            return Result.failure(Exception("Username @officialjaiby is reserved for the platform owner."))
+        }
 
-        // If username changed, claim it atomically in Firestore
+        // If username changed, validate locally and claim atomically in Firestore when cloud-authenticated
         val isUsernameChanged = !existing.username.equals(cleanUsername, ignoreCase = true)
         if (isUsernameChanged) {
-            val claimResult = remoteAccountService.claimUsernameAtomic(userId, cleanUsername, existing.username)
-            if (claimResult.isFailure) {
-                return Result.failure(claimResult.exceptionOrNull() ?: Exception("Username @$cleanUsername is already taken."))
+            val localOwner = userDao.getUserByUsernameSync(cleanUsername)
+            if (localOwner != null && localOwner.userId != userId) {
+                return Result.failure(Exception("Username @$cleanUsername is already taken."))
+            }
+            if (isCloudAuthenticated()) {
+                val claimResult = remoteAccountService.claimUsernameAtomic(userId, cleanUsername, existing.username)
+                if (claimResult.isFailure) {
+                    return Result.failure(claimResult.exceptionOrNull() ?: Exception("Username @$cleanUsername is already taken."))
+                }
             }
         }
 
         val isLenoEmail = existing.email.isBlank() || existing.email.endsWith("@leno.chat", ignoreCase = true)
         val newEmail = if (isUsernameChanged && isLenoEmail) "${cleanUsername}@leno.chat" else existing.email
-        if (isUsernameChanged && isLenoEmail) {
+        if (isUsernameChanged && isLenoEmail && isCloudAuthenticated()) {
             remoteAccountService.updateFirebaseEmail(newEmail, userId)
         }
 
+        val now = System.currentTimeMillis()
         val finalDisplayName = displayName.trim().ifBlank { existing.displayName.ifBlank { cleanUsername } }
         val normPhone = PhoneUtils.normalizePhoneNumber(phoneNumber)
+        val finalStateLocation = stateLocation?.trim()?.take(60) ?: existing.stateLocation
+        val finalStudyTrack = studyTrack?.trim()?.take(60) ?: existing.studyTrack
         val updated = existing.copy(
             displayName = finalDisplayName,
             username = cleanUsername,
@@ -3132,18 +3818,29 @@ class LenoRepository(
             statusMessage = statusMessage,
             phoneNumber = phoneNumber,
             normalizedPhoneNumber = normPhone,
-            lastSeen = System.currentTimeMillis()
+            stateLocation = finalStateLocation,
+            studyTrack = finalStudyTrack,
+            lastSeen = now,
+            updatedAt = now
         )
 
         // Persist locally first so the user's edits are immediately and safely saved
         userDao.updateUser(updated)
         recordDeviceOwnedAccount(updated)
 
-        // Sync with remote cloud
-        val remoteRes = remoteAccountService.saveUserToRemote(updated)
-        if (remoteRes.isFailure) {
-            val err = remoteRes.exceptionOrNull()
-            Log.w("LenoRepository", "Remote sync notice: ${err?.message}")
+        // Sync with remote cloud when connected to Firebase Auth
+        if (isCloudAuthenticated()) {
+            val remoteRes = remoteAccountService.saveUserToRemote(updated)
+            if (remoteRes.isFailure) {
+                val err = remoteRes.exceptionOrNull()
+                val msg = err?.message.orEmpty()
+                Log.w("LenoRepository", "Remote sync notice: $msg")
+                if (msg.contains("PERMISSION_DENIED", ignoreCase = true) ||
+                    msg.contains("Missing or insufficient permissions", ignoreCase = true)
+                ) {
+                    return Result.failure(Exception("Saved on this device, but cloud sync was denied. Please sign out and sign back in with Google."))
+                }
+            }
         }
         return Result.success(updated)
     }
@@ -3373,12 +4070,13 @@ class LenoRepository(
             try {
                 userDao.updateOnlineStatus(userId, false)
                 val u = userDao.getUserByIdSync(userId)
-                if (u != null) {
+                if (u != null && (remoteAccountService.isRunningInTestMode() || remoteAccountService.getAuthUid() != null)) {
                     remoteAccountService.saveUserToRemote(u.copy(isOnline = false, lastSeen = System.currentTimeMillis()))
                 }
             } catch (e: Exception) {
                 Log.w("LenoRepository", "Logout remote status sync: ${e.message}")
             }
+            activeSessionUserIdFallback = null
             sessionManager?.clearSession()
             remoteAccountService.signOutFromFirebase()
             userDao.clearCurrentUser()
@@ -3399,6 +4097,7 @@ class LenoRepository(
             try {
                 setActiveChatPartnerId(null)
                 unreadCountCache.clear()
+                activeSessionUserIdFallback = null
                 remoteAccountService.signOutFromFirebase()
                 userDao.clearCurrentUser()
                 userDao.purgeDemoAccounts()
@@ -3411,25 +4110,18 @@ class LenoRepository(
         }
     }
 
-    // CALL HISTORY OPERATIONS
-    fun getCallsForUser(userId: String): Flow<List<CallEntity>> = callDao.getCallsForUser(userId)
-
-    suspend fun saveCallLog(call: CallEntity) {
-        callDao.insertCall(call)
-    }
-
-    suspend fun deleteCall(callId: String) {
-        callDao.deleteCall(callId)
-    }
-
-    suspend fun clearCallsForUser(userId: String) {
-        callDao.clearCallsForUser(userId)
-    }
-
     companion object {
         const val OFFICIAL_LENO_ID = "official_leno_account"
         internal const val OWNER_SEED_SALT = "c7e6bd11d1656e4098c32401589f8e67"
         internal const val OWNER_SEED_HASH = "c050760747d3d880190eb4612db4223f8e434765b7af24e0c9d5536e6721249f"
+
+        fun normalizeSubjectKey(subject: String): String {
+            val clean = subject.trim().lowercase()
+            return if (clean == "maths" || clean == "mathematics") "maths" else clean
+        }
+
+        fun subjectsMatch(first: String, second: String): Boolean =
+            normalizeSubjectKey(first) == normalizeSubjectKey(second)
     }
 
     suspend fun getInstructorUserId(): String = ""
@@ -3487,18 +4179,20 @@ class LenoRepository(
                 )
                 userDao.insertUser(officialAccount)
             }
-            val jaiby = userDao.getUserByIdSync("usr_officialjaiby_2026")
+            val jaiby = userDao.getUserByGoogleEmailSync("officialjaiby@gmail.com")
+                ?: userDao.getUserByEmailSync("officialjaiby@gmail.com")
                 ?: userDao.getUserByUsernameSync("officialjaiby")
                 ?: userDao.getUserByLinoIdSync("LEN-50638964")
+                ?: userDao.getUserByIdSync("usr_officialjaiby_2026")
             if (jaiby == null) {
                 val seededJaiby = UserEntity(
                     userId = "usr_officialjaiby_2026",
                     username = "officialjaiby",
-                    displayName = "Official Jaiby",
+                    displayName = "Jibril",
                     bio = "Leno Platform Founder & Developer 🌟",
                     linoId = "LEN-50638964",
-                    email = "officialjaiby@leno.chat",
-                    googleEmail = "iliyasuusman730@gmail.com",
+                    email = "officialjaiby@gmail.com",
+                    googleEmail = "officialjaiby@gmail.com",
                     passwordHash = OWNER_SEED_HASH,
                     passwordSalt = OWNER_SEED_SALT,
                     recoveryCode = AuthSecurity.generateRecoveryCode(),
@@ -3510,17 +4204,30 @@ class LenoRepository(
                 )
                 userDao.insertUser(seededJaiby)
                 accountBackupStore?.saveAccount(seededJaiby)
-            } else if (jaiby.passwordHash.isBlank() && jaiby.password.isBlank()) {
-                val patchedJaiby = jaiby.copy(
-                    passwordHash = OWNER_SEED_HASH,
-                    passwordSalt = OWNER_SEED_SALT,
-                    googleEmail = jaiby.googleEmail.ifBlank { "iliyasuusman730@gmail.com" },
-                    role = if (jaiby.role.isBlank() || jaiby.role.equals("USER", ignoreCase = true)) "OWNER" else jaiby.role,
-                    isOfficial = true,
-                    isVerified = true
-                )
-                userDao.insertUser(patchedJaiby)
-                accountBackupStore?.saveAccount(patchedJaiby)
+            } else {
+                val needsLegacyCleanup = jaiby.googleEmail.isBlank() ||
+                    jaiby.email.equals("officialjaiby@leno.chat", ignoreCase = true) ||
+                    jaiby.displayName.equals("Official Jaiby", ignoreCase = true) ||
+                    (jaiby.passwordHash.isBlank() && jaiby.password.isBlank())
+                if (needsLegacyCleanup) {
+                    val patchedJaiby = jaiby.copy(
+                        username = "officialjaiby",
+                        displayName = if (jaiby.displayName.isBlank() ||
+                            jaiby.displayName.equals("Official Jaiby", ignoreCase = true)
+                        ) "Jibril" else jaiby.displayName,
+                        email = if (jaiby.email.isBlank() ||
+                            jaiby.email.equals("officialjaiby@leno.chat", ignoreCase = true)
+                        ) "officialjaiby@gmail.com" else jaiby.email,
+                        googleEmail = if (jaiby.googleEmail.isBlank()) "officialjaiby@gmail.com" else jaiby.googleEmail,
+                        passwordHash = jaiby.passwordHash.ifBlank { OWNER_SEED_HASH },
+                        passwordSalt = jaiby.passwordSalt.ifBlank { OWNER_SEED_SALT },
+                        role = "OWNER",
+                        isOfficial = true,
+                        isVerified = true
+                    )
+                    userDao.insertUser(patchedJaiby)
+                    accountBackupStore?.saveAccount(patchedJaiby)
+                }
             }
         } catch (e: Exception) {
             Log.e("LenoRepository", "Error setting up Official Leno account: ${e.message}")
@@ -3645,8 +4352,6 @@ class LenoRepository(
                 current?.isAdmin == true ||
                 current?.isOfficial == true ||
                 current?.userId == OFFICIAL_LENO_ID ||
-                current?.userId == "usr_officialjaiby_2026" ||
-                current?.role.equals("OWNER", ignoreCase = true) ||
                 current?.role.equals("ADMIN", ignoreCase = true)
 
         if (!isAuthorized) {
@@ -3731,7 +4436,7 @@ class LenoRepository(
         } else {
             role?.effectiveApprovedSubject.orEmpty()
         }
-        if (approvedSub.isNotBlank() && !classEntity.subject.equals(approvedSub, ignoreCase = true) && user?.isAdmin != true) {
+        if (approvedSub.isNotBlank() && !subjectsMatch(classEntity.subject, approvedSub) && user?.isAdmin != true) {
             return Result.failure(Exception("Unauthorized: Teacher can only create classes under approved subject: $approvedSub"))
         }
 
@@ -3778,13 +4483,13 @@ class LenoRepository(
 
         val effectiveIsPaid = isPaid && !price.equals("FREE", ignoreCase = true) && !price.equals("Free", ignoreCase = true)
         val effectiveFee = if (effectiveIsPaid) {
-            val clean = price.trim()
-            if (clean.isBlank() || clean.equals("FREE", ignoreCase = true) || clean.equals("Free", ignoreCase = true)) {
+            val stripped = price.trim().replace(Regex("^₦+\\s*"), "")
+            if (stripped.isBlank() || stripped.equals("FREE", ignoreCase = true)) {
                 "₦1,500"
-            } else if (clean.startsWith("₦") || clean.startsWith("N", ignoreCase = true)) {
-                clean
+            } else if (stripped.startsWith("N", ignoreCase = true)) {
+                stripped
             } else {
-                "₦$clean"
+                "₦$stripped"
             }
         } else {
             "Free"
@@ -3813,6 +4518,36 @@ class LenoRepository(
         return Result.success(updatedClass)
     }
 
+    suspend fun updateClassPinnedAnnouncement(
+        classId: String,
+        callerUserId: String,
+        announcement: String
+    ): Result<ClassEntity> {
+        val existingClass = classDao.getClassByIdSync(classId)
+            ?: return Result.failure(Exception("Class not found."))
+
+        val caller = userDao.getUserByIdSync(callerUserId)
+        val isOwner = existingClass.instructorUserId == callerUserId
+        val isAdmin = caller?.isAdmin == true
+        if (!isOwner && !isAdmin) {
+            return Result.failure(Exception("Unauthorized: Only the class teacher can update pinned notices."))
+        }
+
+        val trimmed = announcement.trim().take(400)
+        val updatedAt = if (trimmed.isNotBlank()) System.currentTimeMillis() else 0L
+        classDao.updatePinnedAnnouncement(classId, trimmed, updatedAt)
+        val updatedClass = existingClass.copy(
+            pinnedAnnouncement = trimmed,
+            pinnedAnnouncementAt = updatedAt
+        )
+        try {
+            remoteAccountService.saveClassToRemote(updatedClass)
+        } catch (e: Exception) {
+            Log.w("LenoRepository", "Firestore pinnedAnnouncement sync notice: ${e.message}")
+        }
+        return Result.success(updatedClass)
+    }
+
     suspend fun publishClassDraft(classId: String, instructorUserId: String): Result<Unit> {
         val classEntity = classDao.getClassByIdSync(classId)
             ?: return Result.failure(Exception("Class not found."))
@@ -3836,7 +4571,7 @@ class LenoRepository(
         } else {
             role?.effectiveApprovedSubject.orEmpty()
         }
-        if (approvedSub.isNotBlank() && !classEntity.subject.equals(approvedSub, ignoreCase = true) && user?.isAdmin != true) {
+        if (approvedSub.isNotBlank() && !subjectsMatch(classEntity.subject, approvedSub) && user?.isAdmin != true) {
             return Result.failure(Exception("Unauthorized: Class subject does not match approved subject."))
         }
 
@@ -4013,6 +4748,7 @@ class LenoRepository(
                 }
                 if (validRemote.isNotEmpty()) {
                     userDao.upsertRemoteUsersSafely(validRemote, activeUid.ifBlank { null })
+                    userDao.getCurrentUserSync()?.let { consolidateDuplicatesForCanonicalUser(it) }
                 }
                 for (removedId in removedIds) {
                     if (removedId != OFFICIAL_LENO_ID && removedId != "usr_officialjaiby_2026" && removedId != activeUid) {
@@ -4150,6 +4886,13 @@ class LenoRepository(
             return Result.failure(Exception("Unauthorized: Only approved Teachers can add lessons."))
         }
 
+        val approxPayloadBytes = lesson.content.toByteArray(Charsets.UTF_8).size +
+            lesson.title.toByteArray(Charsets.UTF_8).size +
+            lesson.summary.toByteArray(Charsets.UTF_8).size
+        if (approxPayloadBytes > 850_000) {
+            return Result.failure(Exception("Lesson size (${approxPayloadBytes / 1024} KB) exceeds the 850 KB cloud sync limit. Try splitting media into separate lessons."))
+        }
+
         lessonDao.insertLesson(lesson)
         val count = lessonDao.getLessonCountForClass(lesson.classId)
         classDao.updateLessonCount(lesson.classId, count)
@@ -4166,6 +4909,12 @@ class LenoRepository(
             if (callerUserId != parentClass.instructorUserId && !isCallerAdmin) {
                 return Result.failure(Exception("Unauthorized: Only the teacher who created this class can edit lessons."))
             }
+        }
+        val approxPayloadBytes = lesson.content.toByteArray(Charsets.UTF_8).size +
+            lesson.title.toByteArray(Charsets.UTF_8).size +
+            lesson.summary.toByteArray(Charsets.UTF_8).size
+        if (approxPayloadBytes > 850_000) {
+            return Result.failure(Exception("Lesson size (${approxPayloadBytes / 1024} KB) exceeds the 850 KB cloud sync limit. Try splitting media into separate lessons."))
         }
         lessonDao.insertLesson(lesson)
         remoteAccountService.updateLessonInRemote(lesson)
@@ -4295,29 +5044,43 @@ class LenoRepository(
         try {
             val localPending = teacherRoleDao.getPendingTeacherApplicationsSync()
             for (role in localPending) {
-                if (!map.containsKey(role.userId) || map[role.userId]?.isPending != true) {
+                val existing = map[role.userId]
+                if (existing == null || !existing.isPending) {
                     val user = userDao.getUserByIdSync(role.userId)
                     map[role.userId] = TeacherApplicationItem(
                         applicationId = role.userId,
                         applicantUid = role.userId,
-                        lenoId = user?.linoId ?: "",
-                        fullName = user?.displayName?.ifBlank { user.username } ?: "Leno Member",
-                        username = user?.username ?: "",
+                        lenoId = user?.linoId ?: existing?.lenoId ?: "",
+                        fullName = user?.displayName?.ifBlank { user.username } ?: existing?.fullName ?: "Leno Member",
+                        username = user?.username ?: existing?.username ?: "",
                         subject = role.effectiveApprovedSubject,
-                        qualification = role.educationQualification,
-                        experience = role.teachingExperience,
-                        status = role.status,
-                        submittedAt = role.submittedAt,
+                        qualification = role.educationQualification.ifBlank { existing?.qualification ?: "" },
+                        experience = role.teachingExperience.ifBlank { existing?.experience ?: "" },
+                        status = existing?.status?.takeIf { !it.equals("PENDING", ignoreCase = true) } ?: role.status,
+                        submittedAt = maxOf(role.submittedAt, existing?.submittedAt ?: 0L),
+                        reviewedAt = existing?.reviewedAt ?: 0L,
+                        reviewedBy = existing?.reviewedBy ?: "",
+                        rejectionReason = existing?.rejectionReason ?: "",
                         userId = role.userId,
-                        applicantName = user?.displayName?.ifBlank { user.username } ?: "Leno Member",
-                        applicantEmail = user?.email ?: "",
-                        applicantUsername = user?.username ?: "",
-                        applicantAvatarUrl = user?.avatarUrl ?: "",
+                        applicantName = user?.displayName?.ifBlank { user.username } ?: existing?.applicantName ?: "Leno Member",
+                        applicantEmail = user?.email ?: existing?.applicantEmail ?: "",
+                        applicantUsername = user?.username ?: existing?.applicantUsername ?: "",
+                        applicantAvatarUrl = user?.avatarUrl ?: existing?.applicantAvatarUrl ?: "",
                         approvedSubject = role.effectiveApprovedSubject,
                         teachingLevel = role.teachingLevel,
-                        educationQualification = role.educationQualification,
-                        teachingExperience = role.teachingExperience,
-                        teacherIntro = role.teacherIntro
+                        educationQualification = role.educationQualification.ifBlank { existing?.educationQualification ?: "" },
+                        teachingExperience = role.teachingExperience.ifBlank { existing?.teachingExperience ?: "" },
+                        teacherIntro = role.teacherIntro.ifBlank { existing?.teacherIntro ?: "" },
+                        certificateDocumentName = role.certificateDocumentName.ifBlank { existing?.certificateDocumentName ?: "" }
+                    )
+                } else if (existing.certificateDocumentName.isBlank() && role.certificateDocumentName.isNotBlank()) {
+                    map[role.userId] = existing.copy(
+                        certificateDocumentName = role.certificateDocumentName,
+                        teacherIntro = existing.teacherIntro.ifBlank { role.teacherIntro },
+                        educationQualification = existing.educationQualification.ifBlank { role.educationQualification },
+                        qualification = existing.qualification.ifBlank { role.educationQualification },
+                        teachingExperience = existing.teachingExperience.ifBlank { role.teachingExperience },
+                        experience = existing.experience.ifBlank { role.teachingExperience }
                     )
                 }
             }
@@ -4463,14 +5226,21 @@ class LenoRepository(
                 bio = remoteUser.bio.ifBlank { currentLocal.bio },
                 avatarUrl = remoteUser.avatarUrl.ifBlank { currentLocal.avatarUrl },
                 linoId = remoteUser.linoId.ifBlank { currentLocal.linoId },
+                googleEmail = remoteUser.googleEmail.trim().lowercase().ifBlank { currentLocal.googleEmail },
+                recoveryEmail = remoteUser.recoveryEmail.trim().lowercase().ifBlank { currentLocal.recoveryEmail },
                 statusMessage = remoteUser.statusMessage.ifBlank { currentLocal.statusMessage },
                 isOnline = remoteUser.isOnline,
                 lastSeen = maxOf(remoteUser.lastSeen, currentLocal.lastSeen),
                 isRestricted = remoteUser.isRestricted,
                 isVerified = remoteUser.isVerified || currentLocal.isVerified,
-                isOfficial = remoteUser.isOfficial || currentLocal.isOfficial
+                isOfficial = remoteUser.isOfficial || currentLocal.isOfficial,
+                stateLocation = if (remoteUser.updatedAt >= currentLocal.updatedAt && remoteUser.stateLocation.isNotBlank()) remoteUser.stateLocation else currentLocal.stateLocation,
+                studyTrack = if (remoteUser.updatedAt >= currentLocal.updatedAt && remoteUser.studyTrack.isNotBlank()) remoteUser.studyTrack else currentLocal.studyTrack
             )
             userDao.insertUser(updatedUser)
+            if (updatedUser.isCurrentUser) {
+                recordDeviceOwnedAccount(updatedUser)
+            }
             if (isTeacher) {
                 userDao.approveUserAsTeacher(remoteUser.userId, cleanSubject, remoteUser.updatedAt)
             }
@@ -4547,7 +5317,7 @@ class LenoRepository(
      * Fetches all registered users from Cloud Firestore for admin review and role assignment.
      */
     suspend fun fetchAllUsersForAdmin(): List<UserEntity> {
-        val ignoredUsernames = setOf("bello_maths", "ibrahim_quran", "fatima_english", "usman_skills", "jibril")
+        val ignoredUsernames = setOf("bello_maths", "ibrahim_quran", "fatima_english", "usman_skills")
         val remoteUsers = remoteAccountService.fetchAllRemoteUsers(1500)
         if (remoteUsers.isNotEmpty()) {
             userDao.upsertRemoteUsersSafely(remoteUsers, sessionManager?.getActiveUserId())
@@ -4555,11 +5325,12 @@ class LenoRepository(
         val allLocal = userDao.getAllUsersSync()
         return (remoteUsers + allLocal)
             .filter {
+                val normUname = it.username.trim().lowercase()
                 it.userId.isNotBlank() &&
                     !it.userId.endsWith("_teacher") &&
                     it.userId != "user_len_50638964" &&
                     it.userId != "test_dummy_user_to_purge" &&
-                    it.username.lowercase() !in ignoredUsernames
+                    normUname !in ignoredUsernames
             }
             .distinctBy { it.userId }
     }
@@ -4698,11 +5469,13 @@ class LenoRepository(
             Log.w("LenoRepository", "Firestore enrollment sync notice: ${e.message}")
         }
 
-        // Real-time settlement: 100% of class fee credited to teacher's settlement balance
-        if (resolvedTeacherId.isNotBlank()) {
-            val priceStr = targetClass?.price ?: "₦1,500"
-            val priceClean = priceStr.replace("₦", "").replace(",", "").trim().toDoubleOrNull() ?: 1500.0
-            teacherRoleDao.creditTeacherEarnings(resolvedTeacherId, priceClean)
+        // Real-time settlement: credit paid class fee to teacher's settlement balance
+        if (resolvedTeacherId.isNotBlank() && targetClass?.isPaid == true) {
+            val priceStr = targetClass.price
+            val priceClean = priceStr.replace("₦", "").replace(",", "").trim().toDoubleOrNull()
+            if (priceClean != null && priceClean > 0.0) {
+                teacherRoleDao.creditTeacherEarnings(resolvedTeacherId, priceClean)
+            }
         }
         return true
     }

@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -63,6 +65,7 @@ import com.example.ui.theme.LenoPrimary
 import com.example.ui.theme.LenoPrimaryLight
 import com.example.ui.theme.LenoPrimaryVeryLight
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CreateClassDialog(
     approvedSubject: String,
@@ -200,24 +203,12 @@ fun CreateClassDialog(
                 // Level Selection
                 Text("Target Level", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(modifier = Modifier.height(6.dp))
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    levels.take(3).forEach { lvl ->
-                        FilterChip(
-                            selected = selectedLevel == lvl,
-                            onClick = { selectedLevel = lvl },
-                            label = { Text(lvl, fontSize = 11.sp) }
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    levels.drop(3).forEach { lvl ->
+                    levels.forEach { lvl ->
                         FilterChip(
                             selected = selectedLevel == lvl,
                             onClick = { selectedLevel = lvl },
@@ -273,15 +264,21 @@ fun CreateClassDialog(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
                                         .padding(4.dp)
-                                        .background(Color.Black.copy(alpha = 0.6f), CircleShape)
-                                        .size(32.dp)
+                                        .size(48.dp)
                                 ) {
-                                    Icon(
-                                        Icons.Default.Delete,
-                                        contentDescription = "Remove Cover",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .background(Color.Black.copy(alpha = 0.6f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "Remove Cover",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         } else {

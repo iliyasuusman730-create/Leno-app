@@ -154,6 +154,13 @@ fun LenoNavGraph(
                 onOpenChat = { partnerId ->
                     viewModel.markChatRead(partnerId)
                     navController.navigate(Screen.ChatDetail.createRoute(partnerId))
+                },
+                onOpenProfile = { targetUid ->
+                    navController.navigate(Screen.UserProfile.createRoute(targetUid))
+                },
+                onOpenHashtag = { tag ->
+                    viewModel.openHashtagFeed(tag)
+                    navController.popBackStack(Screen.Main.route, inclusive = false)
                 }
             )
         }

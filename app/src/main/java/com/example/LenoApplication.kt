@@ -2,13 +2,24 @@ package com.example
 
 import android.app.Application
 import android.content.Context
+import android.net.Uri
+import android.util.Base64
 import android.util.Log
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.decode.DataSource
+import coil.decode.ImageSource
+import coil.fetch.FetchResult
+import coil.fetch.Fetcher
+import coil.fetch.SourceResult
+import coil.request.Options
 import com.example.util.NotificationHelper
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import okio.Buffer
 
-class LenoApplication : Application() {
+class LenoApplication : Application(), ImageLoaderFactory {
     companion object {
         private const val TAG = "FirebaseStartup"
         var instance: LenoApplication? = null
@@ -81,6 +92,49 @@ class LenoApplication : Application() {
             Log.i(TAG, "Firebase initialized: app=${app?.name}, databaseId=$dbId, authUid=${currentUser?.uid ?: "none"}")
         } catch (e: Exception) {
             Log.w(TAG, "initFirebase notice: ${e.message}")
+        }
+    }
+
+    override fun newImageLoader(): ImageLoader {
+        return ImageLoader.Builder(this)
+            .components {
+                add(DataUriFetcher.Factory())
+            }
+            .crossfade(true)
+            .build()
+    }
+}
+
+private class DataUriFetcher(
+    private val dataUri: Uri,
+    private val options: Options
+) : Fetcher {
+    override suspend fun fetch(): FetchResult {
+        val raw = dataUri.toString()
+        val commaIdx = raw.indexOf(',')
+        if (commaIdx <= 4) {
+            error("Invalid data URI")
+        }
+        val header = raw.substring(5, commaIdx)
+        val mimeType = header.substringBefore(';').trim().ifBlank { "image/jpeg" }
+        val payload = raw.substring(commaIdx + 1)
+        val bytes = if (header.contains(";base64", ignoreCase = true)) {
+            Base64.decode(payload, Base64.DEFAULT)
+        } else {
+            Uri.decode(payload).toByteArray(Charsets.UTF_8)
+        }
+        val buffer = Buffer().write(bytes)
+        return SourceResult(
+            source = ImageSource(source = buffer, context = options.context),
+            mimeType = mimeType,
+            dataSource = DataSource.MEMORY
+        )
+    }
+
+    class Factory : Fetcher.Factory<Uri> {
+        override fun create(data: Uri, options: Options, imageLoader: ImageLoader): Fetcher? {
+            if (!data.scheme.equals("data", ignoreCase = true)) return null
+            return DataUriFetcher(data, options)
         }
     }
 }

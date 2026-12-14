@@ -101,9 +101,9 @@ fun ContactSupportDialog(
 
     // Tabs differentiation: Owner/Admin has Complaints Inbox as primary tab
     val tabTitles = if (isOwnerOrAdmin) {
-        listOf("Complaints Inbox (${openSupportChats.size})", "Support Channel", "FAQ", "Hotline")
+        listOf("Complaints Inbox (${openSupportChats.size})", "Support Channel", "FAQ", "Support Desk")
     } else {
-        listOf("Submit Complaint", "FAQ", "Hotline")
+        listOf("Submit Complaint", "FAQ", "Support Desk")
     }
 
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -167,7 +167,7 @@ fun ContactSupportDialog(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
-                                OfficialVerifiedBadge(size = 14.dp)
+                                OfficialVerifiedBadge(size = 14.dp, isGold = true)
                             }
                             Text(
                                 text = if (isOwnerOrAdmin) "Owner Complaints Inbox • Two-Way Replies" else "Leno Help Desk • Live Support",
@@ -857,7 +857,7 @@ private fun SupportChannelOverviewCard(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        OfficialVerifiedBadge(size = 14.dp)
+                        OfficialVerifiedBadge(size = 14.dp, isGold = true)
                     }
                     Text(
                         text = "Verified Support Channel • Always Active",
@@ -970,7 +970,7 @@ private fun HotlineTab(onGoToChat: () -> Unit) {
             Spacer(modifier = Modifier.height(12.dp))
 
             Text(
-                text = "Leno Beta Support",
+                text = "Leno Live Support Desk",
                 fontWeight = FontWeight.Bold,
                 fontSize = 17.sp,
                 color = MaterialTheme.colorScheme.onSurface
@@ -979,7 +979,7 @@ private fun HotlineTab(onGoToChat: () -> Unit) {
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = "We are in FREE Beta - Chat support only for now. Email support coming soon.",
+                text = "Connect directly with verified Leno support specialists via real-time in-app chat for help with your account, classes, or safety.",
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,

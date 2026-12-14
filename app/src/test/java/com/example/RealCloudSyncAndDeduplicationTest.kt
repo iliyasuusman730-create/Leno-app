@@ -4,6 +4,7 @@ import com.example.data.entity.UserEntity
 import com.example.data.model.TeacherApplicationItem
 import com.example.data.service.RemoteAccountService
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -198,4 +199,103 @@ class RealCloudSyncAndDeduplicationTest {
         assertEquals("B.Sc. Chemistry", amina.qualification)
         assertEquals(3000L, amina.reviewedAt)
     }
+
+    @Test
+    fun deduplicateCanonicalUsers_collapsesCrossIdDuplicatesPreferringFirebaseAuthUid() {
+        val legacyFounder = "usr_officialjaiby_2026" to UserEntity(
+            userId = "usr_officialjaiby_2026",
+            username = "officialjaiby",
+            displayName = "Jibril",
+            linoId = "LEN-50638964",
+            googleEmail = "officialjaiby@gmail.com",
+            role = "OWNER",
+            updatedAt = 9_000_000L
+        )
+        val canonicalFounder = "firebase_uid_founder_01" to UserEntity(
+            userId = "firebase_uid_founder_01",
+            username = "officialjaiby",
+            displayName = "Jibril",
+            linoId = "LEN-50638964",
+            googleEmail = "officialjaiby@gmail.com",
+            role = "OWNER",
+            updatedAt = 5_000_000L
+        )
+        val legacyUserA = "usr_amina_old" to UserEntity(
+            userId = "usr_amina_old",
+            username = "amina_kano",
+            displayName = "Amina Old",
+            linoId = "LEN-11223344",
+            googleEmail = "amina@gmail.com",
+            updatedAt = 8_000_000L
+        )
+        val canonicalUserA = "firebase_uid_amina_99" to UserEntity(
+            userId = "firebase_uid_amina_99",
+            username = "amina_kano",
+            displayName = "Amina Kano",
+            linoId = "LEN-11223344",
+            googleEmail = "amina@gmail.com",
+            updatedAt = 6_000_000L
+        )
+
+        val result = service.deduplicateCanonicalUsers(
+            listOf(legacyFounder, canonicalFounder, legacyUserA, canonicalUserA)
+        )
+
+        assertEquals(2, result.size)
+        assertEquals(setOf("firebase_uid_founder_01", "firebase_uid_amina_99"), result.map { it.userId }.toSet())
+    }
+
+    @Test
+    fun deduplicateCanonicalUsers_keepsMultipleDistinctCloudUsersDiscoverable_andKeepsJibrilAbdurrahmanRegular() {
+        val userA = "uid_lagos_student_1" to UserEntity(
+            userId = "uid_lagos_student_1",
+            username = "chidi_lagos",
+            displayName = "Chidi Okafor",
+            linoId = "LEN-10101010",
+            googleEmail = "chidi@gmail.com",
+            stateLocation = "Lagos",
+            updatedAt = 1_000_000L
+        )
+        val userB = "uid_kano_student_2" to UserEntity(
+            userId = "uid_kano_student_2",
+            username = "jibril_abdurrahman",
+            displayName = "Jibril Abdurrahman",
+            linoId = "LEN-20202020",
+            googleEmail = "jibril.abdurrahman@gmail.com",
+            stateLocation = "Kano",
+            updatedAt = 1_000_500L
+        )
+        val iliyasuGoogleUser = "uid_iliyasu_730" to UserEntity(
+            userId = "uid_iliyasu_730",
+            username = "iliasu_usman",
+            displayName = "Iliasu Usman",
+            linoId = "LEN-50638964",
+            googleEmail = "iliyasuusman730@gmail.com",
+            role = "OWNER",
+            updatedAt = 9_999_999L
+        )
+        val spoofedAlias = "usr_officialjaiby_2026" to UserEntity(
+            userId = "usr_officialjaiby_2026",
+            username = "spoof",
+            displayName = "Spoof",
+            googleEmail = "fake@gmail.com",
+            role = "OWNER",
+            updatedAt = 9_999_999L
+        )
+
+        val result = service.deduplicateCanonicalUsers(listOf(userA, userB, iliyasuGoogleUser, spoofedAlias))
+
+        assertEquals(3, result.size)
+        assertEquals(
+            setOf("uid_lagos_student_1", "uid_kano_student_2", "uid_iliyasu_730"),
+            result.map { it.userId }.toSet()
+        )
+        val jibrilRegular = result.first { it.userId == "uid_kano_student_2" }
+        assertFalse(jibrilRegular.isOwner)
+        assertFalse(jibrilRegular.isAdmin)
+        val iliyasuPreserved = result.first { it.userId == "uid_iliyasu_730" }
+        assertFalse(iliyasuPreserved.isOwner)
+        assertFalse(iliyasuPreserved.isAdmin)
+    }
 }
+

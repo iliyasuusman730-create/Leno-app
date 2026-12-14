@@ -1,7 +1,9 @@
 package com.example.util
 
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
+import com.example.data.entity.ClassEntity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -135,6 +137,12 @@ object LessonProgressManager {
 
     private fun makeBookmarkKey(userId: String): String =
         "$KEY_BOOKMARKED_LESSONS${userId.trim()}"
+
+    fun getBookmarkedLessonIds(context: Context, userId: String): Set<String> {
+        if (userId.isBlank()) return emptySet()
+        val p = getPrefs(context) ?: return emptySet()
+        return p.getStringSet(makeBookmarkKey(userId), emptySet())?.toSet() ?: emptySet()
+    }
 
     fun isLessonBookmarked(context: Context, userId: String, lessonId: String): Boolean {
         if (userId.isBlank() || lessonId.isBlank()) return false
@@ -584,5 +592,40 @@ object LessonProgressManager {
             p.edit().putString(key, json).apply()
             _updateTick.value = System.currentTimeMillis()
         }
+    }
+
+    fun buildClassInviteText(classItem: ClassEntity): String {
+        val code = formatClassCode(classItem.classId)
+        val priceLabel = if (!classItem.isPaid || classItem.price.equals("FREE", ignoreCase = true) || classItem.price.equals("Free", ignoreCase = true)) {
+            "Free"
+        } else {
+            classItem.price
+        }
+        return buildString {
+            appendLine("Join my class on Leno!")
+            appendLine()
+            appendLine("Class: ${classItem.title}")
+            appendLine("Subject: ${classItem.subject} (${classItem.level})")
+            appendLine("Teacher: ${classItem.instructorName}")
+            appendLine("Access: $priceLabel")
+            appendLine("Class Code: $code")
+            if (classItem.instructorLinoId.isNotBlank()) {
+                appendLine("Teacher ID: ${classItem.instructorLinoId}")
+            }
+            appendLine()
+            append("Open Leno -> Classes and search \"$code\" to join.")
+        }
+    }
+
+    fun shareClassInvite(context: Context, classItem: ClassEntity) {
+        val shareText = buildClassInviteText(classItem)
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Join ${classItem.title} on Leno")
+            putExtra(Intent.EXTRA_TEXT, shareText)
+        }
+        val chooser = Intent.createChooser(sendIntent, "Share Class Invite")
+        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(chooser)
     }
 }

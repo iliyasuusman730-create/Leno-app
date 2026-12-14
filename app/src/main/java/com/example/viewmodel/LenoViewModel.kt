@@ -22,6 +22,16 @@ import com.example.data.entity.UserSettingsEntity
 import com.example.data.model.TeacherApplicationItem
 import com.example.data.model.SupportChatItem
 import com.example.data.model.SupportMessageItem
+import com.example.data.model.CommunityComment
+import com.example.data.model.CommunityHashtag
+import com.example.data.model.CommunityParser
+import com.example.data.model.CommunityPost
+import com.example.data.model.CommunityReport
+import com.example.data.model.CommunityRepost
+import com.example.data.model.School
+import com.example.data.model.SchoolComment
+import com.example.data.model.SchoolPost
+import com.example.data.model.UserFollowRecord
 import com.example.data.service.FirebaseStorageService
 import com.example.data.service.RemoteAccountService
 import com.example.util.SecurityEvent
@@ -192,9 +202,6 @@ class LenoViewModel @JvmOverloads constructor(
     private var userDocumentListener: ListenerRegistration? = null
     private var classesListener: ListenerRegistration? = null
     private var enrollmentsListener: ListenerRegistration? = null
-    private var contactsListener: ListenerRegistration? = null
-    private var incomingFriendRequestsListener: ListenerRegistration? = null
-    private var outgoingFriendRequestsListener: ListenerRegistration? = null
     private var notificationsListener: ListenerRegistration? = null
     private var allUsersListener: ListenerRegistration? = null
     private var activeChatPartnerListener: ListenerRegistration? = null
@@ -209,6 +216,133 @@ class LenoViewModel @JvmOverloads constructor(
     private var activeClassCertificatesListener: ListenerRegistration? = null
     private var observedClassroomId: String? = null
     private var adminDirectoryMonitorJob: Job? = null
+
+    // Leno Community Real-Time State & Listeners
+    private var communityPostsListener: ListenerRegistration? = null
+    private var communityRepostsListener: ListenerRegistration? = null
+    private var communityHashtagsListener: ListenerRegistration? = null
+    private var communityCommentsListener: ListenerRegistration? = null
+    private var communityReportsListener: ListenerRegistration? = null
+    private var myFollowersListener: ListenerRegistration? = null
+    private var myFollowingListener: ListenerRegistration? = null
+    private var viewedFollowersListener: ListenerRegistration? = null
+    private var viewedFollowingListener: ListenerRegistration? = null
+
+    private val _communityPosts = MutableStateFlow<List<CommunityPost>>(emptyList())
+    val communityPosts: StateFlow<List<CommunityPost>> = _communityPosts.asStateFlow()
+
+    private val _communityReposts = MutableStateFlow<List<CommunityRepost>>(emptyList())
+    val communityReposts: StateFlow<List<CommunityRepost>> = _communityReposts.asStateFlow()
+
+    private val _communityFeedLimit = MutableStateFlow(50L)
+    val communityFeedLimit: StateFlow<Long> = _communityFeedLimit.asStateFlow()
+
+    private val _userProfilePosts = MutableStateFlow<List<CommunityPost>>(emptyList())
+    val userProfilePosts: StateFlow<List<CommunityPost>> = _userProfilePosts.asStateFlow()
+
+    private val _userProfileRepostedPosts = MutableStateFlow<List<Pair<CommunityRepost, CommunityPost>>>(emptyList())
+    val userProfileRepostedPosts: StateFlow<List<Pair<CommunityRepost, CommunityPost>>> = _userProfileRepostedPosts.asStateFlow()
+
+    private val _communityHashtags = MutableStateFlow<List<CommunityHashtag>>(emptyList())
+    val communityHashtags: StateFlow<List<CommunityHashtag>> = _communityHashtags.asStateFlow()
+
+    private val _likedPostIds = MutableStateFlow<Set<String>>(emptySet())
+    val likedPostIds: StateFlow<Set<String>> = _likedPostIds.asStateFlow()
+
+    private val _repostedPostIds = MutableStateFlow<Set<String>>(emptySet())
+    val repostedPostIds: StateFlow<Set<String>> = _repostedPostIds.asStateFlow()
+
+    private val _remoteHelpfulSolutionsCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val helpfulSolutionsCounts: StateFlow<Map<String, Int>> = combine(
+        _communityPosts,
+        _remoteHelpfulSolutionsCounts
+    ) { posts, remoteCounts ->
+        val feedCounts = CommunityParser.countHelpfulSolutionsBySolver(posts)
+        if (remoteCounts.isEmpty()) {
+            feedCounts
+        } else {
+            val merged = LinkedHashMap<String, Int>(feedCounts)
+            remoteCounts.forEach { (uid, cnt) ->
+                merged[uid] = maxOf(merged[uid] ?: 0, cnt)
+            }
+            merged
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = emptyMap()
+    )
+
+    private val _isLoadingCommunity = MutableStateFlow(false)
+    val isLoadingCommunity: StateFlow<Boolean> = _isLoadingCommunity.asStateFlow()
+
+    private val _isRefreshingCommunity = MutableStateFlow(false)
+    val isRefreshingCommunity: StateFlow<Boolean> = _isRefreshingCommunity.asStateFlow()
+
+    private val _communityError = MutableStateFlow<String?>(null)
+    val communityError: StateFlow<String?> = _communityError.asStateFlow()
+
+    private val _activeCommentsPostId = MutableStateFlow<String?>(null)
+    val activeCommentsPostId: StateFlow<String?> = _activeCommentsPostId.asStateFlow()
+
+    private val recordedPostViewIds = mutableSetOf<String>()
+
+    private val _activePostComments = MutableStateFlow<List<CommunityComment>>(emptyList())
+    val activePostComments: StateFlow<List<CommunityComment>> = _activePostComments.asStateFlow()
+
+    private val _selectedHashtag = MutableStateFlow<String?>(null)
+    val selectedHashtag: StateFlow<String?> = _selectedHashtag.asStateFlow()
+
+    private val _communityReports = MutableStateFlow<List<CommunityReport>>(emptyList())
+    val communityReports: StateFlow<List<CommunityReport>> = _communityReports.asStateFlow()
+
+    private val _pendingCommunityPostId = MutableStateFlow<String?>(null)
+    val pendingCommunityPostId: StateFlow<String?> = _pendingCommunityPostId.asStateFlow()
+
+    private val _pendingOpenSchoolsDirectory = MutableStateFlow(false)
+    val pendingOpenSchoolsDirectory: StateFlow<Boolean> = _pendingOpenSchoolsDirectory.asStateFlow()
+
+    private val _myFollowers = MutableStateFlow<List<UserFollowRecord>>(emptyList())
+    val myFollowers: StateFlow<List<UserFollowRecord>> = _myFollowers.asStateFlow()
+
+    private val _myFollowing = MutableStateFlow<List<UserFollowRecord>>(emptyList())
+    val myFollowing: StateFlow<List<UserFollowRecord>> = _myFollowing.asStateFlow()
+
+    private val _viewedUserFollowers = MutableStateFlow<List<UserFollowRecord>>(emptyList())
+    val viewedUserFollowers: StateFlow<List<UserFollowRecord>> = _viewedUserFollowers.asStateFlow()
+
+    private val _viewedUserFollowing = MutableStateFlow<List<UserFollowRecord>>(emptyList())
+    val viewedUserFollowing: StateFlow<List<UserFollowRecord>> = _viewedUserFollowing.asStateFlow()
+
+    // Leno Schools Real-Time State & Listeners
+    private var schoolsListener: ListenerRegistration? = null
+    private var followedSchoolsListener: ListenerRegistration? = null
+    private var activeSchoolPostsListener: ListenerRegistration? = null
+    private var activeSchoolCommentsListener: ListenerRegistration? = null
+
+    private val _schools = MutableStateFlow<List<School>>(emptyList())
+    val schools: StateFlow<List<School>> = _schools.asStateFlow()
+
+    private val _followedSchoolIds = MutableStateFlow<Set<String>>(emptySet())
+    val followedSchoolIds: StateFlow<Set<String>> = _followedSchoolIds.asStateFlow()
+
+    private val _isLoadingSchools = MutableStateFlow(false)
+    val isLoadingSchools: StateFlow<Boolean> = _isLoadingSchools.asStateFlow()
+
+    private val _activeSchoolId = MutableStateFlow<String?>(null)
+    val activeSchoolId: StateFlow<String?> = _activeSchoolId.asStateFlow()
+
+    private val _activeSchoolPosts = MutableStateFlow<List<SchoolPost>>(emptyList())
+    val activeSchoolPosts: StateFlow<List<SchoolPost>> = _activeSchoolPosts.asStateFlow()
+
+    private val _likedSchoolPostIds = MutableStateFlow<Set<String>>(emptySet())
+    val likedSchoolPostIds: StateFlow<Set<String>> = _likedSchoolPostIds.asStateFlow()
+
+    private val _activeSchoolCommentsPostId = MutableStateFlow<String?>(null)
+    val activeSchoolCommentsPostId: StateFlow<String?> = _activeSchoolCommentsPostId.asStateFlow()
+
+    private val _activeSchoolComments = MutableStateFlow<List<SchoolComment>>(emptyList())
+    val activeSchoolComments: StateFlow<List<SchoolComment>> = _activeSchoolComments.asStateFlow()
 
     // Admin directory of all users for role management
     private val _adminDirectoryUsers = MutableStateFlow<List<UserEntity>>(emptyList())
@@ -234,16 +368,7 @@ class LenoViewModel @JvmOverloads constructor(
         initialValue = emptyList()
     )
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val contactsList: StateFlow<List<UserEntity>> = currentUser
-        .flatMapLatest { user ->
-            if (user != null) repository.getContactsForUser(user.userId)
-            else flowOf(emptyList())
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = emptyList()
-        )
+    val contactsList: StateFlow<List<UserEntity>> = MutableStateFlow(emptyList())
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val chatPartners: StateFlow<List<UserEntity>> = currentUser
@@ -354,27 +479,9 @@ class LenoViewModel @JvmOverloads constructor(
             initialValue = emptyList()
         )
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val pendingRequests: StateFlow<List<FriendshipEntity>> = currentUser
-        .flatMapLatest { user ->
-            if (user != null) repository.getPendingRequestsForUser(user.userId)
-            else flowOf(emptyList())
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = emptyList()
-        )
+    val pendingRequests: StateFlow<List<FriendshipEntity>> = MutableStateFlow(emptyList())
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val pendingRequestUsers: StateFlow<List<UserEntity>> = currentUser
-        .flatMapLatest { user ->
-            if (user != null) repository.getPendingRequestUsers(user.userId)
-            else flowOf(emptyList())
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = emptyList()
-        )
+    val pendingRequestUsers: StateFlow<List<UserEntity>> = MutableStateFlow(emptyList())
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val unreadNotificationCount: StateFlow<Int> = currentUser
@@ -410,10 +517,52 @@ class LenoViewModel @JvmOverloads constructor(
         )
 
     val pinnedChatIds: StateFlow<Set<String>> = repository.pinnedChatIds
+    val mutedChatIds: StateFlow<Set<String>> = repository.mutedChatIds
     val starredMessageIds: StateFlow<Set<String>> = repository.starredMessageIds
+    val savedPostIds: StateFlow<Set<String>> = repository.savedPostIds
+    val savedLessonIds: StateFlow<Set<String>> = repository.savedLessonIds
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val lastMessageTimestamps: StateFlow<Map<String, Long>> = currentUser
+        .flatMapLatest { user ->
+            if (user != null) repository.getLastMessageTimestampsForUser(user.userId)
+            else flowOf(emptyMap())
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyMap()
+        )
 
     fun togglePinChat(partnerId: String): Boolean = repository.togglePinChat(partnerId)
+    fun togglePinChatOutcome(partnerId: String): com.example.data.PinChatOutcome =
+        repository.togglePinChatOutcome(partnerId)
     fun isChatPinned(partnerId: String): Boolean = repository.isChatPinned(partnerId)
+    fun toggleMuteChat(partnerId: String): Boolean = repository.toggleMuteChat(partnerId)
+    fun isChatMuted(partnerId: String): Boolean = repository.isChatMuted(partnerId)
+    fun toggleSaveCommunityPost(postId: String): Boolean = repository.toggleSaveCommunityPost(postId)
+    fun toggleSaveLesson(lessonId: String): Boolean = repository.toggleSaveLesson(lessonId)
+
+    fun clearChatHistory(partnerId: String, onResult: (Boolean, String) -> Unit = { _, _ -> }) {
+        viewModelScope.launch {
+            val res = repository.clearChatHistory(partnerId)
+            if (res.isSuccess) {
+                onResult(true, "Chat history cleared")
+            } else {
+                onResult(false, res.exceptionOrNull()?.message ?: "Could not clear chat history.")
+            }
+        }
+    }
+
+    fun deleteConversation(partnerId: String, onResult: (Boolean, String) -> Unit = { _, _ -> }) {
+        viewModelScope.launch {
+            val res = repository.deleteConversation(partnerId)
+            if (res.isSuccess) {
+                onResult(true, "Conversation deleted")
+            } else {
+                onResult(false, res.exceptionOrNull()?.message ?: "Could not delete conversation.")
+            }
+        }
+    }
 
     fun toggleStarMessage(messageId: String): Boolean = repository.toggleStarMessage(messageId)
     fun isMessageStarred(messageId: String): Boolean = repository.isMessageStarred(messageId)
@@ -423,6 +572,14 @@ class LenoViewModel @JvmOverloads constructor(
 
     private val _isCloudAuthenticated = MutableStateFlow(repository.isCloudAuthenticated())
     val isCloudAuthenticated: StateFlow<Boolean> = _isCloudAuthenticated.asStateFlow()
+
+    private val _isRestoringCloudSession = MutableStateFlow(false)
+    val isRestoringCloudSession: StateFlow<Boolean> = _isRestoringCloudSession.asStateFlow()
+
+    private var activityRef: java.lang.ref.WeakReference<Activity>? = null
+    private var lastSilentRestoreAttemptMs: Long = 0L
+    private var lastSilentRestoreUserId: String? = null
+    private var lastSilentRestoreHadActivity: Boolean = false
 
     // Real-time open support chats for Owner/Admin Console (requires cloud auth + admin/owner role)
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -514,6 +671,9 @@ class LenoViewModel @JvmOverloads constructor(
 
                             repository.ensureInitialOfficialMessageForUser(user.userId)
                             attachCloudListenersForUser(user)
+                            if (!repository.isCloudAuthenticated() && user.googleEmail.isNotBlank()) {
+                                tryRestoreGoogleCloudSessionSilently(user)
+                            }
                         } catch (e: Exception) {
                             Log.w("LenoViewModel", "Notice syncing user resources: ${e.message}")
                         }
@@ -529,12 +689,6 @@ class LenoViewModel @JvmOverloads constructor(
                         classesListener = null
                         enrollmentsListener?.remove()
                         enrollmentsListener = null
-                        contactsListener?.remove()
-                        contactsListener = null
-                        incomingFriendRequestsListener?.remove()
-                        incomingFriendRequestsListener = null
-                        outgoingFriendRequestsListener?.remove()
-                        outgoingFriendRequestsListener = null
                         notificationsListener?.remove()
                         notificationsListener = null
                         lessonProgressListener?.remove()
@@ -566,10 +720,125 @@ class LenoViewModel @JvmOverloads constructor(
                         activeChatPartnerListener = null
                         activeChatTypingListener?.remove()
                         activeChatTypingListener = null
+                        stopCommunityListeners()
                     }
                 }
             } catch (e: Exception) {
                 Log.w("LenoViewModel", "Notice in currentUser collector: ${e.message}")
+            }
+        }
+    }
+
+    fun attachActivityAndRestoreCloudSync(activity: Activity) {
+        activityRef = java.lang.ref.WeakReference(activity)
+        val user = currentUser.value ?: return
+        if (!repository.isCloudAuthenticated() && user.googleEmail.isNotBlank()) {
+            tryRestoreGoogleCloudSessionSilently(user, activityOverride = activity)
+        }
+    }
+
+    private fun tryRestoreGoogleCloudSessionSilently(
+        user: UserEntity,
+        activityOverride: Activity? = activityRef?.get(),
+        forceRetry: Boolean = false
+    ) {
+        val linkedEmail = user.googleEmail.trim().lowercase()
+        if (linkedEmail.isBlank() || !linkedEmail.contains("@")) return
+        if (repository.isCloudAuthenticated()) {
+            _isCloudAuthenticated.value = true
+            return
+        }
+        val appContext = getApplication<Application>()
+        if (!com.example.util.NetworkUtils.isNetworkAvailable(appContext)) return
+        if (_isRestoringCloudSession.value) return
+
+        val resolvedActivity = activityOverride ?: activityRef?.get()
+        val hasActivityContext = resolvedActivity != null && !resolvedActivity.isFinishing && !resolvedActivity.isDestroyed
+        val now = System.currentTimeMillis()
+        if (!forceRetry &&
+            lastSilentRestoreUserId == user.userId &&
+            (now - lastSilentRestoreAttemptMs) < 15_000L &&
+            (lastSilentRestoreHadActivity || !hasActivityContext)
+        ) {
+            return
+        }
+        lastSilentRestoreUserId = user.userId
+        lastSilentRestoreAttemptMs = now
+        lastSilentRestoreHadActivity = hasActivityContext
+
+        val targetContext: android.content.Context = if (hasActivityContext) resolvedActivity else appContext
+        _isRestoringCloudSession.value = true
+        com.example.util.GoogleAuthHelper.attemptAutoSignIn(
+            context = targetContext,
+            scope = viewModelScope,
+            expectedEmail = linkedEmail,
+            onAuthSuccess = { fbUser ->
+                viewModelScope.launch {
+                    try {
+                        val active = currentUser.value ?: user
+                        if (fbUser.uid != active.userId) {
+                            val linkRes = repository.connectGoogleAccount(active.userId, fbUser)
+                            val updated = linkRes.getOrNull() ?: active
+                            _isCloudAuthenticated.value = repository.isCloudAuthenticated()
+                            attachCloudListenersForUser(updated)
+                        } else {
+                            _isCloudAuthenticated.value = repository.isCloudAuthenticated()
+                            attachCloudListenersForUser(active)
+                            repository.syncAllRemoteUsersIntoRoom()
+                            repository.syncAllUserChatsAndMessages(active.userId)
+                        }
+                    } catch (e: Exception) {
+                        Log.w("LenoViewModel", "Notice restoring cloud session: ${e.message}")
+                    } finally {
+                        _isRestoringCloudSession.value = false
+                    }
+                }
+            },
+            onUnauthenticated = {
+                _isRestoringCloudSession.value = false
+            }
+        )
+    }
+
+    fun resumeGoogleSessionForCurrentUser(
+        firebaseUser: com.google.firebase.auth.FirebaseUser,
+        onResult: (Result<UserEntity>) -> Unit
+    ) {
+        val active = currentUser.value
+        if (active == null) {
+            completeGoogleSignIn(firebaseUser, onResult)
+            return
+        }
+        val expected = active.googleEmail.trim().lowercase()
+        val picked = com.example.util.GoogleAuthHelper.resolveFirebaseUserEmail(firebaseUser).orEmpty()
+        if (expected.isNotBlank() && picked.isNotBlank() && !picked.equals(expected, ignoreCase = true)) {
+            viewModelScope.launch {
+                com.example.util.GoogleAuthHelper.signOut(getApplication(), clearCredentialState = false)
+                _isCloudAuthenticated.value = false
+                onResult(
+                    Result.failure(
+                        Exception("Please choose your connected Google account ($expected) to resume sync.")
+                    )
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            if (firebaseUser.uid != active.userId) {
+                val linkRes = repository.connectGoogleAccount(active.userId, firebaseUser)
+                val updated = linkRes.getOrNull()
+                _isCloudAuthenticated.value = repository.isCloudAuthenticated()
+                if (updated != null) {
+                    refreshSecurityState(updated.userId)
+                    attachCloudListenersForUser(updated)
+                }
+                onResult(linkRes)
+            } else {
+                _isCloudAuthenticated.value = repository.isCloudAuthenticated()
+                attachCloudListenersForUser(active)
+                repository.syncAllRemoteUsersIntoRoom()
+                repository.syncAllUserChatsAndMessages(active.userId)
+                onResult(Result.success(active))
             }
         }
     }
@@ -616,15 +885,6 @@ class LenoViewModel @JvmOverloads constructor(
         enrollmentsListener?.remove()
         enrollmentsListener = repository.listenToUserEnrollments(user.userId) { }
 
-        contactsListener?.remove()
-        contactsListener = repository.listenToContacts(user.userId)
-
-        incomingFriendRequestsListener?.remove()
-        incomingFriendRequestsListener = repository.listenToIncomingFriendRequests(user.userId)
-
-        outgoingFriendRequestsListener?.remove()
-        outgoingFriendRequestsListener = repository.listenToOutgoingFriendRequests(user.userId)
-
         notificationsListener?.remove()
         notificationsListener = repository.listenToUserNotifications(user.userId)
 
@@ -634,18 +894,18 @@ class LenoViewModel @JvmOverloads constructor(
         userCertificatesListener?.remove()
         userCertificatesListener = repository.listenToUserCertificates(user.userId)
 
-        if (allUsersListener == null) {
-            allUsersListener = repository.listenToAllUsers()
-        }
+        allUsersListener?.remove()
+        allUsersListener = repository.listenToAllUsers()
 
         viewModelScope.launch {
             repository.syncFcmToken(user.userId)
             repository.syncAllRemoteUsersIntoRoom()
             repository.syncAllUserChatsAndMessages(user.userId)
-            repository.syncRemoteContactsIntoRoom(user.userId)
             repository.syncClassesFromRemote()
             repository.syncEnrollmentsFromRemote(user.userId)
         }
+
+        startCommunityListeners(user)
 
         if (user.isAdmin || user.isOwner) {
             startTeacherApplicationsMonitor()
@@ -754,7 +1014,6 @@ class LenoViewModel @JvmOverloads constructor(
             val myId = currentUser.value?.userId ?: repository.sessionManager?.getActiveUserId()
             if (!myId.isNullOrBlank()) {
                 repository.syncAllUserChatsAndMessages(myId)
-                repository.syncRemoteContactsIntoRoom(myId)
             }
             repository.syncAllRemoteUsersIntoRoom()
             delay(600)
@@ -905,10 +1164,32 @@ class LenoViewModel @JvmOverloads constructor(
         }
     }
 
-    fun checkUsernameAvailable(username: String, onResult: (Result<Boolean>) -> Unit) {
+    fun checkUsernameAvailable(
+        username: String,
+        excludeUserId: String? = null,
+        onResult: (Result<Boolean>) -> Unit
+    ) {
         viewModelScope.launch {
-            val res = repository.checkUsernameAvailability(username)
+            val res = repository.checkUsernameAvailability(username, excludeUserId)
             onResult(res)
+        }
+    }
+
+    fun suggestAvailableUsernames(
+        displayName: String,
+        email: String,
+        excludeUserId: String? = null,
+        count: Int = 2,
+        onResult: (List<String>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val suggestions = repository.suggestAvailableUsernames(
+                displayName = displayName,
+                email = email,
+                excludeUserId = excludeUserId,
+                count = count
+            )
+            onResult(suggestions)
         }
     }
 
@@ -955,6 +1236,10 @@ class LenoViewModel @JvmOverloads constructor(
                         _isSecurityPinEnabled.value = pinEnabled
                         _isAppLocked.value = pinEnabled
                         _securityEvents.value = repository.getSecurityEvents(u.userId)
+                        _isCloudAuthenticated.value = repository.isCloudAuthenticated()
+                        if (!repository.isCloudAuthenticated() && u.googleEmail.isNotBlank()) {
+                            tryRestoreGoogleCloudSessionSilently(u, forceRetry = true)
+                        }
                     }
                     showNotification("Switched to @${u?.username ?: "user"} (${u?.displayName ?: ""})")
                 }
@@ -976,6 +1261,10 @@ class LenoViewModel @JvmOverloads constructor(
                         hasCheckedStartupLockForUserId = u.userId
                         _isAppLocked.value = false
                         refreshSecurityState(u.userId)
+                        _isCloudAuthenticated.value = repository.isCloudAuthenticated()
+                        if (!repository.isCloudAuthenticated() && u.googleEmail.isNotBlank()) {
+                            tryRestoreGoogleCloudSessionSilently(u, forceRetry = true)
+                        }
                     }
                     showNotification("Welcome back, ${u?.displayName ?: "User"}!")
                 }
@@ -1036,6 +1325,20 @@ class LenoViewModel @JvmOverloads constructor(
         }
     }
 
+    fun deleteNotification(id: String) {
+        viewModelScope.launch {
+            repository.deleteNotification(id)
+        }
+    }
+
+    fun clearAllNotifications() {
+        val myId = currentUser.value?.userId ?: return
+        viewModelScope.launch {
+            repository.clearAllNotifications(myId)
+            showNotification("All notifications cleared")
+        }
+    }
+
     fun blockUser(targetId: String, reason: String? = null) {
         val myId = currentUser.value?.userId ?: return
         viewModelScope.launch {
@@ -1067,14 +1370,33 @@ class LenoViewModel @JvmOverloads constructor(
         avatarUrl: String,
         statusMessage: String,
         phoneNumber: String = "",
+        stateLocation: String? = null,
+        studyTrack: String? = null,
         onComplete: (Result<UserEntity>) -> Unit = {}
     ) {
         val myId = currentUser.value?.userId ?: return
         viewModelScope.launch {
             val resolvedAvatar = resolveCrossDeviceAvatar(avatarUrl.trim(), myId)
-            val result = repository.updateProfile(myId, displayName, username, bio, resolvedAvatar, statusMessage, phoneNumber)
+            val result = repository.updateProfile(
+                userId = myId,
+                displayName = displayName,
+                username = username,
+                bio = bio,
+                avatarUrl = resolvedAvatar,
+                statusMessage = statusMessage,
+                phoneNumber = phoneNumber,
+                stateLocation = stateLocation,
+                studyTrack = studyTrack
+            )
             result.onSuccess {
-                showNotification("Profile updated successfully")
+                val msg = if (repository.isCloudAuthenticated()) {
+                    "Profile updated successfully"
+                } else if (!currentUser.value?.googleEmail.isNullOrBlank()) {
+                    "Saved on this device. Resume Google sync in Settings to update across devices."
+                } else {
+                    "Saved on this device. Connect Google in Settings to sync across devices."
+                }
+                showNotification(msg)
                 onComplete(result)
             }.onFailure { err ->
                 val errorMsg = err.localizedMessage ?: "Failed to update profile"
@@ -1124,6 +1446,46 @@ class LenoViewModel @JvmOverloads constructor(
         } catch (e: Exception) {
             Log.w("LenoViewModel", "Failed to encode avatar for cross-device sync: ${e.message}")
             currentUser.value?.avatarUrl.orEmpty()
+        }
+    }
+
+    private suspend fun resolveCrossDeviceClassImage(rawImage: String, classId: String): String {
+        if (rawImage.isBlank() ||
+            rawImage.startsWith("http://", ignoreCase = true) ||
+            rawImage.startsWith("https://", ignoreCase = true) ||
+            rawImage.startsWith("data:", ignoreCase = true)
+        ) {
+            return rawImage
+        }
+        return try {
+            when {
+                rawImage.startsWith("content://", ignoreCase = true) -> {
+                    avatarStorageService.uploadClassCoverUri(
+                        uri = Uri.parse(rawImage),
+                        context = getApplication(),
+                        classId = classId
+                    ).getOrNull() ?: ""
+                }
+                rawImage.startsWith("file://", ignoreCase = true) -> {
+                    val file = Uri.parse(rawImage).path?.let { File(it) }
+                    if (file != null && file.exists()) {
+                        avatarStorageService.uploadClassCoverFile(file, classId).getOrNull() ?: ""
+                    } else {
+                        ""
+                    }
+                }
+                else -> {
+                    val localFile = File(rawImage)
+                    if (localFile.exists()) {
+                        avatarStorageService.uploadClassCoverFile(localFile, classId).getOrNull() ?: ""
+                    } else {
+                        rawImage
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w("LenoViewModel", "Failed to upload class cover for cross-device sync: ${e.message}")
+            ""
         }
     }
 
@@ -1437,6 +1799,9 @@ class LenoViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             val res = repository.removeRecoveryMethod(uid, methodType)
             if (res.isSuccess) {
+                if (methodType.equals("GOOGLE", ignoreCase = true)) {
+                    com.example.util.GoogleAuthHelper.clearCredentialStateOnly(getApplication())
+                }
                 refreshSecurityState(uid)
                 showNotification("Recovery method removed.")
             }
@@ -1448,8 +1813,18 @@ class LenoViewModel @JvmOverloads constructor(
         firebaseUser: com.google.firebase.auth.FirebaseUser,
         onResult: (Result<UserEntity>) -> Unit
     ) {
+        completeGoogleSignInWithStatus(firebaseUser) { res, _ ->
+            onResult(res)
+        }
+    }
+
+    fun completeGoogleSignInWithStatus(
+        firebaseUser: com.google.firebase.auth.FirebaseUser,
+        onResult: (Result<UserEntity>, Boolean) -> Unit
+    ) {
         viewModelScope.launch {
             val res = repository.loginWithAuthenticatedGoogleUser(firebaseUser)
+            val isNewAccount = repository.lastGoogleSignInCreatedNewAccount
             if (res.isSuccess) {
                 val u = res.getOrNull()
                 _isCloudAuthenticated.value = repository.isCloudAuthenticated()
@@ -1462,7 +1837,7 @@ class LenoViewModel @JvmOverloads constructor(
                 }
                 showNotification("Signed in with Google ✓")
             }
-            onResult(res)
+            onResult(res, isNewAccount)
         }
     }
 
@@ -1473,6 +1848,8 @@ class LenoViewModel @JvmOverloads constructor(
         allUsersListener = null
         stopObservingUserProfile()
         stopClassroomListeners()
+        stopCommunityListeners()
+        stopSchoolListeners()
         searchQuery.value = ""
         _typingStatusMap.value = emptyMap()
         _isAppLocked.value = false
@@ -1480,11 +1857,15 @@ class LenoViewModel @JvmOverloads constructor(
         _securityEvents.value = emptyList()
         interactiveSessionBypassLockUserId = null
         hasCheckedStartupLockForUserId = null
+        lastSilentRestoreAttemptMs = 0L
+        lastSilentRestoreUserId = null
+        lastSilentRestoreHadActivity = false
         viewModelScope.launch {
             val res = repository.deleteOwnAccount()
             if (res.isSuccess) {
-                com.example.util.GoogleAuthHelper.signOut(getApplication())
+                com.example.util.GoogleAuthHelper.signOut(getApplication(), clearCredentialState = true)
                 _isCloudAuthenticated.value = false
+                _isRestoringCloudSession.value = false
                 showNotification("Your account has been permanently deleted.")
                 _loggedOutEvent.emit(Unit)
             }
@@ -1502,6 +1883,8 @@ class LenoViewModel @JvmOverloads constructor(
         allUsersListener = null
         stopObservingUserProfile()
         stopClassroomListeners()
+        stopCommunityListeners()
+        stopSchoolListeners()
         searchQuery.value = ""
         _typingStatusMap.value = emptyMap()
         _isAppLocked.value = false
@@ -1509,14 +1892,18 @@ class LenoViewModel @JvmOverloads constructor(
         _securityEvents.value = emptyList()
         interactiveSessionBypassLockUserId = null
         hasCheckedStartupLockForUserId = null
+        lastSilentRestoreAttemptMs = 0L
+        lastSilentRestoreUserId = null
+        lastSilentRestoreHadActivity = false
         viewModelScope.launch {
             if (myId != null) {
                 repository.logout(myId)
             } else {
                 repository.clearCurrentSession()
             }
-            com.example.util.GoogleAuthHelper.signOut(getApplication())
+            com.example.util.GoogleAuthHelper.signOut(getApplication(), clearCredentialState = false)
             _isCloudAuthenticated.value = false
+            _isRestoringCloudSession.value = false
             showNotification("Logged out")
             _loggedOutEvent.emit(Unit)
             withContext(Dispatchers.Main) {
@@ -1671,6 +2058,128 @@ class LenoViewModel @JvmOverloads constructor(
         }
 
         viewModelScope.launch {
+            val photoRegex = Regex("""\[Photo:\s*([^\]]+)\]""", RegexOption.IGNORE_CASE)
+            val fileRegex = Regex("""\[File:\s*([^\]|]+?)\s*\|\s*([^\]]+)\]""", RegexOption.IGNORE_CASE)
+
+            val rawInput = certificateDocumentName.trim()
+            val baseLabel = rawInput
+                .replace(photoRegex, "")
+                .replace(fileRegex, "")
+                .replace(Regex("\\s{2,}"), " ")
+                .trim()
+
+            var resolvedPhotoUrl = photoRegex.find(rawInput)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            if (resolvedPhotoUrl.isNotBlank() &&
+                !resolvedPhotoUrl.startsWith("http", ignoreCase = true) &&
+                !resolvedPhotoUrl.startsWith("data:", ignoreCase = true)
+            ) {
+                val uploadResult = withContext(Dispatchers.IO) {
+                    val localFile = File(resolvedPhotoUrl)
+                    if (localFile.exists()) {
+                        avatarStorageService.uploadTeacherCredentialFile(localFile, user.userId)
+                    } else if (resolvedPhotoUrl.startsWith("content://", ignoreCase = true)) {
+                        val appCtx = getApplication<Application>()
+                        val tempFile = File(appCtx.cacheDir, "cred_upload_${System.currentTimeMillis()}.jpg")
+                        try {
+                            appCtx.contentResolver.openInputStream(Uri.parse(resolvedPhotoUrl))?.use { input ->
+                                tempFile.outputStream().use { output -> input.copyTo(output) }
+                            }
+                        } catch (_: Exception) {
+                        }
+                        if (tempFile.exists() && tempFile.length() > 0L) {
+                            avatarStorageService.uploadTeacherCredentialFile(tempFile, user.userId)
+                        } else {
+                            Result.failure(Exception("Could not read credential photo from device."))
+                        }
+                    } else {
+                        Result.failure(Exception("Selected credential photo could not be found."))
+                    }
+                }
+                resolvedPhotoUrl = uploadResult.getOrElse { err ->
+                    onResult(false, err.message ?: "Failed to upload credential photo. Please choose a smaller photo and try again.")
+                    return@launch
+                }
+            }
+
+            val fileMatch = fileRegex.find(rawInput)
+            val resolvedFileName = fileMatch?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            var resolvedFileUrl = fileMatch?.groupValues?.getOrNull(2)?.trim().orEmpty()
+            if (resolvedFileUrl.isNotBlank() &&
+                !resolvedFileUrl.startsWith("http", ignoreCase = true) &&
+                !resolvedFileUrl.startsWith("data:", ignoreCase = true)
+            ) {
+                val uploadDocResult = withContext(Dispatchers.IO) {
+                    val appCtx = getApplication<Application>()
+                    val safeDisk = resolvedFileName.ifBlank { "credential.bin" }.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    val localFile = File(resolvedFileUrl)
+                    if (localFile.exists() && localFile.canRead()) {
+                        val mime = com.example.util.MediaSaveHelper.guessMimeType(resolvedFileName)
+                        avatarStorageService.uploadTeacherCredentialDocument(
+                            file = localFile,
+                            originalFileName = resolvedFileName.ifBlank { localFile.name },
+                            mimeType = mime,
+                            userId = user.userId
+                        )
+                    } else if (resolvedFileUrl.startsWith("content://", ignoreCase = true)) {
+                        val parsed = Uri.parse(resolvedFileUrl)
+                        val detectedMime = com.example.util.MediaSaveHelper.guessMimeType(
+                            resolvedFileName,
+                            appCtx.contentResolver.getType(parsed)
+                        )
+                        val tempFile = File(appCtx.cacheDir, "cred_doc_${System.currentTimeMillis()}_$safeDisk")
+                        try {
+                            appCtx.contentResolver.openInputStream(parsed)?.use { input ->
+                                tempFile.outputStream().use { output -> input.copyTo(output) }
+                            }
+                        } catch (_: Exception) {
+                        }
+                        if (tempFile.exists() && tempFile.length() > 0L) {
+                            avatarStorageService.uploadTeacherCredentialDocument(
+                                file = tempFile,
+                                originalFileName = resolvedFileName.ifBlank { safeDisk },
+                                mimeType = detectedMime,
+                                userId = user.userId
+                            )
+                        } else {
+                            Result.failure(Exception("Could not read selected credential file from device."))
+                        }
+                    } else {
+                        Result.failure(Exception("Selected credential file could not be found."))
+                    }
+                }
+                resolvedFileUrl = uploadDocResult.getOrElse { err ->
+                    onResult(false, err.message ?: "Failed to upload credential file. Please attach a smaller document (< 320 KB) and try again.")
+                    return@launch
+                }
+            }
+
+            if (resolvedPhotoUrl.startsWith("data:", ignoreCase = true) &&
+                resolvedFileUrl.startsWith("data:", ignoreCase = true) &&
+                resolvedPhotoUrl.length + resolvedFileUrl.length > 700_000
+            ) {
+                onResult(false, "Combined credential photo and document exceed cloud size limit. Please attach a smaller file or only one.")
+                return@launch
+            }
+
+            val resolvedCertDocName = buildString {
+                val label = baseLabel.ifBlank {
+                    when {
+                        resolvedFileName.isNotBlank() -> resolvedFileName
+                        resolvedPhotoUrl.isNotBlank() -> "Credential Document"
+                        else -> ""
+                    }
+                }
+                if (label.isNotBlank()) append(label)
+                if (resolvedPhotoUrl.isNotBlank()) {
+                    if (isNotEmpty()) append(" ")
+                    append("[Photo: $resolvedPhotoUrl]")
+                }
+                if (resolvedFileName.isNotBlank() && resolvedFileUrl.isNotBlank()) {
+                    if (isNotEmpty()) append(" ")
+                    append("[File: $resolvedFileName | $resolvedFileUrl]")
+                }
+            }.trim()
+
             val application = TeacherRoleEntity(
                 userId = user.userId,
                 status = "PENDING",
@@ -1682,7 +2191,7 @@ class LenoViewModel @JvmOverloads constructor(
                 educationQualification = educationQualification.trim(),
                 teachingExperience = teachingExperience.trim(),
                 teacherIntro = teacherIntro.trim(),
-                certificateDocumentName = certificateDocumentName.trim(),
+                certificateDocumentName = resolvedCertDocName,
                 sampleTeachingInfo = sampleTeachingInfo.trim(),
                 agreedToGuidelines = true,
                 submittedAt = System.currentTimeMillis()
@@ -1709,7 +2218,8 @@ class LenoViewModel @JvmOverloads constructor(
                     teachingLevel = teachingLevel.trim().ifBlank { "All Levels" },
                     educationQualification = educationQualification.trim(),
                     teachingExperience = teachingExperience.trim(),
-                    teacherIntro = teacherIntro.trim()
+                    teacherIntro = teacherIntro.trim(),
+                    certificateDocumentName = resolvedCertDocName
                 )
                 _teacherApplications.value = listOf(newAppItem) + _teacherApplications.value.filter { it.userId != user.userId }
                 refreshTeacherApplications()
@@ -2050,14 +2560,20 @@ class LenoViewModel @JvmOverloads constructor(
             instructorIsTrusted = role?.isTrustedTeacher == true,
             enrolledStudentsCount = 0,
             status = status,
-            lessonCount = if (lessonContent.isNotBlank()) 1 else 0,
+            lessonCount = 0,
             createdAt = System.currentTimeMillis()
         )
 
         viewModelScope.launch {
-            val result = repository.createOrUpdateClass(newClass)
+            val resolvedCover = resolveCrossDeviceClassImage(imageUrl.trim(), newClassId)
+            val finalClass = if (resolvedCover != newClass.imageUrl) {
+                newClass.copy(imageUrl = resolvedCover)
+            } else {
+                newClass
+            }
+            val result = repository.createOrUpdateClass(finalClass)
             if (result.isSuccess) {
-                // If initial lesson provided, insert it
+                // If initial lesson provided, insert it (addLessonToClass updates lessonCount cleanly)
                 if (lessonContent.isNotBlank()) {
                     val lesson = LessonEntity(
                         lessonId = "les_${UUID.randomUUID().toString().take(8)}",
@@ -2119,6 +2635,15 @@ class LenoViewModel @JvmOverloads constructor(
                 return@launch
             }
 
+            val trimmedImage = imageUrl.trim()
+            val resolvedCover = if (trimmedImage == targetClass.imageUrl) {
+                trimmedImage
+            } else {
+                resolveCrossDeviceClassImage(trimmedImage, classId).ifBlank {
+                    if (trimmedImage.isBlank()) "" else targetClass.imageUrl
+                }
+            }
+
             val result = repository.updateClassDetails(
                 classId = classId,
                 callerUserId = user.userId,
@@ -2130,7 +2655,7 @@ class LenoViewModel @JvmOverloads constructor(
                 schedule = schedule,
                 lessonType = lessonType,
                 status = status,
-                imageUrl = imageUrl,
+                imageUrl = resolvedCover,
                 videoUrl = videoUrl
             )
 
@@ -2138,6 +2663,35 @@ class LenoViewModel @JvmOverloads constructor(
                 onResult(true, "Class details updated successfully!")
             } else {
                 onResult(false, result.exceptionOrNull()?.message ?: "Failed to update class.")
+            }
+        }
+    }
+
+    fun updateClassPinnedAnnouncement(
+        classId: String,
+        announcement: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val user = currentUser.value
+        if (user == null) {
+            onResult(false, "Please log in to update classroom notices.")
+            return
+        }
+        if (user.isRestricted) {
+            onResult(false, "Your account is restricted from updating notices.")
+            return
+        }
+        viewModelScope.launch {
+            val result = repository.updateClassPinnedAnnouncement(
+                classId = classId,
+                callerUserId = user.userId,
+                announcement = announcement
+            )
+            if (result.isSuccess) {
+                val msg = if (announcement.isBlank()) "Pinned notice cleared." else "Classroom notice pinned!"
+                onResult(true, msg)
+            } else {
+                onResult(false, result.exceptionOrNull()?.message ?: "Unable to update notice.")
             }
         }
     }
@@ -2299,13 +2853,33 @@ class LenoViewModel @JvmOverloads constructor(
         if (repository.isCloudAuthenticated()) repository.listenToClassLessons(classId, onLessons) else null
 
     fun startObservingUserProfile(userId: String) {
-        if (userId.isBlank() || userId == LenoRepository.OFFICIAL_LENO_ID || !repository.isCloudAuthenticated()) return
-        if (observedProfileUserId == userId && observedUserProfileListener != null) return
-        observedUserProfileListener?.remove()
-        observedProfileUserId = userId
-        observedUserProfileListener = repository.listenToUserDocument(userId) { updated ->
-            viewModelScope.launch {
-                repository.handleRemoteUserDocumentUpdate(updated)
+        if (userId.isBlank() || !repository.isCloudAuthenticated()) return
+        if (observedProfileUserId != userId) {
+            observedUserProfileListener?.remove()
+            observedUserProfileListener = null
+            viewedFollowersListener?.remove()
+            viewedFollowersListener = null
+            viewedFollowingListener?.remove()
+            viewedFollowingListener = null
+            _viewedUserFollowers.value = emptyList()
+            _viewedUserFollowing.value = emptyList()
+            observedProfileUserId = userId
+        }
+        if (userId != LenoRepository.OFFICIAL_LENO_ID && observedUserProfileListener == null) {
+            observedUserProfileListener = repository.listenToUserDocument(userId) { updated ->
+                viewModelScope.launch {
+                    repository.handleRemoteUserDocumentUpdate(updated)
+                }
+            }
+        }
+        if (viewedFollowersListener == null) {
+            viewedFollowersListener = repository.communityService.listenToFollowers(userId) { list ->
+                _viewedUserFollowers.value = list
+            }
+        }
+        if (viewedFollowingListener == null) {
+            viewedFollowingListener = repository.communityService.listenToFollowing(userId) { list ->
+                _viewedUserFollowing.value = list
             }
         }
     }
@@ -2313,7 +2887,13 @@ class LenoViewModel @JvmOverloads constructor(
     fun stopObservingUserProfile() {
         observedUserProfileListener?.remove()
         observedUserProfileListener = null
+        viewedFollowersListener?.remove()
+        viewedFollowersListener = null
+        viewedFollowingListener?.remove()
+        viewedFollowingListener = null
         observedProfileUserId = null
+        _viewedUserFollowers.value = emptyList()
+        _viewedUserFollowing.value = emptyList()
     }
 
     fun startClassroomListeners(classId: String) {
@@ -2406,6 +2986,7 @@ class LenoViewModel @JvmOverloads constructor(
         body: String,
         category: String = "Announcement",
         imageUrl: String? = null,
+        alsoPostToCommunity: Boolean = false,
         onResult: (Boolean, String) -> Unit = { _, _ -> }
     ) {
         viewModelScope.launch {
@@ -2418,7 +2999,52 @@ class LenoViewModel @JvmOverloads constructor(
             )
             if (res.isSuccess) {
                 val count = res.getOrDefault(0)
-                onResult(true, "Broadcast published to $count members as Official Leno ✓")
+                var communitySuffix = ""
+                if (alsoPostToCommunity) {
+                    val adminUser = currentUser.value
+                    if (adminUser != null && repository.isCloudAuthenticated()) {
+                        val uploadedPhoto = if (!imageUrl.isNullOrBlank()) {
+                            val localFile = File(imageUrl)
+                            val uri = if (localFile.exists()) Uri.fromFile(localFile) else Uri.parse(imageUrl)
+                            avatarStorageService.uploadCommunityPostImage(
+                                uri = uri,
+                                context = getApplication<Application>()
+                            ).getOrDefault("")
+                        } else {
+                            ""
+                        }
+                        val cleanTag = category.replace(Regex("[^A-Za-z0-9]"), "")
+                        val communityText = buildString {
+                            append(title.trim())
+                            append("\n\n")
+                            append(body.trim())
+                            append("\n\n#OfficialLeno")
+                            if (cleanTag.isNotBlank()) {
+                                append(" #")
+                                append(cleanTag)
+                            }
+                        }
+                        val knownUsers = (allUsers.value + chatPartners.value + listOf(adminUser))
+                            .distinctBy { it.userId }
+                        val postRes = repository.communityService.createPost(
+                            author = adminUser,
+                            text = communityText,
+                            imageUrl = uploadedPhoto,
+                            cachedUsers = knownUsers,
+                            postType = CommunityPost.POST_TYPE_STANDARD,
+                            helpTopic = "",
+                            postAsOfficial = true
+                        )
+                        communitySuffix = if (postRes.isSuccess) {
+                            " & published to Community as @leno"
+                        } else {
+                            " (Community mirror failed: ${postRes.exceptionOrNull()?.message ?: "try Community composer"})"
+                        }
+                    } else {
+                        communitySuffix = " (Connect Google to also mirror to Community)"
+                    }
+                }
+                onResult(true, "Broadcast sent to $count members as Official Leno$communitySuffix ✓")
             } else {
                 onResult(false, res.exceptionOrNull()?.message ?: "Failed to broadcast announcement.")
             }
@@ -2463,6 +3089,1403 @@ class LenoViewModel @JvmOverloads constructor(
         }
     }
 
+    // ==========================================
+    // LENO COMMUNITY ACTIONS & LISTENERS
+    // ==========================================
+
+    fun startCommunityListeners(userOverride: UserEntity? = currentUser.value) {
+        val user = userOverride ?: return
+        if (!repository.isCloudAuthenticated()) return
+
+        _isLoadingCommunity.value = _communityPosts.value.isEmpty()
+        _communityError.value = null
+
+        communityPostsListener?.remove()
+        communityPostsListener = repository.communityService.listenToPosts(
+            limit = _communityFeedLimit.value,
+            onUpdate = { posts ->
+                _communityPosts.value = posts
+                _isLoadingCommunity.value = false
+                _communityError.value = null
+                val uid = currentUser.value?.userId ?: user.userId
+                viewModelScope.launch {
+                    val liked = repository.communityService.fetchLikedPostIds(uid, posts.map { it.id })
+                    _likedPostIds.value = liked
+                }
+            },
+            onError = { err ->
+                _isLoadingCommunity.value = false
+                _communityError.value = err
+            }
+        )
+        if (communityPostsListener == null) {
+            _isLoadingCommunity.value = false
+        }
+
+        communityRepostsListener?.remove()
+        communityRepostsListener = repository.communityService.listenToReposts(limit = 100L) { reposts ->
+            _communityReposts.value = reposts
+        }
+        viewModelScope.launch {
+            val uid = currentUser.value?.userId ?: user.userId
+            val reposted = repository.communityService.fetchRepostedPostIds(uid)
+            _repostedPostIds.value = reposted
+        }
+
+        communityHashtagsListener?.remove()
+        communityHashtagsListener = repository.communityService.listenToHashtags(limit = 40L) { tags ->
+            _communityHashtags.value = tags
+        }
+
+        if (user.isAdmin || user.isOwner) {
+            communityReportsListener?.remove()
+            communityReportsListener = repository.communityService.listenToOpenReports { reports ->
+                _communityReports.value = reports
+            }
+        }
+
+        myFollowersListener?.remove()
+        myFollowersListener = repository.communityService.listenToFollowers(user.userId) { list ->
+            _myFollowers.value = list
+        }
+
+        myFollowingListener?.remove()
+        myFollowingListener = repository.communityService.listenToFollowing(user.userId) { list ->
+            _myFollowing.value = list
+        }
+
+        startSchoolListeners(user)
+    }
+
+    private fun stopCommunityListeners() {
+        communityPostsListener?.remove()
+        communityPostsListener = null
+        communityRepostsListener?.remove()
+        communityRepostsListener = null
+        communityHashtagsListener?.remove()
+        communityHashtagsListener = null
+        communityCommentsListener?.remove()
+        communityCommentsListener = null
+        communityReportsListener?.remove()
+        communityReportsListener = null
+        myFollowersListener?.remove()
+        myFollowersListener = null
+        myFollowingListener?.remove()
+        myFollowingListener = null
+        _communityPosts.value = emptyList()
+        _communityReposts.value = emptyList()
+        _communityFeedLimit.value = 50L
+        _userProfilePosts.value = emptyList()
+        _userProfileRepostedPosts.value = emptyList()
+        _communityHashtags.value = emptyList()
+        _likedPostIds.value = emptySet()
+        _repostedPostIds.value = emptySet()
+        _remoteHelpfulSolutionsCounts.value = emptyMap()
+        _activeCommentsPostId.value = null
+        recordedPostViewIds.clear()
+        _activePostComments.value = emptyList()
+        _selectedHashtag.value = null
+        _communityReports.value = emptyList()
+        _myFollowers.value = emptyList()
+        _myFollowing.value = emptyList()
+        _isLoadingCommunity.value = false
+        _isRefreshingCommunity.value = false
+        stopSchoolListeners()
+    }
+
+    fun refreshCommunityFeed() {
+        val user = currentUser.value ?: return
+        if (!repository.isCloudAuthenticated()) {
+            _communityError.value = communitySyncRequiredMessage("sync live Community posts")
+            _isRefreshingCommunity.value = false
+            return
+        }
+        _isRefreshingCommunity.value = true
+        startCommunityListeners(user)
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(550L)
+            val deadline = System.currentTimeMillis() + 2500L
+            while (_isLoadingCommunity.value && System.currentTimeMillis() < deadline) {
+                kotlinx.coroutines.delay(100L)
+            }
+            _isRefreshingCommunity.value = false
+        }
+    }
+
+    fun loadMoreCommunityPosts() {
+        val user = currentUser.value ?: return
+        if (!repository.isCloudAuthenticated()) return
+        _communityFeedLimit.value += 50L
+        communityPostsListener?.remove()
+        communityPostsListener = repository.communityService.listenToPosts(
+            limit = _communityFeedLimit.value,
+            onUpdate = { posts ->
+                _communityPosts.value = posts
+                _isLoadingCommunity.value = false
+                _communityError.value = null
+                viewModelScope.launch {
+                    val liked = repository.communityService.fetchLikedPostIds(user.userId, posts.map { it.id })
+                    _likedPostIds.value = liked
+                }
+            },
+            onError = { err ->
+                _isLoadingCommunity.value = false
+                _communityError.value = err
+            }
+        )
+    }
+
+    private fun communitySyncRequiredMessage(actionLabel: String): String {
+        val linkedEmail = currentUser.value?.googleEmail?.trim().orEmpty()
+        return if (linkedEmail.isNotBlank()) {
+            "Google ($linkedEmail) is connected. Tap Resume in Community to $actionLabel."
+        } else {
+            "Connect Google on your profile to $actionLabel."
+        }
+    }
+
+    fun createCommunityPost(
+        text: String,
+        imageUri: Uri?,
+        context: android.content.Context,
+        postType: String = CommunityPost.POST_TYPE_STANDARD,
+        helpTopic: String = "",
+        postAsOfficial: Boolean = false,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val author = currentUser.value ?: run {
+            onResult(false, "Please sign in first.")
+            return
+        }
+        if (postAsOfficial && !author.isAdmin && !author.isOwner &&
+            !author.role.equals("ADMIN", ignoreCase = true) &&
+            !author.role.equals("OWNER", ignoreCase = true)
+        ) {
+            onResult(false, "Only platform admins can publish as Official Leno.")
+            return
+        }
+        if (!repository.isCloudAuthenticated()) {
+            onResult(false, communitySyncRequiredMessage("publish to Community"))
+            return
+        }
+        viewModelScope.launch {
+            try {
+                var uploadedUrl = ""
+                if (imageUri != null) {
+                    val uploadRes = avatarStorageService.uploadCommunityPostImage(
+                        uri = imageUri,
+                        context = context
+                    )
+                    if (uploadRes.isFailure) {
+                        onResult(false, uploadRes.exceptionOrNull()?.message ?: "Could not upload selected photo.")
+                        return@launch
+                    }
+                    uploadedUrl = uploadRes.getOrDefault("")
+                }
+
+                val knownUsers = (allUsers.value + chatPartners.value + listOf(author))
+                    .distinctBy { it.userId }
+
+                val res = repository.communityService.createPost(
+                    author = author,
+                    text = text,
+                    imageUrl = uploadedUrl,
+                    cachedUsers = knownUsers,
+                    postType = postType,
+                    helpTopic = helpTopic,
+                    postAsOfficial = postAsOfficial
+                )
+                if (res.isSuccess) {
+                    res.getOrNull()?.let { created ->
+                        if (!postAsOfficial &&
+                            (_userProfilePosts.value.any { it.authorId == created.authorId } || _userProfilePosts.value.isEmpty())
+                        ) {
+                            _userProfilePosts.value = (listOf(created) + _userProfilePosts.value)
+                                .distinctBy { it.id }
+                        }
+                    }
+                    val successMsg = when {
+                        postAsOfficial -> "Published to Community as Official Leno (@leno)"
+                        CommunityParser.normalizePostType(postType) == CommunityPost.POST_TYPE_HELP -> "Question posted to Ask & Solve"
+                        else -> "Posted to Leno Community"
+                    }
+                    onResult(true, successMsg)
+                } else {
+                    onResult(false, res.exceptionOrNull()?.message ?: "Could not publish post.")
+                }
+            } catch (e: Exception) {
+                onResult(false, e.message ?: "Failed to create post.")
+            }
+        }
+    }
+
+    fun editCommunityPost(
+        post: CommunityPost,
+        newText: String,
+        newPostType: String = post.postType,
+        newHelpTopic: String = post.helpTopic,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val author = currentUser.value ?: run {
+            onResult(false, "Please sign in first.")
+            return
+        }
+        if (!repository.isCloudAuthenticated()) {
+            onResult(false, communitySyncRequiredMessage("edit posts"))
+            return
+        }
+        viewModelScope.launch {
+            val knownUsers = (allUsers.value + chatPartners.value + listOf(author))
+                .distinctBy { it.userId }
+            val res = repository.communityService.editPost(
+                post = post,
+                author = author,
+                newText = newText,
+                cachedUsers = knownUsers,
+                newPostType = newPostType,
+                newHelpTopic = newHelpTopic
+            )
+            if (res.isSuccess) {
+                res.getOrNull()?.let { updatedPost ->
+                    _communityPosts.value = _communityPosts.value.map {
+                        if (it.id == updatedPost.id) updatedPost else it
+                    }
+                    _userProfilePosts.value = _userProfilePosts.value.map {
+                        if (it.id == updatedPost.id) updatedPost else it
+                    }
+                }
+                onResult(true, "Post updated")
+            } else {
+                onResult(false, res.exceptionOrNull()?.message ?: "Could not update post.")
+            }
+        }
+    }
+
+    fun markCommentAsAcceptedSolution(
+        post: CommunityPost,
+        comment: CommunityComment,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val author = currentUser.value ?: run {
+            onResult(false, "Please sign in first.")
+            return
+        }
+        if (!repository.isCloudAuthenticated()) {
+            onResult(false, communitySyncRequiredMessage("mark helpful solutions"))
+            return
+        }
+        val canManageOfficial = post.authorId == LenoRepository.OFFICIAL_LENO_ID &&
+            (author.isAdmin || author.isOwner || author.role.equals("ADMIN", true) || author.role.equals("OWNER", true))
+        if (post.authorId != author.userId && !canManageOfficial) {
+            onResult(false, "Only the question author can mark a helpful solution.")
+            return
+        }
+        if (comment.authorId.isBlank() || comment.authorId == author.userId) {
+            onResult(false, "Select another member's reply as the helpful solution.")
+            return
+        }
+
+        val previousPost = post
+        val now = System.currentTimeMillis()
+        val optimisticPost = post.copy(
+            postType = CommunityPost.POST_TYPE_HELP,
+            helpTopic = CommunityParser.normalizeHelpTopic(post.helpTopic),
+            helpStatus = CommunityPost.HELP_STATUS_SOLVED,
+            acceptedCommentId = comment.id,
+            acceptedSolverId = comment.authorId,
+            acceptedSolverName = comment.authorName.ifBlank { comment.authorUsername },
+            acceptedSolverUsername = comment.authorUsername,
+            solvedAt = now,
+            updatedAt = now
+        )
+        _communityPosts.value = _communityPosts.value.map { if (it.id == post.id) optimisticPost else it }
+        _userProfilePosts.value = _userProfilePosts.value.map { if (it.id == post.id) optimisticPost else it }
+        _userProfileRepostedPosts.value = _userProfileRepostedPosts.value.map { (rep, p) ->
+            if (p.id == post.id) rep to optimisticPost else rep to p
+        }
+
+        viewModelScope.launch {
+            val res = repository.communityService.markAcceptedSolution(post, comment, author)
+            if (res.isSuccess) {
+                val synced = res.getOrDefault(optimisticPost)
+                _communityPosts.value = _communityPosts.value.map { if (it.id == synced.id) synced else it }
+                _userProfilePosts.value = _userProfilePosts.value.map { if (it.id == synced.id) synced else it }
+                _userProfileRepostedPosts.value = _userProfileRepostedPosts.value.map { (rep, p) ->
+                    if (p.id == synced.id) rep to synced else rep to p
+                }
+                val solverCount = repository.communityService.fetchSolvedHelpsCountForUser(comment.authorId)
+                if (solverCount > 0) {
+                    _remoteHelpfulSolutionsCounts.value = _remoteHelpfulSolutionsCounts.value + (comment.authorId to solverCount)
+                }
+                onResult(true, "Marked @${comment.authorUsername} as Helpful Solution ✓")
+            } else {
+                _communityPosts.value = _communityPosts.value.map { if (it.id == previousPost.id) previousPost else it }
+                _userProfilePosts.value = _userProfilePosts.value.map { if (it.id == previousPost.id) previousPost else it }
+                _userProfileRepostedPosts.value = _userProfileRepostedPosts.value.map { (rep, p) ->
+                    if (p.id == previousPost.id) rep to previousPost else rep to p
+                }
+                onResult(false, res.exceptionOrNull()?.message ?: "Could not mark helpful solution.")
+            }
+        }
+    }
+
+    fun clearAcceptedSolution(
+        post: CommunityPost,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val author = currentUser.value ?: run {
+            onResult(false, "Please sign in first.")
+            return
+        }
+        if (!repository.isCloudAuthenticated()) {
+            onResult(false, communitySyncRequiredMessage("reopen this question"))
+            return
+        }
+        val previousPost = post
+        val previousSolverId = post.acceptedSolverId
+        val now = System.currentTimeMillis()
+        val optimisticPost = post.copy(
+            helpStatus = CommunityPost.HELP_STATUS_OPEN,
+            acceptedCommentId = "",
+            acceptedSolverId = "",
+            acceptedSolverName = "",
+            acceptedSolverUsername = "",
+            solvedAt = 0L,
+            updatedAt = now
+        )
+        _communityPosts.value = _communityPosts.value.map { if (it.id == post.id) optimisticPost else it }
+        _userProfilePosts.value = _userProfilePosts.value.map { if (it.id == post.id) optimisticPost else it }
+        _userProfileRepostedPosts.value = _userProfileRepostedPosts.value.map { (rep, p) ->
+            if (p.id == post.id) rep to optimisticPost else rep to p
+        }
+
+        viewModelScope.launch {
+            val res = repository.communityService.clearAcceptedSolution(post, author)
+            if (res.isSuccess) {
+                val synced = res.getOrDefault(optimisticPost)
+                _communityPosts.value = _communityPosts.value.map { if (it.id == synced.id) synced else it }
+                _userProfilePosts.value = _userProfilePosts.value.map { if (it.id == synced.id) synced else it }
+                if (previousSolverId.isNotBlank()) {
+                    val solverCount = repository.communityService.fetchSolvedHelpsCountForUser(previousSolverId)
+                    _remoteHelpfulSolutionsCounts.value = _remoteHelpfulSolutionsCounts.value + (previousSolverId to solverCount)
+                }
+                onResult(true, "Question reopened for more answers")
+            } else {
+                _communityPosts.value = _communityPosts.value.map { if (it.id == previousPost.id) previousPost else it }
+                _userProfilePosts.value = _userProfilePosts.value.map { if (it.id == previousPost.id) previousPost else it }
+                _userProfileRepostedPosts.value = _userProfileRepostedPosts.value.map { (rep, p) ->
+                    if (p.id == previousPost.id) rep to previousPost else rep to p
+                }
+                onResult(false, res.exceptionOrNull()?.message ?: "Could not reopen question.")
+            }
+        }
+    }
+
+    fun toggleCommunityLike(post: CommunityPost) {
+        val user = currentUser.value ?: return
+        if (!repository.isCloudAuthenticated()) {
+            _notification.value = communitySyncRequiredMessage("like Community posts")
+            return
+        }
+        val wasLiked = _likedPostIds.value.contains(post.id)
+        // Optimistic update for snappy UI
+        val nextLiked = !wasLiked
+        _likedPostIds.value = if (nextLiked) _likedPostIds.value + post.id else _likedPostIds.value - post.id
+        _communityPosts.value = _communityPosts.value.map { item ->
+            if (item.id == post.id) {
+                val nextCount = (item.likeCount + if (nextLiked) 1L else -1L).coerceAtLeast(0L)
+                item.copy(likeCount = nextCount)
+            } else item
+        }
+        _userProfilePosts.value = _userProfilePosts.value.map { item ->
+            if (item.id == post.id) {
+                val nextCount = (item.likeCount + if (nextLiked) 1L else -1L).coerceAtLeast(0L)
+                item.copy(likeCount = nextCount)
+            } else item
+        }
+
+        viewModelScope.launch {
+            val res = repository.communityService.toggleLike(post, user, wasLiked)
+            if (res.isFailure) {
+                // Revert optimistic state on error
+                _likedPostIds.value = if (wasLiked) _likedPostIds.value + post.id else _likedPostIds.value - post.id
+                _communityPosts.value = _communityPosts.value.map { item ->
+                    if (item.id == post.id) post else item
+                }
+                _userProfilePosts.value = _userProfilePosts.value.map { item ->
+                    if (item.id == post.id) post else item
+                }
+                _notification.value = res.exceptionOrNull()?.message ?: "Could not update like."
+            }
+        }
+    }
+
+    fun toggleCommunityRepost(
+        post: CommunityPost,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        val user = currentUser.value ?: run {
+            onResult?.invoke(false, "Please sign in first.")
+            return
+        }
+        if (!repository.isCloudAuthenticated()) {
+            val msg = communitySyncRequiredMessage("repost Community posts")
+            _notification.value = msg
+            onResult?.invoke(false, msg)
+            return
+        }
+        val wasReposted = _repostedPostIds.value.contains(post.id)
+        val nextReposted = !wasReposted
+        val previousReposts = _communityReposts.value
+        val previousProfileReposts = _userProfileRepostedPosts.value
+        val repostDocId = com.example.data.service.CommunityService.buildRepostDocId(user.userId, post.id)
+
+        _repostedPostIds.value = if (nextReposted) _repostedPostIds.value + post.id else _repostedPostIds.value - post.id
+        _communityPosts.value = _communityPosts.value.map { item ->
+            if (item.id == post.id) item.copy(repostCount = (item.repostCount + if (nextReposted) 1L else -1L).coerceAtLeast(0L)) else item
+        }
+        _userProfilePosts.value = _userProfilePosts.value.map { item ->
+            if (item.id == post.id) item.copy(repostCount = (item.repostCount + if (nextReposted) 1L else -1L).coerceAtLeast(0L)) else item
+        }
+        _userProfileRepostedPosts.value = _userProfileRepostedPosts.value.map { (rep, p) ->
+            if (p.id == post.id) rep to p.copy(repostCount = (p.repostCount + if (nextReposted) 1L else -1L).coerceAtLeast(0L)) else rep to p
+        }
+        if (nextReposted) {
+            val optimisticRepost = CommunityRepost(
+                id = repostDocId,
+                postId = post.id,
+                reposterId = user.userId,
+                reposterName = user.displayName.ifBlank { user.username }.ifBlank { "Leno Member" },
+                reposterUsername = user.username.ifBlank { user.userId },
+                originalAuthorId = post.authorId,
+                createdAt = System.currentTimeMillis()
+            )
+            _communityReposts.value = listOf(optimisticRepost) + previousReposts.filterNot {
+                it.id == repostDocId || (it.reposterId == user.userId && it.postId == post.id)
+            }
+        } else {
+            _communityReposts.value = previousReposts.filterNot {
+                it.id == repostDocId || (it.reposterId == user.userId && it.postId == post.id)
+            }
+            _userProfileRepostedPosts.value = _userProfileRepostedPosts.value.filterNot { (rep, p) ->
+                rep.reposterId == user.userId && p.id == post.id
+            }
+        }
+
+        viewModelScope.launch {
+            val res = repository.communityService.toggleRepost(post, user)
+            if (res.isSuccess) {
+                val nowReposted = res.getOrDefault(nextReposted)
+                onResult?.invoke(true, if (nowReposted) "Reposted" else "Removed repost")
+            } else {
+                // Revert optimistic state on error
+                _repostedPostIds.value = if (wasReposted) _repostedPostIds.value + post.id else _repostedPostIds.value - post.id
+                _communityPosts.value = _communityPosts.value.map { item ->
+                    if (item.id == post.id) post else item
+                }
+                _userProfilePosts.value = _userProfilePosts.value.map { item ->
+                    if (item.id == post.id) post else item
+                }
+                _communityReposts.value = previousReposts
+                _userProfileRepostedPosts.value = previousProfileReposts
+                val err = res.exceptionOrNull()?.message ?: "Could not update repost."
+                _notification.value = err
+                onResult?.invoke(false, err)
+            }
+        }
+    }
+
+    fun recordCommunityPostView(postId: String) {
+        if (postId.isBlank() || !repository.isCloudAuthenticated()) return
+        if (!recordedPostViewIds.add(postId)) return
+        viewModelScope.launch {
+            val res = repository.communityService.recordPostView(postId)
+            if (res.isSuccess) {
+                if (res.getOrDefault(false)) {
+                    _userProfilePosts.value = _userProfilePosts.value.map { item ->
+                        if (item.id == postId) item.copy(viewCount = item.viewCount + 1L) else item
+                    }
+                }
+            } else {
+                recordedPostViewIds.remove(postId)
+            }
+        }
+    }
+
+    fun openCommentsForPost(postId: String) {
+        if (postId.isBlank()) return
+        _activeCommentsPostId.value = postId
+        _activePostComments.value = emptyList()
+        recordCommunityPostView(postId)
+        communityCommentsListener?.remove()
+        communityCommentsListener = repository.communityService.listenToComments(postId) { comments ->
+            _activePostComments.value = comments
+        }
+    }
+
+    fun closeCommentsSheet() {
+        communityCommentsListener?.remove()
+        communityCommentsListener = null
+        _activeCommentsPostId.value = null
+        _activePostComments.value = emptyList()
+    }
+
+    fun addCommunityComment(
+        post: CommunityPost,
+        text: String,
+        replyTo: CommunityComment? = null,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val author = currentUser.value ?: run {
+            onResult(false, "Please sign in first.")
+            return
+        }
+        if (!repository.isCloudAuthenticated()) {
+            onResult(false, communitySyncRequiredMessage("comment on Community posts"))
+            return
+        }
+        viewModelScope.launch {
+            val knownUsers = (allUsers.value + chatPartners.value + listOf(author))
+                .distinctBy { it.userId }
+            val res = repository.communityService.addCommentOrReply(
+                post = post,
+                author = author,
+                text = text,
+                replyToComment = replyTo,
+                cachedUsers = knownUsers
+            )
+            if (res.isSuccess) {
+                onResult(true, if (replyTo != null) "Reply added" else "Comment added")
+            } else {
+                onResult(false, res.exceptionOrNull()?.message ?: "Could not add comment.")
+            }
+        }
+    }
+
+    fun deleteCommunityComment(
+        postId: String,
+        commentId: String,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        viewModelScope.launch {
+            val res = repository.communityService.deleteComment(postId, commentId)
+            if (res.isSuccess) {
+                onResult(true, "Comment deleted")
+            } else {
+                onResult(false, res.exceptionOrNull()?.message ?: "Could not delete comment.")
+            }
+        }
+    }
+
+    fun deleteCommunityPost(
+        post: CommunityPost,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val user = currentUser.value ?: run {
+            onResult(false, "Sign in first.")
+            return
+        }
+        if (!repository.isCloudAuthenticated()) {
+            onResult(false, communitySyncRequiredMessage("delete posts"))
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.communityService.deletePost(
+                post = post,
+                requesterId = user.userId,
+                isAdmin = user.isAdmin || user.isOwner
+            )
+            if (res.isSuccess) {
+                _communityPosts.value = _communityPosts.value.filterNot { it.id == post.id }
+                _userProfilePosts.value = _userProfilePosts.value.filterNot { it.id == post.id }
+                if (_activeCommentsPostId.value == post.id) {
+                    closeCommentsSheet()
+                }
+                onResult(true, "Post deleted")
+            } else {
+                onResult(false, res.exceptionOrNull()?.message ?: "You can only delete your own posts.")
+            }
+        }
+    }
+
+    fun reportCommunityPost(
+        post: CommunityPost,
+        reason: String,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val user = currentUser.value ?: run {
+            onResult(false, "Sign in first.")
+            return
+        }
+        if (!repository.isCloudAuthenticated()) {
+            onResult(false, communitySyncRequiredMessage("submit a report"))
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.communityService.reportPost(post, user, reason)
+            if (res.isSuccess) {
+                onResult(true, "Report submitted to Leno moderation.")
+            } else {
+                onResult(false, res.exceptionOrNull()?.message ?: "Could not submit report.")
+            }
+        }
+    }
+
+    fun openHashtagFeed(rawTag: String) {
+        val norm = CommunityParser.normalizeTag(rawTag)
+        if (norm.isNotBlank()) {
+            _selectedHashtag.value = norm
+        }
+    }
+
+    fun closeHashtagFeed() {
+        _selectedHashtag.value = null
+    }
+
+    fun requestOpenCommunityPost(postId: String) {
+        if (postId.isNotBlank()) {
+            _pendingCommunityPostId.value = postId
+        }
+    }
+
+    fun clearPendingCommunityPost() {
+        _pendingCommunityPostId.value = null
+    }
+
+    fun requestOpenSchoolsDirectory() {
+        _pendingOpenSchoolsDirectory.value = true
+    }
+
+    fun clearPendingOpenSchoolsDirectory() {
+        _pendingOpenSchoolsDirectory.value = false
+    }
+
+    fun resolveCommunityPostForDeepLink(postId: String, onResult: (CommunityPost?) -> Unit) {
+        val existing = _communityPosts.value.firstOrNull { it.id == postId }
+        if (existing != null) {
+            onResult(existing)
+            return
+        }
+        viewModelScope.launch {
+            val fetched = repository.communityService.fetchPostById(postId)
+            if (fetched != null) {
+                if (_communityPosts.value.none { it.id == fetched.id }) {
+                    _communityPosts.value = (listOf(fetched) + _communityPosts.value).distinctBy { it.id }
+                }
+            }
+            onResult(fetched)
+        }
+    }
+
+    fun loadCommunityPostsForUser(userId: String) {
+        if (userId.isBlank()) {
+            _userProfilePosts.value = emptyList()
+            _userProfileRepostedPosts.value = emptyList()
+            return
+        }
+        val localFiltered = _communityPosts.value.filter { it.authorId == userId }
+        _userProfilePosts.value = localFiltered
+        val localPostsMap = _communityPosts.value.associateBy { it.id }
+        _userProfileRepostedPosts.value = _communityReposts.value
+            .filter { it.reposterId == userId }
+            .mapNotNull { rep -> localPostsMap[rep.postId]?.let { rep to it } }
+            .sortedByDescending { it.first.createdAt }
+
+        if (!repository.isCloudAuthenticated()) return
+        viewModelScope.launch {
+            val remote = repository.communityService.fetchPostsByAuthor(userId, 20L)
+            val merged = (remote + _communityPosts.value.filter { it.authorId == userId })
+                .distinctBy { it.id }
+                .sortedByDescending { it.createdAt }
+            _userProfilePosts.value = merged
+
+            val remoteReposts = repository.communityService.fetchRepostsByUser(userId, 20L)
+            val mergedReposts = (remoteReposts + _communityReposts.value.filter { it.reposterId == userId })
+                .distinctBy { it.id.ifBlank { "${it.reposterId}_${it.postId}" } }
+                .sortedByDescending { it.createdAt }
+            val knownPostsMap = _communityPosts.value.associateBy { it.id }.toMutableMap()
+            val resolvedReposts = mergedReposts.mapNotNull { rep ->
+                val targetPost = knownPostsMap[rep.postId]
+                    ?: repository.communityService.fetchPostById(rep.postId)?.also { knownPostsMap[it.id] = it }
+                targetPost?.let { rep to it }
+            }
+            _userProfileRepostedPosts.value = resolvedReposts
+
+            val uid = currentUser.value?.userId
+            val allLoadedPostIds = (merged.map { it.id } + resolvedReposts.map { it.second.id }).distinct()
+            if (!uid.isNullOrBlank() && allLoadedPostIds.isNotEmpty()) {
+                val liked = repository.communityService.fetchLikedPostIds(uid, allLoadedPostIds)
+                _likedPostIds.value = _likedPostIds.value + liked
+            }
+            val remoteSolvedCount = repository.communityService.fetchSolvedHelpsCountForUser(userId)
+            _remoteHelpfulSolutionsCounts.value = _remoteHelpfulSolutionsCounts.value + (userId to remoteSolvedCount)
+        }
+    }
+
+    fun resolveUserIdForMention(
+        username: String,
+        mentionUids: List<String> = emptyList(),
+        mentionUsernames: List<String> = emptyList(),
+        onResolved: (String?) -> Unit
+    ) {
+        val targetLower = username.trim().removePrefix("@").lowercase()
+        if (targetLower.isBlank()) {
+            onResolved(null)
+            return
+        }
+        val idx = mentionUsernames.indexOfFirst { it.equals(targetLower, ignoreCase = true) }
+        if (idx >= 0 && idx < mentionUids.size && mentionUids[idx].isNotBlank()) {
+            onResolved(mentionUids[idx])
+            return
+        }
+        val localMatch = allUsers.value.firstOrNull {
+            it.username.equals(targetLower, ignoreCase = true)
+        } ?: chatPartners.value.firstOrNull {
+            it.username.equals(targetLower, ignoreCase = true)
+        }
+        if (localMatch != null) {
+            onResolved(localMatch.userId)
+            return
+        }
+        viewModelScope.launch {
+            val resolved = repository.communityService.resolveVerifiedMentionsWithRemoteFallback(
+                text = "@$targetLower",
+                cachedUsers = allUsers.value
+            ).firstOrNull()
+            onResolved(resolved?.userId)
+        }
+    }
+
+    fun resolveCommunityReport(
+        report: CommunityReport,
+        dismissOnly: Boolean,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        viewModelScope.launch {
+            val res = repository.communityService.resolveReport(report, dismissOnly)
+            if (res.isSuccess) {
+                onResult(true, if (dismissOnly) "Report dismissed" else "Post removed")
+            } else {
+                onResult(false, res.exceptionOrNull()?.message ?: "Failed to update report.")
+            }
+        }
+    }
+
+    fun toggleFollowUser(
+        targetUser: UserEntity,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val curr = currentUser.value ?: run {
+            onResult(false, "Please sign in first.")
+            return
+        }
+        if (curr.userId == targetUser.userId || targetUser.userId.isBlank()) {
+            onResult(false, "Cannot follow this account.")
+            return
+        }
+        if (!repository.isCloudAuthenticated()) {
+            val msg = communitySyncRequiredMessage("follow users on Leno")
+            _notification.value = msg
+            onResult(false, msg)
+            return
+        }
+
+        val docId = com.example.data.service.CommunityService.buildFollowDocId(curr.userId, targetUser.userId)
+        val prevFollowing = _myFollowing.value
+        val prevViewedFollowers = _viewedUserFollowers.value
+        val wasFollowing = prevFollowing.any { it.followedId == targetUser.userId }
+        val now = System.currentTimeMillis()
+
+        val optimisticRecord = UserFollowRecord(
+            id = docId,
+            followerId = curr.userId,
+            followedId = targetUser.userId,
+            followerName = curr.displayName.ifBlank { curr.username },
+            followerUsername = curr.username,
+            followerAvatarUrl = curr.avatarUrl,
+            followerRole = CommunityParser.resolveAuthorRole(curr),
+            followerIsVerified = curr.hasVerifiedBadge,
+            followedName = targetUser.displayName.ifBlank { targetUser.username },
+            followedUsername = targetUser.username,
+            followedAvatarUrl = targetUser.avatarUrl,
+            followedRole = CommunityParser.resolveAuthorRole(targetUser),
+            followedIsVerified = targetUser.hasVerifiedBadge,
+            createdAt = now
+        )
+
+        if (wasFollowing) {
+            _myFollowing.value = prevFollowing.filterNot { it.followedId == targetUser.userId }
+            if (observedProfileUserId == targetUser.userId) {
+                _viewedUserFollowers.value = prevViewedFollowers.filterNot { it.followerId == curr.userId }
+            }
+        } else {
+            _myFollowing.value = listOf(optimisticRecord) + prevFollowing.filterNot { it.followedId == targetUser.userId }
+            if (observedProfileUserId == targetUser.userId) {
+                _viewedUserFollowers.value = listOf(optimisticRecord) + prevViewedFollowers.filterNot { it.followerId == curr.userId }
+            }
+        }
+
+        viewModelScope.launch {
+            val res = repository.communityService.toggleFollow(curr, targetUser)
+            if (res.isSuccess) {
+                val nowFollowing = res.getOrDefault(!wasFollowing)
+                onResult(
+                    true,
+                    if (nowFollowing) "Following @${targetUser.username}" else "Unfollowed @${targetUser.username}"
+                )
+            } else {
+                _myFollowing.value = prevFollowing
+                if (observedProfileUserId == targetUser.userId) {
+                    _viewedUserFollowers.value = prevViewedFollowers
+                }
+                val err = res.exceptionOrNull()?.message ?: "Could not update follow status."
+                _notification.value = err
+                onResult(false, err)
+            }
+        }
+    }
+
+    // ==========================================
+    // LENO SCHOOLS ACTIONS & LISTENERS
+    // ==========================================
+
+    fun startSchoolListeners(userOverride: UserEntity? = currentUser.value) {
+        val user = userOverride ?: return
+        if (!repository.isCloudAuthenticated() && !repository.remoteAccountService.isRunningInTestMode()) return
+
+        _isLoadingSchools.value = _schools.value.isEmpty()
+
+        schoolsListener?.remove()
+        schoolsListener = repository.schoolService.listenToSchools(
+            limit = 100L,
+            onUpdate = { list ->
+                _schools.value = list
+                _isLoadingSchools.value = false
+            },
+            onError = {
+                _isLoadingSchools.value = false
+            }
+        )
+        if (schoolsListener == null) {
+            _isLoadingSchools.value = false
+        }
+
+        followedSchoolsListener?.remove()
+        followedSchoolsListener = repository.schoolService.listenToFollowedSchoolIds(user.userId) { ids ->
+            _followedSchoolIds.value = ids
+        }
+    }
+
+    private fun stopSchoolListeners() {
+        schoolsListener?.remove()
+        schoolsListener = null
+        followedSchoolsListener?.remove()
+        followedSchoolsListener = null
+        activeSchoolPostsListener?.remove()
+        activeSchoolPostsListener = null
+        activeSchoolCommentsListener?.remove()
+        activeSchoolCommentsListener = null
+        _schools.value = emptyList()
+        _followedSchoolIds.value = emptySet()
+        _isLoadingSchools.value = false
+        _activeSchoolId.value = null
+        _activeSchoolPosts.value = emptyList()
+        _likedSchoolPostIds.value = emptySet()
+        _activeSchoolCommentsPostId.value = null
+        _activeSchoolComments.value = emptyList()
+    }
+
+    fun openSchoolDetail(schoolId: String) {
+        if (schoolId.isBlank()) return
+        _activeSchoolId.value = schoolId
+        _activeSchoolPosts.value = emptyList()
+        _activeSchoolCommentsPostId.value = null
+        _activeSchoolComments.value = emptyList()
+        activeSchoolPostsListener?.remove()
+        activeSchoolPostsListener = repository.schoolService.listenToSchoolPosts(schoolId) { posts ->
+            _activeSchoolPosts.value = posts
+            val uid = currentUser.value?.userId
+            if (!uid.isNullOrBlank() && posts.isNotEmpty()) {
+                viewModelScope.launch {
+                    val liked = repository.schoolService.fetchLikedSchoolPostIds(
+                        userId = uid,
+                        schoolId = schoolId,
+                        postIds = posts.map { it.id }
+                    )
+                    _likedSchoolPostIds.value = _likedSchoolPostIds.value + liked
+                }
+            }
+        }
+    }
+
+    fun closeSchoolDetail() {
+        activeSchoolPostsListener?.remove()
+        activeSchoolPostsListener = null
+        activeSchoolCommentsListener?.remove()
+        activeSchoolCommentsListener = null
+        _activeSchoolId.value = null
+        _activeSchoolPosts.value = emptyList()
+        _activeSchoolCommentsPostId.value = null
+        _activeSchoolComments.value = emptyList()
+    }
+
+    fun createSchool(
+        name: String,
+        description: String,
+        category: String,
+        stateLocation: String,
+        city: String,
+        avatarUri: Uri?,
+        fallbackAvatarUrl: String,
+        pinnedNotice: String,
+        context: android.content.Context,
+        onResult: (Boolean, String, School?) -> Unit
+    ) {
+        val owner = currentUser.value ?: run {
+            onResult(false, "Please sign in first.", null)
+            return
+        }
+        if (!repository.isCloudAuthenticated() && !repository.remoteAccountService.isRunningInTestMode()) {
+            onResult(false, communitySyncRequiredMessage("create a school"), null)
+            return
+        }
+        viewModelScope.launch {
+            try {
+                var finalAvatar = fallbackAvatarUrl
+                if (avatarUri != null) {
+                    val uploadRes = avatarStorageService.uploadCommunityPostImage(
+                        uri = avatarUri,
+                        context = context,
+                        postId = "school_${System.currentTimeMillis()}"
+                    )
+                    if (uploadRes.isFailure) {
+                        onResult(false, uploadRes.exceptionOrNull()?.message ?: "Could not upload school logo.", null)
+                        return@launch
+                    }
+                    finalAvatar = uploadRes.getOrDefault(fallbackAvatarUrl)
+                }
+
+                val res = repository.schoolService.createSchool(
+                    owner = owner,
+                    name = name,
+                    description = description,
+                    category = category,
+                    stateLocation = stateLocation,
+                    city = city,
+                    avatarUrl = finalAvatar,
+                    pinnedNotice = pinnedNotice
+                )
+                if (res.isSuccess) {
+                    val created = res.getOrNull()
+                    if (created != null) {
+                        _schools.value = (listOf(created) + _schools.value).distinctBy { it.schoolId }
+                    }
+                    onResult(true, "School created", created)
+                } else {
+                    onResult(false, res.exceptionOrNull()?.message ?: "Could not create school.", null)
+                }
+            } catch (e: Exception) {
+                onResult(false, e.message ?: "Failed to create school.", null)
+            }
+        }
+    }
+
+    fun updateSchool(
+        school: School,
+        name: String,
+        description: String,
+        category: String,
+        stateLocation: String,
+        city: String,
+        avatarUri: Uri?,
+        fallbackAvatarUrl: String,
+        pinnedNotice: String,
+        context: android.content.Context,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val actor = currentUser.value ?: run {
+            onResult(false, "Please sign in first.")
+            return
+        }
+        if (!repository.isCloudAuthenticated() && !repository.remoteAccountService.isRunningInTestMode()) {
+            onResult(false, communitySyncRequiredMessage("update school details"))
+            return
+        }
+        viewModelScope.launch {
+            try {
+                var finalAvatar = fallbackAvatarUrl
+                if (avatarUri != null) {
+                    val uploadRes = avatarStorageService.uploadCommunityPostImage(
+                        uri = avatarUri,
+                        context = context,
+                        postId = "school_${school.schoolId}"
+                    )
+                    if (uploadRes.isFailure) {
+                        onResult(false, uploadRes.exceptionOrNull()?.message ?: "Could not upload school logo.")
+                        return@launch
+                    }
+                    finalAvatar = uploadRes.getOrDefault(fallbackAvatarUrl)
+                }
+
+                val res = repository.schoolService.updateSchool(
+                    school = school,
+                    actorId = actor.userId,
+                    isAdmin = actor.isAdmin || actor.isOwner,
+                    name = name,
+                    description = description,
+                    category = category,
+                    stateLocation = stateLocation,
+                    city = city,
+                    avatarUrl = finalAvatar,
+                    pinnedNotice = pinnedNotice
+                )
+                if (res.isSuccess) {
+                    res.getOrNull()?.let { updated ->
+                        _schools.value = _schools.value.map {
+                            if (it.schoolId == updated.schoolId) updated else it
+                        }
+                    }
+                    onResult(true, "School details updated")
+                } else {
+                    onResult(false, res.exceptionOrNull()?.message ?: "Could not update school.")
+                }
+            } catch (e: Exception) {
+                onResult(false, e.message ?: "Could not update school.")
+            }
+        }
+    }
+
+    fun updateSchoolTeachers(
+        school: School,
+        teacherIds: List<String>,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val actor = currentUser.value ?: run {
+            onResult(false, "Please sign in first.")
+            return
+        }
+        if (!repository.isCloudAuthenticated() && !repository.remoteAccountService.isRunningInTestMode()) {
+            onResult(false, communitySyncRequiredMessage("manage school teachers"))
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.schoolService.updateSchoolTeachers(
+                school = school,
+                actorId = actor.userId,
+                isAdmin = actor.isAdmin || actor.isOwner,
+                teacherIds = teacherIds
+            )
+            if (res.isSuccess) {
+                res.getOrNull()?.let { updated ->
+                    _schools.value = _schools.value.map {
+                        if (it.schoolId == updated.schoolId) updated else it
+                    }
+                }
+                onResult(true, "School teachers updated")
+            } else {
+                onResult(false, res.exceptionOrNull()?.message ?: "Could not update teachers.")
+            }
+        }
+    }
+
+    fun deleteSchool(
+        school: School,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val actor = currentUser.value ?: run {
+            onResult(false, "Please sign in first.")
+            return
+        }
+        if (!repository.isCloudAuthenticated() && !repository.remoteAccountService.isRunningInTestMode()) {
+            onResult(false, communitySyncRequiredMessage("delete this school"))
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.schoolService.deleteSchool(
+                school = school,
+                actorId = actor.userId,
+                isAdmin = actor.isAdmin || actor.isOwner
+            )
+            if (res.isSuccess) {
+                _schools.value = _schools.value.filterNot { it.schoolId == school.schoolId }
+                _followedSchoolIds.value = _followedSchoolIds.value - school.schoolId
+                if (_activeSchoolId.value == school.schoolId) {
+                    closeSchoolDetail()
+                }
+                onResult(true, "School deleted")
+            } else {
+                onResult(false, res.exceptionOrNull()?.message ?: "Could not delete school.")
+            }
+        }
+    }
+
+    fun reportSchool(
+        school: School,
+        reason: String,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val user = currentUser.value ?: run {
+            onResult(false, "Please sign in first.")
+            return
+        }
+        if (!repository.isCloudAuthenticated() && !repository.remoteAccountService.isRunningInTestMode()) {
+            onResult(false, communitySyncRequiredMessage("report a public school"))
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.schoolService.reportSchool(school, user, reason)
+            if (res.isSuccess) {
+                onResult(true, "Report submitted to Leno moderation.")
+            } else {
+                onResult(false, res.exceptionOrNull()?.message ?: "Could not submit report.")
+            }
+        }
+    }
+
+    fun toggleFollowSchool(
+        school: School,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val user = currentUser.value ?: run {
+            onResult(false, "Please sign in first.")
+            return
+        }
+        if (!repository.isCloudAuthenticated() && !repository.remoteAccountService.isRunningInTestMode()) {
+            val msg = communitySyncRequiredMessage("follow schools")
+            _notification.value = msg
+            onResult(false, msg)
+            return
+        }
+        val wasFollowing = _followedSchoolIds.value.contains(school.schoolId)
+        val nextFollowing = !wasFollowing
+        val prevFollowed = _followedSchoolIds.value
+        val prevSchools = _schools.value
+
+        _followedSchoolIds.value = if (nextFollowing) prevFollowed + school.schoolId else prevFollowed - school.schoolId
+        _schools.value = prevSchools.map { item ->
+            if (item.schoolId == school.schoolId) {
+                item.copy(followerCount = (item.followerCount + if (nextFollowing) 1L else -1L).coerceAtLeast(0L))
+            } else item
+        }
+
+        viewModelScope.launch {
+            val res = repository.schoolService.toggleFollowSchool(user, school)
+            if (res.isSuccess) {
+                val nowFollowing = res.getOrDefault(nextFollowing)
+                onResult(
+                    true,
+                    if (nowFollowing) "Following ${school.name}" else "Unfollowed ${school.name}"
+                )
+            } else {
+                _followedSchoolIds.value = prevFollowed
+                _schools.value = prevSchools
+                val err = res.exceptionOrNull()?.message ?: "Could not update school follow status."
+                _notification.value = err
+                onResult(false, err)
+            }
+        }
+    }
+
+    fun createSchoolPost(
+        school: School,
+        text: String,
+        imageUri: Uri?,
+        context: android.content.Context,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val author = currentUser.value ?: run {
+            onResult(false, "Please sign in first.")
+            return
+        }
+        if (!repository.isCloudAuthenticated() && !repository.remoteAccountService.isRunningInTestMode()) {
+            onResult(false, communitySyncRequiredMessage("post school updates"))
+            return
+        }
+        viewModelScope.launch {
+            try {
+                var uploadedUrl = ""
+                if (imageUri != null) {
+                    val uploadRes = avatarStorageService.uploadCommunityPostImage(
+                        uri = imageUri,
+                        context = context,
+                        postId = "spost_${school.schoolId}_${System.currentTimeMillis()}"
+                    )
+                    if (uploadRes.isFailure) {
+                        onResult(false, uploadRes.exceptionOrNull()?.message ?: "Could not upload update photo.")
+                        return@launch
+                    }
+                    uploadedUrl = uploadRes.getOrDefault("")
+                }
+                val res = repository.schoolService.createSchoolPost(
+                    school = school,
+                    author = author,
+                    text = text,
+                    imageUrl = uploadedUrl
+                )
+                if (res.isSuccess) {
+                    res.getOrNull()?.let { created ->
+                        if (_activeSchoolId.value == school.schoolId) {
+                            _activeSchoolPosts.value = (listOf(created) + _activeSchoolPosts.value).distinctBy { it.id }
+                        }
+                        _schools.value = _schools.value.map { item ->
+                            if (item.schoolId == school.schoolId) item.copy(postCount = item.postCount + 1L) else item
+                        }
+                    }
+                    onResult(true, "School update posted")
+                } else {
+                    onResult(false, res.exceptionOrNull()?.message ?: "Could not post school update.")
+                }
+            } catch (e: Exception) {
+                onResult(false, e.message ?: "Failed to post school update.")
+            }
+        }
+    }
+
+    fun deleteSchoolPost(
+        school: School,
+        post: SchoolPost,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val actor = currentUser.value ?: run {
+            onResult(false, "Please sign in first.")
+            return
+        }
+        if (!repository.isCloudAuthenticated() && !repository.remoteAccountService.isRunningInTestMode()) {
+            onResult(false, communitySyncRequiredMessage("delete school updates"))
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.schoolService.deleteSchoolPost(
+                school = school,
+                post = post,
+                actorId = actor.userId,
+                isAdmin = actor.isAdmin || actor.isOwner
+            )
+            if (res.isSuccess) {
+                _activeSchoolPosts.value = _activeSchoolPosts.value.filterNot { it.id == post.id }
+                _schools.value = _schools.value.map { item ->
+                    if (item.schoolId == school.schoolId) {
+                        item.copy(postCount = (item.postCount - 1L).coerceAtLeast(0L))
+                    } else item
+                }
+                if (_activeSchoolCommentsPostId.value == post.id) {
+                    closeSchoolPostComments()
+                }
+                onResult(true, "Update deleted")
+            } else {
+                onResult(false, res.exceptionOrNull()?.message ?: "Could not delete update.")
+            }
+        }
+    }
+
+    fun toggleSchoolPostLike(schoolId: String, post: SchoolPost) {
+        val user = currentUser.value ?: return
+        if (!repository.isCloudAuthenticated() && !repository.remoteAccountService.isRunningInTestMode()) {
+            _notification.value = communitySyncRequiredMessage("like school updates")
+            return
+        }
+        val wasLiked = _likedSchoolPostIds.value.contains(post.id)
+        val nextLiked = !wasLiked
+        _likedSchoolPostIds.value = if (nextLiked) _likedSchoolPostIds.value + post.id else _likedSchoolPostIds.value - post.id
+        _activeSchoolPosts.value = _activeSchoolPosts.value.map { item ->
+            if (item.id == post.id) {
+                item.copy(likeCount = (item.likeCount + if (nextLiked) 1L else -1L).coerceAtLeast(0L))
+            } else item
+        }
+        viewModelScope.launch {
+            val res = repository.schoolService.toggleSchoolPostLike(schoolId, post, user)
+            if (res.isFailure) {
+                _likedSchoolPostIds.value = if (wasLiked) _likedSchoolPostIds.value + post.id else _likedSchoolPostIds.value - post.id
+                _activeSchoolPosts.value = _activeSchoolPosts.value.map { item ->
+                    if (item.id == post.id) post else item
+                }
+                _notification.value = res.exceptionOrNull()?.message ?: "Could not update like."
+            }
+        }
+    }
+
+    fun openSchoolPostComments(schoolId: String, postId: String) {
+        if (schoolId.isBlank() || postId.isBlank()) return
+        _activeSchoolCommentsPostId.value = postId
+        _activeSchoolComments.value = emptyList()
+        activeSchoolCommentsListener?.remove()
+        activeSchoolCommentsListener = repository.schoolService.listenToSchoolComments(schoolId, postId) { list ->
+            _activeSchoolComments.value = list
+        }
+    }
+
+    fun closeSchoolPostComments() {
+        activeSchoolCommentsListener?.remove()
+        activeSchoolCommentsListener = null
+        _activeSchoolCommentsPostId.value = null
+        _activeSchoolComments.value = emptyList()
+    }
+
+    fun addSchoolComment(
+        school: School,
+        post: SchoolPost,
+        text: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val author = currentUser.value ?: run {
+            onResult(false, "Please sign in first.")
+            return
+        }
+        if (!repository.isCloudAuthenticated() && !repository.remoteAccountService.isRunningInTestMode()) {
+            onResult(false, communitySyncRequiredMessage("comment on school updates"))
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.schoolService.addSchoolComment(school, post, author, text)
+            if (res.isSuccess) {
+                val created = res.getOrNull()
+                if (created != null && _activeSchoolCommentsPostId.value == post.id) {
+                    _activeSchoolComments.value = (_activeSchoolComments.value + created).distinctBy { it.id }
+                }
+                _activeSchoolPosts.value = _activeSchoolPosts.value.map { item ->
+                    if (item.id == post.id) item.copy(commentCount = item.commentCount + 1L) else item
+                }
+                onResult(true, "Comment added")
+            } else {
+                onResult(false, res.exceptionOrNull()?.message ?: "Could not add comment.")
+            }
+        }
+    }
+
+    fun deleteSchoolComment(
+        school: School,
+        postId: String,
+        comment: SchoolComment,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val actor = currentUser.value ?: run {
+            onResult(false, "Please sign in first.")
+            return
+        }
+        if (!repository.isCloudAuthenticated() && !repository.remoteAccountService.isRunningInTestMode()) {
+            onResult(false, communitySyncRequiredMessage("delete comments"))
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.schoolService.deleteSchoolComment(
+                school = school,
+                postId = postId,
+                comment = comment,
+                actorId = actor.userId,
+                isAdmin = actor.isAdmin || actor.isOwner
+            )
+            if (res.isSuccess) {
+                _activeSchoolComments.value = _activeSchoolComments.value.filterNot { it.id == comment.id }
+                _activeSchoolPosts.value = _activeSchoolPosts.value.map { item ->
+                    if (item.id == postId) item.copy(commentCount = (item.commentCount - 1L).coerceAtLeast(0L)) else item
+                }
+                onResult(true, "Comment deleted")
+            } else {
+                onResult(false, res.exceptionOrNull()?.message ?: "Could not delete comment.")
+            }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         repository.unregisterAuthStateListener(authStateListener)
@@ -2477,9 +4500,6 @@ class LenoViewModel @JvmOverloads constructor(
         teacherApplicationsListener?.remove()
         classesListener?.remove()
         enrollmentsListener?.remove()
-        contactsListener?.remove()
-        incomingFriendRequestsListener?.remove()
-        outgoingFriendRequestsListener?.remove()
         notificationsListener?.remove()
         lessonProgressListener?.remove()
         userCertificatesListener?.remove()
@@ -2488,5 +4508,7 @@ class LenoViewModel @JvmOverloads constructor(
         stopAdminDirectoryMonitor()
         stopObservingUserProfile()
         stopClassroomListeners()
+        stopCommunityListeners()
+        stopSchoolListeners()
     }
 }

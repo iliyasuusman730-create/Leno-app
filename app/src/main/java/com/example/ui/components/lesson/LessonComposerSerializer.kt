@@ -117,7 +117,11 @@ fun parseRawLessonToComposerState(rawContent: String): ParsedComposerState {
                 val inner = trimmed.removeRange(0, 6).dropLast(1).trim()
                 val parts = inner.split("|")
                 val question = parts.getOrNull(0)?.trim().orEmpty()
-                val options = parts.getOrNull(1)?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+                val options = parts.getOrNull(1)
+                    ?.split(",")
+                    ?.map { it.trim().replace("&#44;", ",") }
+                    ?.filter { it.isNotEmpty() }
+                    .orEmpty()
                 val correct = parts.getOrNull(2)?.trim()?.toIntOrNull() ?: 0
                 if (question.isNotBlank() && options.size >= 2) {
                     attachments.add(
@@ -166,7 +170,7 @@ fun serializeComposerState(
                 "[file: ${item.fileName} | ${item.filePath}]"
             }
             is ComposerMediaAttachment.QuizAttachment -> {
-                val optsStr = item.options.joinToString(", ") { it.replace("|", "/") }
+                val optsStr = item.options.joinToString(", ") { it.replace("|", "/").replace(",", "&#44;") }
                 "[quiz: ${item.question.replace("|", "/")} | $optsStr | ${item.correctIndex}]"
             }
         }

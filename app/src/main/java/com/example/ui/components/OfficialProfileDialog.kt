@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.entity.UserEntity
+import com.example.ui.theme.LenoOfficialGoldBadge
 import com.example.ui.theme.LenoPrimary
 import com.example.ui.theme.LenoPrimaryLight
 import com.example.ui.theme.LenoPrimaryVeryLight
@@ -65,6 +67,7 @@ fun OfficialProfileDialog(
 ) {
     val userSettings by viewModel.userSettings.collectAsState()
     var muteOfficial by remember(userSettings) { mutableStateOf(userSettings?.muteOfficialLeno ?: false) }
+    var showFullOfficialAvatar by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -78,7 +81,11 @@ fun OfficialProfileDialog(
             ) {
                 // Large Avatar with Verified Badge
                 Box(
-                    modifier = Modifier.padding(top = 8.dp),
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .clip(CircleShape)
+                        .clickable { showFullOfficialAvatar = true }
+                        .testTag("official_profile_avatar_btn"),
                     contentAlignment = Alignment.BottomEnd
                 ) {
                     LenoAvatar(
@@ -91,7 +98,7 @@ fun OfficialProfileDialog(
                     )
                     Surface(
                         shape = CircleShape,
-                        color = LenoPrimary,
+                        color = LenoOfficialGoldBadge,
                         modifier = Modifier.size(28.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -115,7 +122,7 @@ fun OfficialProfileDialog(
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    OfficialVerifiedBadge(size = 20.dp)
+                    OfficialVerifiedBadge(size = 20.dp, isGold = true)
                 }
 
                 Text(
@@ -300,6 +307,16 @@ fun OfficialProfileDialog(
             }
         }
     )
+
+    if (showFullOfficialAvatar) {
+        FullScreenImageViewerDialog(
+            drawableResId = com.example.R.drawable.ic_official_leno_avatar,
+            title = officialUser.displayName,
+            subtitle = "@Leno",
+            saveFilePrefix = "Official_Leno",
+            onDismiss = { showFullOfficialAvatar = false }
+        )
+    }
 }
 
 @Composable

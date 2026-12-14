@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -75,15 +76,15 @@ fun AddStudentToClassDialog(
     var searchQuery by remember { mutableStateOf("") }
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    val contacts by viewModel.contactsList.collectAsState()
+    val registeredUsers by viewModel.allUsers.collectAsState()
     val searchResults by viewModel.searchResults.collectAsState()
 
-    // Determine list to show: if search active, show search results; otherwise show contacts
+    // Determine list to show: if search active, show search results; otherwise show registered Leno users
     val isSearching = searchQuery.trim().isNotBlank()
     val candidateStudents: List<UserEntity> = if (isSearching) {
         searchResults.filter { it.userId != classItem.instructorUserId }
     } else {
-        contacts.filter { it.userId != classItem.instructorUserId }
+        registeredUsers.filter { it.userId != classItem.instructorUserId }
     }
 
     Dialog(
@@ -202,7 +203,7 @@ fun AddStudentToClassDialog(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
-                    text = if (isSearching) "SEARCH RESULTS (${candidateStudents.size})" else "YOUR CONTACTS (${candidateStudents.size})",
+                    text = if (isSearching) "SEARCH RESULTS (${candidateStudents.size})" else "REGISTERED USERS (${candidateStudents.size})",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -227,7 +228,7 @@ fun AddStudentToClassDialog(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = if (isSearching) "No students match \"$searchQuery\"" else "No contacts found.\nType a student's username or Leno ID above to find them.",
+                                text = if (isSearching) "No students match \"$searchQuery\"" else "No users loaded yet.\nType a student's username or Leno ID above to find them.",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -334,10 +335,10 @@ fun AddStudentToClassDialog(
                                             colors = ButtonDefaults.buttonColors(containerColor = LenoPrimary),
                                             shape = RoundedCornerShape(8.dp),
                                             contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                                                horizontal = 10.dp,
-                                                vertical = 4.dp
+                                                horizontal = 12.dp,
+                                                vertical = 6.dp
                                             ),
-                                            modifier = Modifier.height(30.dp)
+                                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                                         ) {
                                             Text(
                                                 text = "+ Add",

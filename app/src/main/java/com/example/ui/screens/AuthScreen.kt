@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.animation.fadeIn
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -37,9 +39,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -66,6 +71,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -74,7 +81,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -83,18 +92,19 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.components.PasswordStrengthIndicator
+import com.example.ui.theme.LenoPrimary
 import com.example.ui.theme.LocalLenoDarkTheme
 import com.example.viewmodel.LenoViewModel
 
 enum class OnboardingStep {
-    STEP_1_NAME,
-    STEP_2_USERNAME,
-    STEP_3_PASSWORD,
-    STEP_4_LINO_ID,
+    WELCOME_GOOGLE,
+    FINISH_PROFILE,
     LOGIN,
     FORGOT_PASSWORD
 }
@@ -108,29 +118,25 @@ fun AuthScreen(
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
 
-    var currentStep by remember { mutableStateOf(OnboardingStep.STEP_1_NAME) }
+    var currentStep by remember { mutableStateOf(OnboardingStep.WELCOME_GOOGLE) }
 
-    // Step 1: Full Name
+    // New cloud profile customization (after Google Sign-In)
     var fullNameInput by remember { mutableStateOf("") }
-
-    // Step 2: Username
     var usernameInput by remember { mutableStateOf("") }
-
-    // Step 3: Password
-    var passwordInput by remember { mutableStateOf("") }
-    var passwordVisible by remember { mutableStateOf(false) }
-
-    // Step 4: Generated Leno ID & Backup Recovery Code
+    var selectedState by remember { mutableStateOf("") }
+    var showStatePickerDialog by remember { mutableStateOf(false) }
     var generatedLinoId by remember { mutableStateOf("") }
-    var isCopied by remember { mutableStateOf(false) }
-    var generatedRecoveryCode by remember { mutableStateOf("") }
-    var isRecoveryCopied by remember { mutableStateOf(false) }
+    var signedInUserSnapshot by remember { mutableStateOf<com.example.data.entity.UserEntity?>(null) }
+    var suggestedUsernames by remember { mutableStateOf<List<String>>(emptyList()) }
+    var isLoadingSuggestions by remember { mutableStateOf(false) }
+    var isCheckingUsername by remember { mutableStateOf(false) }
+    var usernameAvailabilityError by remember { mutableStateOf<String?>(null) }
+    var usernameIsAvailable by remember { mutableStateOf(false) }
 
-    // Login screen inputs
+    // Login screen inputs (for returning legacy password / recovery users)
     var loginIdentifierInput by remember { mutableStateOf("") }
     var loginPasswordInput by remember { mutableStateOf("") }
     var loginPasswordVisible by remember { mutableStateOf(false) }
-
 
     // Account recovery inputs
     var recoverIdentifierInput by remember { mutableStateOf("") }
@@ -148,7 +154,7 @@ fun AuthScreen(
 
     fun launchRealGoogleSignIn() {
         if (!com.example.util.NetworkUtils.isNetworkAvailable(context)) {
-            errorMessage = "No internet connection detected. Please connect to mobile data or Wi-Fi to sign in with Google."
+            errorMessage = "No internet connection detected. Please connect to mobile data or Wi-Fi to continue with Google."
             return
         }
         isLoading = true
@@ -157,11 +163,39 @@ fun AuthScreen(
             context = context,
             scope = coroutineScope,
             onAuthSuccess = { firebaseUser ->
-                viewModel.completeGoogleSignIn(firebaseUser) { result ->
+                viewModel.completeGoogleSignInWithStatus(firebaseUser) { result, isNewAccount ->
                     isLoading = false
                     if (result.isSuccess) {
-                        Toast.makeText(context, "Signed in with Google ✓", Toast.LENGTH_SHORT).show()
-                        onAuthSuccess()
+                        val user = result.getOrNull()
+                        if (isNewAccount && user != null) {
+                            signedInUserSnapshot = user
+                            fullNameInput = user.displayName
+                            selectedState = user.stateLocation
+                            generatedLinoId = user.linoId
+                            errorMessage = null
+                            val isOwnerBootstrap = user.username.equals("officialjaiby", ignoreCase = true)
+                            usernameInput = if (isOwnerBootstrap) user.username else ""
+                            suggestedUsernames = emptyList()
+                            isLoadingSuggestions = !isOwnerBootstrap
+                            isCheckingUsername = false
+                            usernameAvailabilityError = null
+                            usernameIsAvailable = isOwnerBootstrap
+                            currentStep = OnboardingStep.FINISH_PROFILE
+                            if (!isOwnerBootstrap) {
+                                viewModel.suggestAvailableUsernames(
+                                    displayName = user.displayName,
+                                    email = user.googleEmail.ifBlank { user.email },
+                                    excludeUserId = user.userId,
+                                    count = 2
+                                ) { list ->
+                                    suggestedUsernames = list
+                                    isLoadingSuggestions = false
+                                }
+                            }
+                        } else {
+                            Toast.makeText(context, "Signed in with Google ✓", Toast.LENGTH_SHORT).show()
+                            onAuthSuccess()
+                        }
                     } else {
                         errorMessage = result.exceptionOrNull()?.message ?: "Failed to complete Google sign-in."
                     }
@@ -177,27 +211,66 @@ fun AuthScreen(
         )
     }
 
-    fun submitLinoRegistration(
-        name: String,
-        uname: String,
-        pass: String,
-        onRegistered: (com.example.data.entity.UserEntity?) -> Unit
-    ) {
-        isLoading = true
-        errorMessage = null
-        viewModel.registerWithLino(
-            fullName = name,
-            username = uname,
-            password = pass
+    LaunchedEffect(currentStep, usernameInput, signedInUserSnapshot?.userId) {
+        if (currentStep != OnboardingStep.FINISH_PROFILE) return@LaunchedEffect
+        val clean = usernameInput.trim().removePrefix("@").lowercase()
+        if (clean.isBlank()) {
+            isCheckingUsername = false
+            usernameAvailabilityError = null
+            usernameIsAvailable = false
+            return@LaunchedEffect
+        }
+        if (clean.length < 3) {
+            isCheckingUsername = false
+            usernameIsAvailable = false
+            usernameAvailabilityError = "Username must be at least 3 characters."
+            return@LaunchedEffect
+        }
+        if (!clean.matches(Regex("^[a-zA-Z0-9_.]+$"))) {
+            isCheckingUsername = false
+            usernameIsAvailable = false
+            usernameAvailabilityError = "Use only letters, numbers, underscores (_) or periods (.)."
+            return@LaunchedEffect
+        }
+        isCheckingUsername = true
+        usernameAvailabilityError = null
+        usernameIsAvailable = false
+        kotlinx.coroutines.delay(350L)
+        viewModel.checkUsernameAvailable(
+            username = clean,
+            excludeUserId = signedInUserSnapshot?.userId
         ) { res ->
-            isLoading = false
-            if (res.isSuccess) {
-                onRegistered(res.getOrNull())
-            } else {
-                errorMessage = res.exceptionOrNull()?.message ?: "Registration failed."
+            if (usernameInput.trim().removePrefix("@").lowercase() == clean) {
+                isCheckingUsername = false
+                if (res.isSuccess) {
+                    usernameIsAvailable = true
+                    usernameAvailabilityError = null
+                } else {
+                    usernameIsAvailable = false
+                    usernameAvailabilityError = res.exceptionOrNull()?.message ?: "Username is already taken."
+                }
             }
         }
     }
+
+    BackHandler(enabled = currentStep != OnboardingStep.WELCOME_GOOGLE && !isLoading) {
+        errorMessage = null
+        when (currentStep) {
+            OnboardingStep.LOGIN -> currentStep = OnboardingStep.WELCOME_GOOGLE
+            OnboardingStep.FORGOT_PASSWORD -> currentStep = OnboardingStep.LOGIN
+            OnboardingStep.FINISH_PROFILE -> {
+                viewModel.logout {
+                    signedInUserSnapshot = null
+                    usernameInput = ""
+                    suggestedUsernames = emptyList()
+                    currentStep = OnboardingStep.WELCOME_GOOGLE
+                }
+            }
+            OnboardingStep.WELCOME_GOOGLE -> Unit
+        }
+    }
+
+
 
     // Automatic safety watchdog to guarantee loading spinner never hangs indefinitely
     LaunchedEffect(isLoading) {
@@ -225,10 +298,26 @@ fun AuthScreen(
     val authTitleSpacer = if (isSmallScreenAuth) 18.dp else 32.dp
     val authButtonHeight = if (isSmallScreenAuth) 50.dp else 58.dp
 
+    val isDarkAuthBg = LocalLenoDarkTheme.current
+    val authGlowColor = LenoPrimary.copy(alpha = if (isDarkAuthBg) 0.16f else 0.10f)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(brandBg)
+            .drawBehind {
+                val glowCenter = Offset(size.width * 0.5f, size.height * 0.14f)
+                val glowRadius = size.minDimension * 0.72f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(authGlowColor, Color.Transparent),
+                        center = glowCenter,
+                        radius = glowRadius
+                    ),
+                    radius = glowRadius,
+                    center = glowCenter
+                )
+            }
             .statusBarsPadding()
             .navigationBarsPadding(),
         contentAlignment = Alignment.Center
@@ -251,21 +340,17 @@ fun AuthScreen(
                     .padding(top = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
-                // Back button if past step 1 or in login
-                if (currentStep == OnboardingStep.STEP_2_USERNAME ||
-                    currentStep == OnboardingStep.STEP_3_PASSWORD ||
-                    currentStep == OnboardingStep.LOGIN ||
+                // Back button in secondary flows
+                if (currentStep == OnboardingStep.LOGIN ||
                     currentStep == OnboardingStep.FORGOT_PASSWORD
                 ) {
                     IconButton(
                         onClick = {
                             errorMessage = null
                             currentStep = when (currentStep) {
-                                OnboardingStep.STEP_2_USERNAME -> OnboardingStep.STEP_1_NAME
-                                OnboardingStep.STEP_3_PASSWORD -> OnboardingStep.STEP_2_USERNAME
-                                OnboardingStep.LOGIN -> OnboardingStep.STEP_1_NAME
+                                OnboardingStep.LOGIN -> OnboardingStep.WELCOME_GOOGLE
                                 OnboardingStep.FORGOT_PASSWORD -> OnboardingStep.LOGIN
-                                else -> OnboardingStep.STEP_1_NAME
+                                else -> OnboardingStep.WELCOME_GOOGLE
                             }
                         },
                         modifier = Modifier
@@ -323,48 +408,6 @@ fun AuthScreen(
                 }
             }
 
-            // Step indicator for 4-step account creation
-            val onboardingStepIndex = when (currentStep) {
-                OnboardingStep.STEP_1_NAME -> 1
-                OnboardingStep.STEP_2_USERNAME -> 2
-                OnboardingStep.STEP_3_PASSWORD -> 3
-                OnboardingStep.STEP_4_LINO_ID -> 4
-                else -> 0
-            }
-            if (onboardingStepIndex > 0) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp, bottom = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "Step $onboardingStepIndex of 4",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = textSecondary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.widthIn(max = 220.dp).fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        for (i in 1..4) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(4.dp)
-                                    .clip(RoundedCornerShape(50))
-                                    .background(
-                                        if (i <= onboardingStepIndex) brandOrange
-                                        else inputBorder.copy(alpha = 0.55f)
-                                    )
-                            )
-                        }
-                    }
-                }
-            }
-
             // ==========================================
             // MIDDLE: ONE QUESTION & ONE INPUT
             // ==========================================
@@ -388,11 +431,11 @@ fun AuthScreen(
                     ) {
                         when (step) {
                             // -------------------------------------------------------------
-                            // STEP 1: FULL NAME
+                            // WELCOME: LENO APP BENEFITS & GOOGLE SIGN-IN
                             // -------------------------------------------------------------
-                            OnboardingStep.STEP_1_NAME -> {
+                            OnboardingStep.WELCOME_GOOGLE -> {
                                 Text(
-                                    text = "What's your full name?",
+                                    text = "One account for everything",
                                     fontSize = authTitleSize,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = textPrimary,
@@ -400,58 +443,80 @@ fun AuthScreen(
                                     lineHeight = authTitleLineHeight
                                 )
 
-                                Spacer(modifier = Modifier.height(authTitleSpacer))
+                                Spacer(modifier = Modifier.height(14.dp))
 
-                                OutlinedTextField(
-                                    value = fullNameInput,
-                                    onValueChange = {
-                                        fullNameInput = it
-                                        errorMessage = null
-                                    },
-                                    placeholder = {
-                                        Text(
-                                            "Enter your name",
-                                            fontSize = 18.sp,
-                                            color = textSecondary
-                                        )
-                                    },
-                                    textStyle = TextStyle(
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = textPrimary
-                                    ),
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(
-                                        capitalization = KeyboardCapitalization.Words,
-                                        keyboardType = KeyboardType.Text,
-                                        imeAction = ImeAction.Next
-                                    ),
-                                    keyboardActions = KeyboardActions(
-                                        onNext = {
-                                            if (fullNameInput.trim().isNotBlank()) {
-                                                errorMessage = null
-                                                currentStep = OnboardingStep.STEP_2_USERNAME
-                                            } else {
-                                                errorMessage = "Please enter your full name."
-                                            }
-                                        }
-                                    ),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedContainerColor = inputBg,
-                                        unfocusedContainerColor = inputBg,
-                                        focusedBorderColor = brandOrange,
-                                        unfocusedBorderColor = inputBorder,
-                                        cursorColor = brandOrange
-                                    ),
-                                    shape = RoundedCornerShape(18.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(64.dp)
-                                        .testTag("step1_fullname_input")
+                                Text(
+                                    text = "One account for your Classes, Chat, and Community. Sign in with Google to create or restore your Leno account. Every friend, student, and teacher can find and message you right away.",
+                                    fontSize = 14.5.sp,
+                                    color = textSecondary,
+                                    textAlign = TextAlign.Center,
+                                    lineHeight = 21.sp,
+                                    modifier = Modifier.padding(horizontal = 6.dp)
                                 )
 
+                                Spacer(modifier = Modifier.height(24.dp))
+
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = inputBg.copy(alpha = 0.65f),
+                                    border = BorderStroke(1.dp, inputBorder.copy(alpha = 0.7f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        val highlights = listOf(
+                                            "Classes" to "Learn with your class",
+                                            "Chat" to "Talk with classmates",
+                                            "Community" to "Meet people like you"
+                                        )
+                                        val checkTint = if (isDarkAuthBg) {
+                                            MaterialTheme.colorScheme.secondary
+                                        } else {
+                                            brandOrange
+                                        }
+                                        highlights.forEach { (featureTitle, featureDesc) ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = null,
+                                                    tint = checkTint,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Text(
+                                                    text = buildAnnotatedString {
+                                                        withStyle(
+                                                            SpanStyle(
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = textPrimary
+                                                            )
+                                                        ) {
+                                                            append(featureTitle)
+                                                        }
+                                                        withStyle(
+                                                            SpanStyle(
+                                                                color = textSecondary
+                                                            )
+                                                        ) {
+                                                            append(" — $featureDesc")
+                                                        }
+                                                    },
+                                                    fontSize = 14.sp,
+                                                    lineHeight = 20.sp,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
                                 if (errorMessage != null) {
-                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Spacer(modifier = Modifier.height(16.dp))
                                     Text(
                                         text = errorMessage!!,
                                         color = MaterialTheme.colorScheme.error,
@@ -463,9 +528,11 @@ fun AuthScreen(
                             }
 
                             // -------------------------------------------------------------
-                            // STEP 2: USERNAME
+                            // CHOOSE USERNAME AFTER FIRST GOOGLE SIGN-IN
                             // -------------------------------------------------------------
-                            OnboardingStep.STEP_2_USERNAME -> {
+                            OnboardingStep.FINISH_PROFILE -> {
+                                val isOwnerBootstrap = signedInUserSnapshot?.username.equals("officialjaiby", ignoreCase = true)
+
                                 Text(
                                     text = "Choose your username",
                                     fontSize = authTitleSize,
@@ -475,59 +542,77 @@ fun AuthScreen(
                                     lineHeight = authTitleLineHeight
                                 )
 
-                                Spacer(modifier = Modifier.height(authTitleSpacer))
+                                Spacer(modifier = Modifier.height(8.dp))
+
+                                Text(
+                                    text = "Pick how friends, students, and teachers find you on Leno. You'll get your Leno ID right after.",
+                                    fontSize = 14.sp,
+                                    color = textSecondary,
+                                    textAlign = TextAlign.Center,
+                                    lineHeight = 20.sp,
+                                    modifier = Modifier.padding(horizontal = 8.dp)
+                                )
+
+                                Spacer(modifier = Modifier.height(18.dp))
 
                                 OutlinedTextField(
                                     value = usernameInput,
-                                    onValueChange = {
-                                        usernameInput = it.removePrefix("@").lowercase().trim()
-                                        errorMessage = null
+                                    onValueChange = { raw ->
+                                        if (!isOwnerBootstrap) {
+                                            usernameInput = raw.removePrefix("@").lowercase().replace(" ", "")
+                                            errorMessage = null
+                                        }
                                     },
+                                    enabled = !isOwnerBootstrap,
+                                    label = { Text("Username") },
                                     placeholder = {
                                         Text(
-                                            "username",
-                                            fontSize = 18.sp,
+                                            text = "e.g. amina_bello",
                                             color = textSecondary
                                         )
                                     },
                                     leadingIcon = {
                                         Text(
                                             text = "@",
-                                            fontSize = 20.sp,
+                                            fontSize = 18.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = textPrimary,
-                                            modifier = Modifier.padding(start = 16.dp, end = 4.dp)
+                                            modifier = Modifier.padding(start = 12.dp)
                                         )
                                     },
-                                    textStyle = TextStyle(
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = textPrimary
-                                    ),
+                                    trailingIcon = {
+                                        when {
+                                            isCheckingUsername -> {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(18.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = brandOrange
+                                                )
+                                            }
+                                            usernameIsAvailable -> {
+                                                Icon(
+                                                    imageVector = Icons.Default.CheckCircle,
+                                                    contentDescription = "Username available",
+                                                    tint = if (isDarkAuthBg) MaterialTheme.colorScheme.secondary else brandOrange,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            usernameAvailabilityError != null -> {
+                                                Icon(
+                                                    imageVector = Icons.Default.ErrorOutline,
+                                                    contentDescription = "Username unavailable",
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
+                                    },
+                                    isError = usernameAvailabilityError != null,
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(
                                         keyboardType = KeyboardType.Text,
                                         imeAction = ImeAction.Next
                                     ),
-                                    keyboardActions = KeyboardActions(
-                                        onNext = {
-                                            val cleanUser = usernameInput.trim()
-                                            if (cleanUser.length < 3) {
-                                                errorMessage = "Username must be at least 3 characters."
-                                                return@KeyboardActions
-                                            }
-                                            isLoading = true
-                                            errorMessage = null
-                                            viewModel.checkUsernameAvailable(cleanUser) { res ->
-                                                isLoading = false
-                                                if (res.isSuccess) {
-                                                    currentStep = OnboardingStep.STEP_3_PASSWORD
-                                                } else {
-                                                    errorMessage = res.exceptionOrNull()?.message ?: "Username is already taken."
-                                                }
-                                            }
-                                        }
-                                    ),
                                     colors = OutlinedTextFieldDefaults.colors(
                                         focusedContainerColor = inputBg,
                                         unfocusedContainerColor = inputBg,
@@ -535,112 +620,163 @@ fun AuthScreen(
                                         unfocusedBorderColor = inputBorder,
                                         cursorColor = brandOrange
                                     ),
-                                    shape = RoundedCornerShape(18.dp),
+                                    shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(64.dp)
                                         .testTag("step2_username_input")
                                 )
 
-                                if (errorMessage != null) {
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    Text(
-                                        text = errorMessage!!,
-                                        color = MaterialTheme.colorScheme.error,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    if (errorMessage!!.contains("already", ignoreCase = true) || errorMessage!!.contains("taken", ignoreCase = true) || errorMessage!!.contains("registered", ignoreCase = true)) {
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        TextButton(
-                                            onClick = {
-                                                loginIdentifierInput = usernameInput
-                                                errorMessage = null
-                                                currentStep = OnboardingStep.LOGIN
-                                            }
-                                        ) {
+                                // Live availability status
+                                val cleanTyped = usernameInput.trim().removePrefix("@").lowercase()
+                                if (cleanTyped.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 4.dp)
+                                            .testTag("username_availability_status"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        val statusText = when {
+                                            isCheckingUsername -> "Checking availability..."
+                                            usernameIsAvailable -> "@$cleanTyped is available"
+                                            usernameAvailabilityError != null -> usernameAvailabilityError!!
+                                            else -> ""
+                                        }
+                                        val statusColor = when {
+                                            isCheckingUsername -> textSecondary
+                                            usernameIsAvailable -> if (isDarkAuthBg) MaterialTheme.colorScheme.secondary else brandOrange
+                                            usernameAvailabilityError != null -> MaterialTheme.colorScheme.error
+                                            else -> textSecondary
+                                        }
+                                        if (statusText.isNotBlank()) {
                                             Text(
-                                                text = "Log In to @$usernameInput →",
-                                                color = textPrimary,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 14.sp
+                                                text = statusText,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = statusColor
                                             )
                                         }
                                     }
                                 }
-                            }
 
-                            // -------------------------------------------------------------
-                            // STEP 3: PASSWORD
-                            // -------------------------------------------------------------
-                            OnboardingStep.STEP_3_PASSWORD -> {
-                                Text(
-                                    text = "Create your password",
-                                    fontSize = authTitleSize,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = textPrimary,
-                                    textAlign = TextAlign.Center,
-                                    lineHeight = authTitleLineHeight
-                                )
+                                // 1-2 Pre-checked username suggestions
+                                if (!isOwnerBootstrap && (isLoadingSuggestions || suggestedUsernames.isNotEmpty())) {
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Suggested usernames",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = textSecondary,
+                                            modifier = Modifier.padding(horizontal = 2.dp)
+                                        )
+                                        if (isLoadingSuggestions) {
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = inputBg.copy(alpha = 0.65f),
+                                                border = BorderStroke(1.dp, inputBorder),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(16.dp),
+                                                        strokeWidth = 2.dp,
+                                                        color = brandOrange
+                                                    )
+                                                    Spacer(modifier = Modifier.width(10.dp))
+                                                    Text(
+                                                        text = "Finding available usernames...",
+                                                        fontSize = 13.sp,
+                                                        color = textSecondary
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("username_suggestions_row"),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                suggestedUsernames.take(2).forEachIndexed { index, suggestion ->
+                                                    val isSelected = cleanTyped == suggestion.lowercase()
+                                                    val activeChipColor = if (isDarkAuthBg) {
+                                                        MaterialTheme.colorScheme.secondary
+                                                    } else {
+                                                        brandOrange
+                                                    }
+                                                    Surface(
+                                                        onClick = {
+                                                            usernameInput = suggestion
+                                                            errorMessage = null
+                                                        },
+                                                        shape = RoundedCornerShape(14.dp),
+                                                        color = if (isSelected) {
+                                                            activeChipColor.copy(alpha = 0.16f)
+                                                        } else {
+                                                            inputBg
+                                                        },
+                                                        border = BorderStroke(
+                                                            width = if (isSelected) 1.5.dp else 1.dp,
+                                                            color = if (isSelected) activeChipColor else inputBorder
+                                                        ),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("username_suggestion_$index")
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.Center
+                                                        ) {
+                                                            if (isSelected) {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.Check,
+                                                                    contentDescription = null,
+                                                                    tint = activeChipColor,
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
+                                                                Spacer(modifier = Modifier.width(6.dp))
+                                                            }
+                                                            Text(
+                                                                text = "@$suggestion",
+                                                                fontSize = 13.5.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = if (isSelected) activeChipColor else textPrimary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
 
-                                Spacer(modifier = Modifier.height(authTitleSpacer))
+                                Spacer(modifier = Modifier.height(14.dp))
 
                                 OutlinedTextField(
-                                    value = passwordInput,
+                                    value = fullNameInput,
                                     onValueChange = {
-                                        passwordInput = it
+                                        fullNameInput = it
                                         errorMessage = null
                                     },
-                                    placeholder = {
-                                        Text(
-                                            "Enter password",
-                                            fontSize = 18.sp,
-                                            color = textSecondary
-                                        )
-                                    },
-                                    trailingIcon = {
-                                        IconButton(
-                                            onClick = { passwordVisible = !passwordVisible },
-                                            modifier = Modifier
-                                                .padding(end = 6.dp)
-                                                .testTag("step3_toggle_password")
-                                        ) {
-                                            Icon(
-                                                imageVector = if (passwordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                                contentDescription = if (passwordVisible) "Hide password" else "Show password",
-                                                tint = textSecondary
-                                            )
-                                        }
-                                    },
-                                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                                    textStyle = TextStyle(
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = textPrimary
-                                    ),
+                                    label = { Text("Full Name") },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Password,
+                                        capitalization = KeyboardCapitalization.Words,
                                         imeAction = ImeAction.Done
-                                    ),
-                                    keyboardActions = KeyboardActions(
-                                        onDone = {
-                                            if (passwordInput.length < 6) {
-                                                errorMessage = "Password must be at least 6 characters."
-                                                return@KeyboardActions
-                                            }
-                                            submitLinoRegistration(
-                                                name = fullNameInput.trim(),
-                                                uname = usernameInput.trim(),
-                                                pass = passwordInput.trim()
-                                            ) { createdUser ->
-                                                generatedLinoId = createdUser?.linoId ?: "LEN-${(10000000..99999999).random()}"
-                                                generatedRecoveryCode = createdUser?.recoveryCode.orEmpty()
-                                                isRecoveryCopied = false
-                                                currentStep = OnboardingStep.STEP_4_LINO_ID
-                                            }
-                                        }
                                     ),
                                     colors = OutlinedTextFieldDefaults.colors(
                                         focusedContainerColor = inputBg,
@@ -649,16 +785,50 @@ fun AuthScreen(
                                         unfocusedBorderColor = inputBorder,
                                         cursorColor = brandOrange
                                     ),
-                                    shape = RoundedCornerShape(18.dp),
+                                    shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(64.dp)
-                                        .testTag("step3_password_input")
+                                        .testTag("step1_fullname_input")
                                 )
 
-                                if (passwordInput.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    PasswordStrengthIndicator(password = passwordInput)
+                                Spacer(modifier = Modifier.height(12.dp))
+
+                                Surface(
+                                    onClick = { showStatePickerDialog = true },
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = inputBg,
+                                    border = BorderStroke(1.dp, inputBorder),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(54.dp)
+                                        .testTag("finish_profile_state_picker")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 16.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.LocationOn,
+                                            contentDescription = "Nigerian State",
+                                            tint = brandOrange,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text(
+                                            text = selectedState.ifBlank { "Select State in Nigeria (optional)" },
+                                            color = if (selectedState.isNotBlank()) textPrimary else textSecondary,
+                                            fontSize = 14.5.sp,
+                                            fontWeight = if (selectedState.isNotBlank()) FontWeight.SemiBold else FontWeight.Normal,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Default.KeyboardArrowDown,
+                                            contentDescription = null,
+                                            tint = textSecondary
+                                        )
+                                    }
                                 }
 
                                 if (errorMessage != null) {
@@ -670,193 +840,6 @@ fun AuthScreen(
                                         fontWeight = FontWeight.Medium,
                                         textAlign = TextAlign.Center
                                     )
-                                    if (errorMessage!!.contains("already", ignoreCase = true) || errorMessage!!.contains("log in", ignoreCase = true)) {
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        TextButton(
-                                            onClick = {
-                                                loginIdentifierInput = usernameInput
-                                                loginPasswordInput = passwordInput
-                                                errorMessage = null
-                                                currentStep = OnboardingStep.LOGIN
-                                            }
-                                        ) {
-                                            Text(
-                                                text = "Log In with @$usernameInput →",
-                                                color = textPrimary,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 14.sp
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            // -------------------------------------------------------------
-                            // STEP 4: LENO ID READY
-                            // -------------------------------------------------------------
-                            OnboardingStep.STEP_4_LINO_ID -> {
-                                Text(
-                                    text = "Your Leno ID is ready 🎉",
-                                    fontSize = authTitleSize,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = textPrimary,
-                                    textAlign = TextAlign.Center,
-                                    lineHeight = authTitleLineHeight
-                                )
-
-                                Spacer(modifier = Modifier.height(if (isSmallScreenAuth) 16.dp else 28.dp))
-
-                                // Large Generated Leno ID Card
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 8.dp),
-                                    shape = RoundedCornerShape(22.dp),
-                                    color = inputBg,
-                                    border = BorderStroke(1.dp, inputBorder)
-                                ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 24.dp, horizontal = 16.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.Center
-                                    ) {
-                                        Text(
-                                            text = generatedLinoId.ifBlank { "LEN-728491" },
-                                            fontSize = 34.sp,
-                                            fontWeight = FontWeight.Black,
-                                            fontFamily = com.example.ui.theme.LenoMonoFont,
-                                            color = textPrimary,
-                                            letterSpacing = 4.sp,
-                                            modifier = Modifier.testTag("generated_lino_id_text")
-                                        )
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(16.dp))
-
-                                // [Copy Leno ID] Button
-                                OutlinedButton(
-                                    onClick = {
-                                        val idToCopy = generatedLinoId.ifBlank { "LEN-728491" }
-                                        clipboardManager.setText(AnnotatedString(idToCopy))
-                                        isCopied = true
-                                        Toast.makeText(context, "Leno ID copied!", Toast.LENGTH_SHORT).show()
-                                    },
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        contentColor = textPrimary
-                                    ),
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (isCopied) com.example.ui.theme.LenoSuccess else inputBorder
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth(0.7f)
-                                        .height(50.dp)
-                                        .testTag("copy_lino_id_button")
-                                ) {
-                                    Icon(
-                                        imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
-                                        contentDescription = "Copy Leno ID",
-                                        tint = if (isCopied) com.example.ui.theme.LenoSuccess else textPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = if (isCopied) "Copied ID ✓" else "Copy Leno ID",
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = textPrimary
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.height(20.dp))
-
-                                Text(
-                                    text = "Share this ID with friends so they can find you on Leno.",
-                                    fontSize = 15.sp,
-                                    color = textSecondary,
-                                    textAlign = TextAlign.Center,
-                                    lineHeight = 22.sp,
-                                    modifier = Modifier.padding(horizontal = 16.dp)
-                                )
-
-                                if (generatedRecoveryCode.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(18.dp))
-                                    Surface(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 8.dp)
-                                            .testTag("step4_recovery_code_card"),
-                                        shape = RoundedCornerShape(18.dp),
-                                        color = inputBg,
-                                        border = BorderStroke(1.dp, inputBorder)
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally
-                                        ) {
-                                            Text(
-                                                text = "Backup Recovery Code",
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = textPrimary
-                                            )
-                                            Spacer(modifier = Modifier.height(6.dp))
-                                            Text(
-                                                text = generatedRecoveryCode,
-                                                fontSize = 18.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                fontFamily = com.example.ui.theme.LenoMonoFont,
-                                                color = textPrimary,
-                                                letterSpacing = 1.5.sp,
-                                                modifier = Modifier.testTag("generated_recovery_code_text")
-                                            )
-                                            Spacer(modifier = Modifier.height(6.dp))
-                                            Text(
-                                                text = "Save this code so you can reset your password anytime without Gmail.",
-                                                fontSize = 12.sp,
-                                                color = textSecondary,
-                                                textAlign = TextAlign.Center,
-                                                lineHeight = 16.sp
-                                            )
-                                            Spacer(modifier = Modifier.height(10.dp))
-                                            OutlinedButton(
-                                                onClick = {
-                                                    clipboardManager.setText(AnnotatedString(generatedRecoveryCode))
-                                                    isRecoveryCopied = true
-                                                    Toast.makeText(context, "Recovery code copied!", Toast.LENGTH_SHORT).show()
-                                                },
-                                                shape = RoundedCornerShape(12.dp),
-                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = textPrimary),
-                                                border = BorderStroke(
-                                                    1.dp,
-                                                    if (isRecoveryCopied) com.example.ui.theme.LenoSuccess else inputBorder
-                                                ),
-                                                modifier = Modifier
-                                                    .height(40.dp)
-                                                    .testTag("copy_recovery_code_button")
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (isRecoveryCopied) Icons.Default.Check else Icons.Default.ContentCopy,
-                                                    contentDescription = "Copy Recovery Code",
-                                                    tint = if (isRecoveryCopied) com.example.ui.theme.LenoSuccess else textPrimary,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text(
-                                                    text = if (isRecoveryCopied) "Copied Code ✓" else "Copy Recovery Code",
-                                                    fontSize = 13.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = textPrimary
-                                                )
-                                            }
-                                        }
-                                    }
                                 }
                             }
 
@@ -1041,51 +1024,6 @@ fun AuthScreen(
                                                 color = textPrimary,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 14.sp
-                                            )
-                                        }
-                                    }
-
-                                    val isNotFound = errorMessage!!.contains("Account not found", ignoreCase = true) ||
-                                            errorMessage!!.contains("not found", ignoreCase = true) ||
-                                            errorMessage!!.contains("create an account", ignoreCase = true) ||
-                                            errorMessage!!.contains("create a new account", ignoreCase = true)
-                                    if (isNotFound && cleanId.isNotBlank()) {
-                                        Spacer(modifier = Modifier.height(10.dp))
-                                        OutlinedButton(
-                                            onClick = {
-                                                if (loginPasswordInput.length < 6) {
-                                                    errorMessage = "Password must be at least 6 characters."
-                                                    return@OutlinedButton
-                                                }
-                                                val name = cleanId.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
-                                                submitLinoRegistration(
-                                                    name = name,
-                                                    uname = cleanId,
-                                                    pass = loginPasswordInput.trim()
-                                                ) {
-                                                    onAuthSuccess()
-                                                }
-                                            },
-                                            shape = RoundedCornerShape(14.dp),
-                                            border = androidx.compose.foundation.BorderStroke(1.dp, brandOrange),
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = textPrimary),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(48.dp)
-                                                .testTag("quick_create_account_button")
-                                        ) {
-                                            Icon(
-                                                Icons.AutoMirrored.Filled.ArrowForward,
-                                                contentDescription = null,
-                                                tint = textPrimary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = "Create @$cleanId account now",
-                                                color = textPrimary,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.Bold
                                             )
                                         }
                                     }
@@ -1275,89 +1213,63 @@ fun AuthScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 when (currentStep) {
-                    OnboardingStep.STEP_1_NAME -> {
+                    OnboardingStep.WELCOME_GOOGLE -> {
                         Button(
-                            onClick = {
-                                if (fullNameInput.trim().isBlank()) {
-                                    errorMessage = "Please enter your full name."
-                                    return@Button
-                                }
-                                errorMessage = null
-                                currentStep = OnboardingStep.STEP_2_USERNAME
-                            },
+                            onClick = { launchRealGoogleSignIn() },
+                            enabled = !isLoading,
                             shape = RoundedCornerShape(18.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = brandOrange),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(authButtonHeight)
-                                .testTag("step1_continue_button")
-                        ) {
-                            Text(
-                                text = "Continue",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        OutlinedButton(
-                            onClick = { launchRealGoogleSignIn() },
-                            enabled = !isLoading,
-                            shape = RoundedCornerShape(18.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, inputBorder),
-                            colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surface),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
                                 .testTag("step1_google_continue_button")
                         ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_google_g),
-                                contentDescription = "Google",
-                                tint = Color.Unspecified,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = "Continue with Google",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = textPrimary
-                            )
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(24.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.5.dp
+                                )
+                            } else {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.White,
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_google_g),
+                                            contentDescription = "Google",
+                                            tint = Color.Unspecified,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = "Continue with Google",
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
                         }
 
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Optional: connect Google for faster sign-in & cloud sync",
-                            fontSize = 12.sp,
-                            color = textSecondary,
-                            textAlign = TextAlign.Center
-                        )
-
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
                             Text(
-                                text = "Already have an account?",
-                                fontSize = 14.sp,
+                                text = "Already have a password?",
+                                fontSize = 13.5.sp,
                                 color = textSecondary
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "Log In",
-                                fontSize = 14.sp,
+                                text = "Password Log In",
+                                fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = textPrimary,
                                 modifier = Modifier
@@ -1373,26 +1285,74 @@ fun AuthScreen(
                         }
                     }
 
-                    OnboardingStep.STEP_2_USERNAME -> {
+                    OnboardingStep.FINISH_PROFILE -> {
                         Button(
                             onClick = {
-                                val cleanUser = usernameInput.trim()
-                                if (cleanUser.isBlank()) {
-                                    errorMessage = "Please enter a username."
+                                val cleanName = fullNameInput.trim()
+                                val cleanUname = usernameInput.trim().removePrefix("@").lowercase()
+                                if (cleanUname.isBlank()) {
+                                    errorMessage = "Please choose or enter a username."
                                     return@Button
                                 }
-                                if (cleanUser.length < 3) {
-                                    errorMessage = "Username must be at least 3 characters."
+                                if (cleanUname.length < 3 || !cleanUname.matches(Regex("^[a-zA-Z0-9_.]+$"))) {
+                                    errorMessage = "Username must be at least 3 characters (letters, numbers, _ or .)."
                                     return@Button
                                 }
-                                isLoading = true
-                                errorMessage = null
-                                viewModel.checkUsernameAvailable(cleanUser) { res ->
-                                    isLoading = false
-                                    if (res.isSuccess) {
-                                        currentStep = OnboardingStep.STEP_3_PASSWORD
+                                if (usernameAvailabilityError != null) {
+                                    errorMessage = usernameAvailabilityError
+                                    return@Button
+                                }
+                                if (cleanName.isBlank()) {
+                                    errorMessage = "Please enter your full name."
+                                    return@Button
+                                }
+                                val snap = signedInUserSnapshot
+                                val unchanged = snap != null &&
+                                    cleanName == snap.displayName &&
+                                    cleanUname == snap.username &&
+                                    selectedState == snap.stateLocation
+                                if (unchanged) {
+                                    val finalId = generatedLinoId.ifBlank { snap?.linoId.orEmpty() }
+                                    val msg = if (finalId.isNotBlank()) {
+                                        "Welcome to Leno! Your Leno ID is $finalId ✓"
                                     } else {
-                                        errorMessage = res.exceptionOrNull()?.message ?: "Username is already taken."
+                                        "Welcome to Leno ✓"
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                    if (finalId.isNotBlank()) {
+                                        viewModel.showNotification("Welcome to Leno! Your Leno ID is $finalId")
+                                    }
+                                    onAuthSuccess()
+                                } else {
+                                    isLoading = true
+                                    errorMessage = null
+                                    viewModel.updateProfile(
+                                        displayName = cleanName,
+                                        username = cleanUname,
+                                        bio = snap?.bio ?: "Connecting on Leno ✨",
+                                        avatarUrl = snap?.avatarUrl.orEmpty(),
+                                        statusMessage = snap?.statusMessage ?: "Hey there! I am using Leno.",
+                                        phoneNumber = snap?.phoneNumber.orEmpty(),
+                                        stateLocation = selectedState,
+                                        studyTrack = snap?.studyTrack.orEmpty()
+                                    ) { res ->
+                                        isLoading = false
+                                        if (res.isSuccess) {
+                                            val updated = res.getOrNull()
+                                            val finalId = updated?.linoId?.ifBlank { generatedLinoId } ?: generatedLinoId
+                                            val msg = if (finalId.isNotBlank()) {
+                                                "Welcome to Leno! Your Leno ID is $finalId ✓"
+                                            } else {
+                                                "Profile saved ✓"
+                                            }
+                                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                            if (finalId.isNotBlank()) {
+                                                viewModel.showNotification("Welcome to Leno! Your Leno ID is $finalId")
+                                            }
+                                            onAuthSuccess()
+                                        } else {
+                                            errorMessage = res.exceptionOrNull()?.message ?: "Could not save your username. Please try another."
+                                        }
                                     }
                                 }
                             },
@@ -1402,107 +1362,29 @@ fun AuthScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(authButtonHeight)
-                                .testTag("step2_continue_button")
-                        ) {
-                            if (isLoading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(24.dp),
-                                    color = Color.White,
-                                    strokeWidth = 2.5.dp
-                                )
-                            } else {
-                                Text(
-                                    text = "Continue",
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Icon(
-                                    Icons.AutoMirrored.Filled.ArrowForward,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    OnboardingStep.STEP_3_PASSWORD -> {
-                        Button(
-                            onClick = {
-                                if (passwordInput.length < 6) {
-                                    errorMessage = "Password must be at least 6 characters."
-                                    return@Button
-                                }
-                                submitLinoRegistration(
-                                    name = fullNameInput.trim(),
-                                    uname = usernameInput.trim(),
-                                    pass = passwordInput.trim()
-                                ) { createdUser ->
-                                    generatedLinoId = createdUser?.linoId ?: "LEN-${(10000000..99999999).random()}"
-                                    generatedRecoveryCode = createdUser?.recoveryCode.orEmpty()
-                                    isRecoveryCopied = false
-                                    currentStep = OnboardingStep.STEP_4_LINO_ID
-                                }
-                            },
-                            enabled = !isLoading,
-                            shape = RoundedCornerShape(18.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = brandOrange),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(authButtonHeight)
-                                .testTag("step3_continue_button")
-                        ) {
-                            if (isLoading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(24.dp),
-                                    color = Color.White,
-                                    strokeWidth = 2.5.dp
-                                )
-                            } else {
-                                Text(
-                                    text = "Continue",
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Icon(
-                                    Icons.AutoMirrored.Filled.ArrowForward,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    OnboardingStep.STEP_4_LINO_ID -> {
-                        Button(
-                            onClick = {
-                                onAuthSuccess()
-                            },
-                            shape = RoundedCornerShape(18.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = brandOrange),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(authButtonHeight)
                                 .testTag("enter_lino_button")
                         ) {
-                            Text(
-                                text = "Enter Leno",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(24.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.5.dp
+                                )
+                            } else {
+                                Text(
+                                    text = "Continue & Get Leno ID",
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Icon(
+                                    Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
 
@@ -1600,7 +1482,7 @@ fun AuthScreen(
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = "Sign in with Google",
+                                text = "Continue with Google",
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = textPrimary
@@ -1614,13 +1496,13 @@ fun AuthScreen(
                             horizontalArrangement = Arrangement.Center
                         ) {
                             Text(
-                                text = "Don't have an account?",
+                                text = "New to Leno?",
                                 fontSize = 14.sp,
                                 color = textSecondary
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "Create Leno Account",
+                                text = "Sign Up with Google",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = textPrimary,
@@ -1630,15 +1512,7 @@ fun AuthScreen(
                                         indication = null
                                     ) {
                                         errorMessage = null
-                                        val clean = loginIdentifierInput.trim().removePrefix("@")
-                                        if (clean.isNotBlank()) {
-                                            usernameInput = clean.lowercase()
-                                            fullNameInput = clean.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
-                                        }
-                                        if (loginPasswordInput.isNotBlank()) {
-                                            passwordInput = loginPasswordInput.trim()
-                                        }
-                                        currentStep = OnboardingStep.STEP_1_NAME
+                                        currentStep = OnboardingStep.WELCOME_GOOGLE
                                     }
                                     .testTag("switch_to_register_button")
                             )
@@ -1815,6 +1689,17 @@ fun AuthScreen(
     if (showLegalDialog) {
         com.example.ui.components.LegalInfoDialog(
             onDismiss = { showLegalDialog = false }
+        )
+    }
+
+    if (showStatePickerDialog) {
+        com.example.ui.components.NigerianStatePickerDialog(
+            selectedState = selectedState,
+            onSelectState = { state ->
+                selectedState = state
+                showStatePickerDialog = false
+            },
+            onDismiss = { showStatePickerDialog = false }
         )
     }
 }

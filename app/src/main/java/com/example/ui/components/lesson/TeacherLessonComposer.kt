@@ -39,12 +39,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DashboardCustomize
@@ -53,21 +53,18 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FormatBold
+import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Functions
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Poll
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Title
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -77,8 +74,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -93,6 +88,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -108,6 +104,7 @@ import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import com.example.data.entity.LessonEntity
 import com.example.data.service.FirebaseStorageService
+import com.example.ui.components.FullScreenImageViewerDialog
 import com.example.ui.theme.LenoPrimary
 import com.example.ui.theme.LenoPrimaryDark
 import com.example.ui.theme.LenoPrimaryVeryLight
@@ -323,6 +320,17 @@ fun TeacherLessonComposer(
         }
     }
 
+    var previousAttachmentCount by remember(initialLesson?.lessonId) {
+        mutableIntStateOf(initialParsedComposer.attachments.size)
+    }
+    LaunchedEffect(attachments.size) {
+        if (attachments.size > previousAttachmentCount) {
+            delay(140)
+            editorScrollState.animateScrollTo(editorScrollState.maxValue)
+        }
+        previousAttachmentCount = attachments.size
+    }
+
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -404,7 +412,7 @@ fun TeacherLessonComposer(
             .testTag("teacher_composer_screen")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // === 1. MODERN LESSON STUDIO HEADER ===
+            // === 1. COMPACT LESSON STUDIO HEADER ===
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -416,7 +424,7 @@ fun TeacherLessonComposer(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -437,16 +445,24 @@ fun TeacherLessonComposer(
                                     tint = MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                            Column(modifier = Modifier.padding(end = 8.dp)) {
+                            Column(modifier = Modifier.padding(end = 6.dp)) {
                                 Text(
                                     text = if (isEditing) "Edit Lesson" else "Lesson Studio",
-                                    fontSize = 17.sp,
+                                    fontSize = 16.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                                val readTimeText = if (stats.estimatedMinutes == 0) "0m" else "~${stats.estimatedMinutes}m"
+                                val subtitleText = buildString {
+                                    append(classTitle.ifBlank { "Online Class" })
+                                    append(" · $readTimeText")
+                                    if (stats.blockCount > 0) append(" · ${stats.blockCount} blocks")
+                                }
                                 Text(
-                                    text = classTitle.ifBlank { "Online Class" },
-                                    fontSize = 11.5.sp,
+                                    text = subtitleText,
+                                    fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -454,108 +470,151 @@ fun TeacherLessonComposer(
                             }
                         }
 
-                        Button(
-                            onClick = {
-                                val cleanTitle = lessonTitle.trim()
-                                val cleanContent = currentSerializedContent.trim()
-                                if (cleanTitle.isBlank()) {
-                                    Toast.makeText(context, "Please enter a lesson title", Toast.LENGTH_SHORT).show()
-                                    return@Button
-                                }
-                                if (cleanContent.isBlank()) {
-                                    Toast.makeText(context, "Add lesson text or an attachment before publishing", Toast.LENGTH_SHORT).show()
-                                    return@Button
-                                }
-                                val fallbackSummary = contentTextFieldValue.text.trim().lines()
-                                    .firstOrNull { line ->
-                                        val t = line.trim()
-                                        t.isNotBlank() && !t.startsWith("[") && !t.startsWith("#") && !t.startsWith("```")
-                                    }
-                                    ?.take(120)
-                                    ?: cleanTitle
-                                val cleanSummary = lessonSummary.trim().ifBlank { fallbackSummary }
-                                val finalSummary = if (selectedModule != "Auto") {
-                                    "[$selectedModule] $cleanSummary"
-                                } else {
-                                    cleanSummary
-                                }
-                                onPublish(cleanTitle, cleanContent, finalSummary, ::clearDraft)
-                            },
-                            enabled = !isPublishing && !isUploadingMedia,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = LenoPrimary,
-                                contentColor = Color.White
-                            ),
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 42.dp)
-                                .testTag("composer_publish_button")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(end = 4.dp)
                         ) {
-                            if (isPublishing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = Color.White
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Saving...",
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = if (isEditing) "Save" else "Publish",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                            val isPreviewMode = editorModeTab == 1
+                            Surface(
+                                onClick = { editorModeTab = if (isPreviewMode) 0 else 1 },
+                                shape = RoundedCornerShape(50),
+                                color = if (isPreviewMode) {
+                                    if (isDark) LenoPrimary.copy(alpha = 0.22f) else LenoPrimaryVeryLight
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isPreviewMode) LenoPrimary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                ),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("composer_preview_toggle")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = if (isPreviewMode) Icons.Default.Edit else Icons.Default.Visibility,
+                                        contentDescription = if (isPreviewMode) "Switch to Edit mode" else "Preview lesson",
+                                        tint = if (isPreviewMode) LenoPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = if (isPreviewMode) "Edit" else "Preview",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isPreviewMode) LenoPrimary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+
+                            Button(
+                                onClick = {
+                                    val cleanTitle = lessonTitle.trim()
+                                    val cleanContent = currentSerializedContent.trim()
+                                    if (cleanTitle.isBlank()) {
+                                        Toast.makeText(context, "Please enter a lesson title", Toast.LENGTH_SHORT).show()
+                                        return@Button
+                                    }
+                                    if (cleanContent.isBlank()) {
+                                        Toast.makeText(context, "Add lesson text or an attachment before publishing", Toast.LENGTH_SHORT).show()
+                                        return@Button
+                                    }
+                                    val fallbackSummary = contentTextFieldValue.text.trim().lines()
+                                        .firstOrNull { line ->
+                                            val t = line.trim()
+                                            t.isNotBlank() && !t.startsWith("[") && !t.startsWith("#") && !t.startsWith("```")
+                                        }
+                                        ?.take(120)
+                                        ?: cleanTitle
+                                    val cleanSummary = lessonSummary.trim().ifBlank { fallbackSummary }
+                                    val finalSummary = if (selectedModule != "Auto") {
+                                        "[$selectedModule] $cleanSummary"
+                                    } else {
+                                        cleanSummary
+                                    }
+                                    onPublish(cleanTitle, cleanContent, finalSummary, ::clearDraft)
+                                },
+                                enabled = !isPublishing && !isUploadingMedia,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = LenoPrimary,
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("composer_publish_button")
+                            ) {
+                                if (isPublishing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = "Saving",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = if (isEditing) "Save" else "Publish",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
 
                     if (isUploadingMedia || isPublishing) {
                         LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth().height(2.5.dp),
+                            modifier = Modifier.fillMaxWidth().height(2.dp),
                             color = LenoPrimary,
                             trackColor = MaterialTheme.colorScheme.surfaceVariant
                         )
                     } else {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     }
                 }
             }
 
-            // === 2. SCROLLABLE WRITING STUDIO ===
+            // === 2. SCROLLABLE EDITORIAL STUDIO ===
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(editorScrollState)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (showDraftBanner && !isEditing) {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = if (isDark) LenoPrimary.copy(alpha = 0.16f) else LenoPrimaryVeryLight,
-                        border = BorderStroke(1.dp, LenoPrimary.copy(alpha = 0.4f)),
+                        border = BorderStroke(1.dp, LenoPrimary.copy(alpha = 0.35f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "Unfinished draft restored",
-                                fontSize = 12.5.sp,
+                                text = "Draft restored",
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f)
@@ -570,9 +629,10 @@ fun TeacherLessonComposer(
                                     attachments.clear()
                                     showDraftBanner = false
                                 },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 32.dp)
                             ) {
-                                Text("Clear Draft", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                Text("Clear", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = LenoPrimaryDark)
                             }
                         }
                     }
@@ -585,22 +645,22 @@ fun TeacherLessonComposer(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = LenoPrimary)
+                            CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = LenoPrimary)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(uploadStatusText, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
 
-                // Compact Single-Row Metadata & Helpers Bar
+                // Slim Single-Row Utility Strip
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
@@ -609,27 +669,27 @@ fun TeacherLessonComposer(
                         color = if (selectedModule != "Auto") {
                             if (isDark) LenoPrimary.copy(alpha = 0.2f) else LenoPrimaryVeryLight
                         } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
                         },
                         border = BorderStroke(
                             1.dp,
-                            if (selectedModule != "Auto") LenoPrimary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            if (selectedModule != "Auto") LenoPrimary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                         )
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = Icons.Default.FolderOpen,
                                 contentDescription = null,
                                 tint = LenoPrimary,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(14.dp)
                             )
-                            Spacer(modifier = Modifier.width(5.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = if (selectedModule == "Auto") "Module: Auto" else selectedModule,
-                                fontSize = 12.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
@@ -640,7 +700,7 @@ fun TeacherLessonComposer(
                                 imageVector = Icons.Default.ExpandMore,
                                 contentDescription = "Choose module",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                         }
                     }
@@ -648,24 +708,24 @@ fun TeacherLessonComposer(
                     Surface(
                         onClick = { showTemplatesSheet = true },
                         shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                         modifier = Modifier.testTag("composer_templates_btn")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = Icons.Default.DashboardCustomize,
                                 contentDescription = null,
                                 tint = LenoPrimary,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(14.dp)
                             )
-                            Spacer(modifier = Modifier.width(5.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = "Templates",
-                                fontSize = 12.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -678,27 +738,27 @@ fun TeacherLessonComposer(
                         color = if (isKeyboardVisible) {
                             if (isDark) LenoPrimary.copy(alpha = 0.22f) else LenoPrimaryVeryLight
                         } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
                         },
                         border = BorderStroke(
                             1.dp,
-                            if (isKeyboardVisible) LenoPrimary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            if (isKeyboardVisible) LenoPrimary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                         )
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = if (isKeyboardVisible) Icons.Default.Close else Icons.Default.Functions,
                                 contentDescription = "Toggle Math & Science Symbols Pad",
                                 tint = if (isKeyboardVisible) LenoPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = if (isKeyboardVisible) "Hide Pad" else "Symbols",
-                                fontSize = 12.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -706,241 +766,135 @@ fun TeacherLessonComposer(
                     }
                 }
 
-                // Editorial Lesson Title + Learning Goal Card
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                    modifier = Modifier.fillMaxWidth()
+                // Open Editorial Title & Learning Goal (Zero heavy box padding)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = "Lesson Title",
-                                tint = LenoPrimary,
-                                modifier = Modifier.size(19.dp)
-                            )
-                            TextField(
-                                value = lessonTitle,
-                                onValueChange = { lessonTitle = it },
-                                placeholder = {
+                    BasicTextField(
+                        value = lessonTitle,
+                        onValueChange = { lessonTitle = it },
+                        textStyle = TextStyle(
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        cursorBrush = SolidColor(LenoPrimary),
+                        maxLines = 2,
+                        decorationBox = { innerTextField ->
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                if (lessonTitle.isEmpty()) {
                                     Text(
-                                        text = "Lesson Title (e.g. Quadratic Equations)",
-                                        fontSize = 17.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                        text = "Lesson title",
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                                     )
-                                },
-                                textStyle = TextStyle(
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                ),
-                                singleLine = true,
-                                colors = TextFieldDefaults.colors(
-                                    focusedContainerColor = Color.Transparent,
-                                    unfocusedContainerColor = Color.Transparent,
-                                    disabledContainerColor = Color.Transparent,
-                                    focusedIndicatorColor = Color.Transparent,
-                                    unfocusedIndicatorColor = Color.Transparent,
-                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("composer_title_input")
-                            )
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.BookmarkBorder,
-                                contentDescription = "Learning Goal",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            TextField(
-                                value = lessonSummary,
-                                onValueChange = { lessonSummary = it },
-                                placeholder = {
-                                    Text(
-                                        text = "Learning goal / short summary for students...",
-                                        fontSize = 13.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                                    )
-                                },
-                                textStyle = TextStyle(
-                                    fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                ),
-                                maxLines = 2,
-                                colors = TextFieldDefaults.colors(
-                                    focusedContainerColor = Color.Transparent,
-                                    unfocusedContainerColor = Color.Transparent,
-                                    disabledContainerColor = Color.Transparent,
-                                    focusedIndicatorColor = Color.Transparent,
-                                    unfocusedIndicatorColor = Color.Transparent,
-                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("composer_summary_input")
-                            )
-                        }
-                    }
-                }
-
-                // Mode Switcher (Write vs Preview) + Live Lesson Stats Pill
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                    ) {
-                        Row(modifier = Modifier.padding(3.dp)) {
-                            listOf(0 to Pair("Write", Icons.Default.Edit), 1 to Pair("Preview", Icons.Default.Visibility)).forEach { (idx, meta) ->
-                                val selected = editorModeTab == idx
-                                Surface(
-                                    onClick = { editorModeTab = idx },
-                                    shape = RoundedCornerShape(50),
-                                    color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
-                                    shadowElevation = if (selected) 1.dp else 0.dp
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = meta.second,
-                                            contentDescription = null,
-                                            tint = if (selected) LenoPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(5.dp))
-                                        Text(
-                                            text = meta.first,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
                                 }
+                                innerTextField()
                             }
-                        }
-                    }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp)
+                            .testTag("composer_title_input")
+                    )
 
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Schedule,
-                                contentDescription = null,
-                                tint = LenoPrimary,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            val statsLabel = buildString {
-                                append(if (stats.estimatedMinutes == 0) "0 min" else "~${stats.estimatedMinutes} min")
-                                append(" · ${stats.blockCount} blocks")
-                                if (stats.quizCount > 0) append(" · ${stats.quizCount} quiz")
+                    BasicTextField(
+                        value = lessonSummary,
+                        onValueChange = { lessonSummary = it },
+                        textStyle = TextStyle(
+                            fontSize = 13.5.sp,
+                            lineHeight = 19.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        cursorBrush = SolidColor(LenoPrimary),
+                        maxLines = 2,
+                        decorationBox = { innerTextField ->
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                if (lessonSummary.isEmpty()) {
+                                    Text(
+                                        text = "Short learning goal for students (optional)",
+                                        fontSize = 13.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                    )
+                                }
+                                innerTextField()
                             }
-                            Text(
-                                text = statsLabel,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 1.dp)
+                            .testTag("composer_summary_input")
+                    )
                 }
 
-                // === 3. MAIN PROSE WRITING / LIVE PREVIEW CANVAS ===
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.padding(vertical = 2.dp)
+                )
+
+                // === 3. AIRY WRITING / LIVE PREVIEW CANVAS ===
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("composer_main_editor_card")
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp)
-                    ) {
-                        if (editorModeTab == 0) {
-                            TextField(
-                                value = contentTextFieldValue,
-                                onValueChange = { contentTextFieldValue = it },
-                                placeholder = {
-                                    Text(
-                                        text = "Write your lesson clearly for students...\n\n" +
-                                            "Tips:\n" +
-                                            "• ## Section Heading\n" +
-                                            "• **Highlight key terms**\n" +
-                                            "• > Important study note\n" +
-                                            "• formula = E = mc²\n" +
-                                            "• Highlight text and tap Bold or Heading below to wrap it automatically.",
-                                        fontSize = 14.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                        lineHeight = 22.sp
-                                    )
-                                },
-                                textStyle = TextStyle(
-                                    fontSize = 15.5.sp,
-                                    lineHeight = 24.sp,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                ),
-                                colors = TextFieldDefaults.colors(
-                                    focusedContainerColor = Color.Transparent,
-                                    unfocusedContainerColor = Color.Transparent,
-                                    disabledContainerColor = Color.Transparent,
-                                    focusedIndicatorColor = Color.Transparent,
-                                    unfocusedIndicatorColor = Color.Transparent,
-                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface
-                                ),
+                    if (editorModeTab == 0) {
+                        BasicTextField(
+                            value = contentTextFieldValue,
+                            onValueChange = { contentTextFieldValue = it },
+                            textStyle = TextStyle(
+                                fontSize = 15.5.sp,
+                                lineHeight = 23.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(LenoPrimary),
+                            decorationBox = { innerTextField ->
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    if (contentTextFieldValue.text.isEmpty()) {
+                                        Text(
+                                            text = "Start writing your lesson, or pick a template above...",
+                                            fontSize = 15.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                            lineHeight = 22.sp
+                                        )
+                                    }
+                                    innerTextField()
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 240.dp)
+                                .testTag("composer_content_input")
+                        )
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 240.dp)
-                                    .testTag("composer_content_input")
-                            )
-                        } else {
-                            if (currentSerializedContent.isBlank()) {
-                                Text(
-                                    text = "Nothing to preview yet. Switch to Write or pick a template to start building your lesson.",
-                                    fontSize = 14.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(vertical = 24.dp)
-                                )
-                            } else {
-                                LessonContentRenderer(
-                                    content = currentSerializedContent,
-                                    isInteractive = true
-                                )
+                                    .padding(14.dp)
+                            ) {
+                                if (currentSerializedContent.isBlank()) {
+                                    Text(
+                                        text = "Nothing to preview yet. Tap Edit or pick a template to start building your lesson.",
+                                        fontSize = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(vertical = 16.dp)
+                                    )
+                                } else {
+                                    LessonContentRenderer(
+                                        content = currentSerializedContent,
+                                        isInteractive = true
+                                    )
+                                }
                             }
                         }
                     }
@@ -950,15 +904,15 @@ fun TeacherLessonComposer(
                 if (editorModeTab == 0 && attachments.isNotEmpty()) {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(bottom = 12.dp)
+                        modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)
                     ) {
                         Text(
-                            text = "ATTACHED LESSON BLOCKS (${attachments.size})",
+                            text = "ATTACHED BLOCKS (${attachments.size})",
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.8.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                            modifier = Modifier.padding(horizontal = 2.dp)
                         )
                         attachments.forEach { item ->
                             ComposerAttachmentCard(
@@ -980,79 +934,109 @@ fun TeacherLessonComposer(
                 }
             }
 
-            // === 4. THEME-MATCHED BOTTOM STUDIO TOOLBAR (5 QUICK TOOLS + "+ INSERT") ===
+            // === 4. COMPACT DOCKED STUDIO TOOLBAR ===
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
                     .testTag("composer_floating_toolbar"),
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.85f else 0.72f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                shadowElevation = 2.dp
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 1.dp
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ToolbarPillButton(icon = Icons.Default.Title, label = "Heading") {
-                        contentTextFieldValue = applySelectionFormatting(
-                            value = contentTextFieldValue,
-                            prefix = if (contentTextFieldValue.selection.min == 0) "## " else "\n## ",
-                            suffix = "",
-                            placeholder = "Section Title"
-                        )
-                    }
-                    ToolbarPillButton(icon = Icons.Default.FormatBold, label = "Bold") {
-                        contentTextFieldValue = applySelectionFormatting(
-                            value = contentTextFieldValue,
-                            prefix = "**",
-                            suffix = "**",
-                            placeholder = "key term"
-                        )
-                    }
-                    ToolbarPillButton(icon = Icons.AutoMirrored.Filled.FormatListBulleted, label = "List") {
-                        contentTextFieldValue = applySelectionFormatting(
-                            value = contentTextFieldValue,
-                            prefix = if (contentTextFieldValue.selection.min == 0) "• " else "\n• ",
-                            suffix = "",
-                            placeholder = "Point"
-                        )
-                    }
-                    ToolbarPillButton(icon = Icons.Default.Image, label = "Image") {
-                        photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    }
-                    ToolbarPillButton(icon = Icons.Default.Poll, label = "Quiz") {
-                        editingQuizAttachment = null
-                        showQuizModal = true
-                    }
-
-                    Surface(
-                        onClick = { showInsertGridSheet = true },
-                        shape = RoundedCornerShape(50),
-                        color = LenoPrimary,
-                        modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(
+                        thickness = 0.75.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = "More insert options",
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = "Insert",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
+                            ToolbarPillButton(icon = Icons.Default.Title, label = "Heading") {
+                                contentTextFieldValue = applySelectionFormatting(
+                                    value = contentTextFieldValue,
+                                    prefix = if (contentTextFieldValue.selection.min == 0) "## " else "\n## ",
+                                    suffix = "",
+                                    placeholder = "Section Title"
+                                )
+                            }
+                            ToolbarPillButton(icon = Icons.Default.FormatBold, label = "Bold") {
+                                contentTextFieldValue = applySelectionFormatting(
+                                    value = contentTextFieldValue,
+                                    prefix = "**",
+                                    suffix = "**",
+                                    placeholder = "key term"
+                                )
+                            }
+                            ToolbarPillButton(icon = Icons.AutoMirrored.Filled.FormatListBulleted, label = "List") {
+                                contentTextFieldValue = applySelectionFormatting(
+                                    value = contentTextFieldValue,
+                                    prefix = if (contentTextFieldValue.selection.min == 0) "• " else "\n• ",
+                                    suffix = "",
+                                    placeholder = "Point"
+                                )
+                            }
+                            ToolbarPillButton(icon = Icons.Default.Functions, label = "Formula") {
+                                contentTextFieldValue = applySelectionFormatting(
+                                    value = contentTextFieldValue,
+                                    prefix = "\nformula = ",
+                                    suffix = "",
+                                    placeholder = "a² + b² = c²"
+                                )
+                            }
+                            ToolbarPillButton(icon = Icons.Default.FormatQuote, label = "Note") {
+                                contentTextFieldValue = applySelectionFormatting(
+                                    value = contentTextFieldValue,
+                                    prefix = "\n> ",
+                                    suffix = "",
+                                    placeholder = "Key takeaway"
+                                )
+                            }
+                            ToolbarPillButton(icon = Icons.Default.Image, label = "Image") {
+                                photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            }
+                            ToolbarPillButton(icon = Icons.Default.Poll, label = "Quiz") {
+                                editingQuizAttachment = null
+                                showQuizModal = true
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(6.dp))
+
+                        Surface(
+                            onClick = { showInsertGridSheet = true },
+                            shape = RoundedCornerShape(50),
+                            color = LenoPrimary,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 38.dp)
+                                .testTag("composer_insert_btn")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "More insert options",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = "Insert",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
                         }
                     }
                 }
@@ -1335,7 +1319,7 @@ private fun ToolbarPillButton(
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
             .clickable { onClick() }
-            .defaultMinSize(minWidth = 48.dp, minHeight = 44.dp)
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .padding(horizontal = 6.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -1367,6 +1351,7 @@ private fun ComposerAttachmentCard(
     val isDark = LocalLenoDarkTheme.current
     val audioPlayer = remember { AudioPlayerHelper(context) }
     var isPlayingVoice by remember { mutableStateOf(false) }
+    var showFullImagePreview by remember { mutableStateOf(false) }
 
     DisposableEffect(attachment.id) {
         onDispose { audioPlayer.stop() }
@@ -1376,8 +1361,90 @@ private fun ComposerAttachmentCard(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("composer_attachment_${attachment.id}")
     ) {
+        if (attachment is ComposerMediaAttachment.ImageAttachment) {
+            val isLocal = !attachment.urlOrPath.startsWith("http") && !attachment.urlOrPath.startsWith("data:")
+            val model = if (isLocal && File(attachment.urlOrPath).exists()) File(attachment.urlOrPath) else attachment.urlOrPath
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showFullImagePreview = true }
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 120.dp, max = 190.dp)
+                        .background(Color.White)
+                ) {
+                    AsyncImage(
+                        model = model,
+                        contentDescription = attachment.caption.ifBlank { "Whiteboard Diagram" },
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 120.dp, max = 190.dp)
+                    )
+                    IconButton(
+                        onClick = onRemove,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .size(48.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.6f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Remove attachment",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = attachment.caption.ifBlank { "Visual Diagram" },
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Tap preview to zoom • Ready for students",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            if (showFullImagePreview) {
+                FullScreenImageViewerDialog(
+                    imageUrl = attachment.urlOrPath,
+                    title = attachment.caption.ifBlank { "Whiteboard Diagram" },
+                    subtitle = "Lesson visual preview",
+                    allowSave = true,
+                    saveFilePrefix = "Leno_Whiteboard",
+                    onDismiss = { showFullImagePreview = false }
+                )
+            }
+        } else {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1394,35 +1461,7 @@ private fun ComposerAttachmentCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             when (attachment) {
-                is ComposerMediaAttachment.ImageAttachment -> {
-                    val isLocal = !attachment.urlOrPath.startsWith("http") && !attachment.urlOrPath.startsWith("data:")
-                    val model = if (isLocal && File(attachment.urlOrPath).exists()) File(attachment.urlOrPath) else attachment.urlOrPath
-                    AsyncImage(
-                        model = model,
-                        contentDescription = attachment.caption,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = attachment.caption.ifBlank { "Visual Diagram" },
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "Image block • Ready for students",
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                is ComposerMediaAttachment.ImageAttachment -> Unit
 
                 is ComposerMediaAttachment.VideoAttachment -> {
                     Surface(
@@ -1559,7 +1598,7 @@ private fun ComposerAttachmentCard(
 
             IconButton(
                 onClick = onRemove,
-                modifier = Modifier.size(44.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Close,
@@ -1568,6 +1607,7 @@ private fun ComposerAttachmentCard(
                     modifier = Modifier.size(18.dp)
                 )
             }
+        }
         }
     }
 }

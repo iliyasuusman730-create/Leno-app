@@ -3,13 +3,13 @@ package com.example.ui.navigation
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Settings
@@ -25,9 +25,9 @@ sealed class Screen(
     object Auth : Screen("auth")
     object Main : Screen("main")
 
-    // Bottom Navigation Tabs: Chats, Contacts, Class (3rd position), Profile
+    // Bottom Navigation Tabs: Chats, Community, Class (3rd position), Profile
     object ChatsTab : Screen("chats_tab", "Chats", Icons.AutoMirrored.Filled.Chat, Icons.AutoMirrored.Outlined.Chat)
-    object ContactsTab : Screen("contacts_tab", "Contacts", Icons.Filled.People, Icons.Outlined.People)
+    object CommunityTab : Screen("community_tab", "Community", Icons.Filled.Forum, Icons.Outlined.Forum)
     object ClassTab : Screen("class_tab", "Class", Icons.Filled.School, Icons.Outlined.School)
     object ProfileTab : Screen("profile_tab", "Profile", Icons.Filled.Person, Icons.Outlined.Person)
 
@@ -54,7 +54,7 @@ sealed class Screen(
     companion object {
         val bottomNavItems = listOf(
             ChatsTab,
-            ContactsTab,
+            CommunityTab,
             ClassTab,
             ProfileTab
         )

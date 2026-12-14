@@ -9,8 +9,8 @@ import org.junit.Test
 
 /**
  * Tests enforcing strict access control:
- * - A teacher can only access and add lessons to their own classes.
- * - A teacher is strictly forbidden from accessing, joining, or managing another teacher's class.
+ * - Only the creator teacher or Admin can edit a class or add/manage its lessons.
+ * - Approved teachers can browse and enroll as students in another teacher's class without gaining management rights.
  */
 class TeacherClassAccessSecurityTest {
 
@@ -53,13 +53,14 @@ class TeacherClassAccessSecurityTest {
     )
 
     @Test
-    fun teacherCannotAccessAnotherTeachersClass() {
-        // Condition: currentUser is teacher Bob, attempting to access teacher Alice's class
+    fun teacherCanStudyAnotherTeachersClassWithoutManagementRights() {
         val isOwnerInstructor = aliceClass.instructorUserId == teacherBob.userId
-        val isAnotherTeacher = teacherBob.isTeacher && !isOwnerInstructor && !teacherBob.isAdmin
+        val canBobManageClass = isOwnerInstructor || teacherBob.isAdmin
+        val canBobEnrollAsStudent = teacherBob.userId.isNotBlank() && !isOwnerInstructor
 
-        assertTrue("Bob is recognized as another teacher for Alice's class", isAnotherTeacher)
         assertFalse("Bob is not the owner instructor of Alice's class", isOwnerInstructor)
+        assertFalse("Bob must not gain instructor management rights in Alice's class", canBobManageClass)
+        assertTrue("Bob can still enroll and study as a student in Alice's class", canBobEnrollAsStudent)
     }
 
     @Test

@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,17 +25,13 @@ import com.example.viewmodel.LenoViewModel
 class MainActivity : ComponentActivity() {
     private val viewModel: LenoViewModel by viewModels()
 
-    private val requestPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { isGranted: Boolean ->
-        // Notification permission handled
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        try {
+            viewModel.attachActivityAndRestoreCloudSync(this)
+        } catch (_: Exception) {}
 
-        checkAndRequestNotificationPermission()
         handleIntent(intent)
 
         setContent {
@@ -47,6 +44,23 @@ class MainActivity : ComponentActivity() {
             }
             val currentUser by viewModel.currentUser.collectAsState()
             val isAppLocked by viewModel.isAppLocked.collectAsState()
+            val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission()
+            ) { _ ->
+                // Notification permission handled
+            }
+
+            LaunchedEffect(Unit) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    if (ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            android.Manifest.permission.POST_NOTIFICATIONS
+                        ) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+            }
 
             LenoTheme(darkTheme = isDark) {
                 val navController = rememberNavController()
@@ -96,6 +110,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         try {
             viewModel.setUserPresence(true)
+            viewModel.attachActivityAndRestoreCloudSync(this)
         } catch (_: Exception) {}
     }
 
@@ -104,17 +119,5 @@ class MainActivity : ComponentActivity() {
         try {
             viewModel.setUserPresence(false)
         } catch (_: Exception) {}
-    }
-
-    private fun checkAndRequestNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(
-                    this,
-                    android.Manifest.permission.POST_NOTIFICATIONS
-                ) != PackageManager.PERMISSION_GRANTED
-            ) {
-                requestPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
     }
 }

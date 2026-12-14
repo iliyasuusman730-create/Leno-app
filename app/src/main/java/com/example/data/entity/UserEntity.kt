@@ -33,6 +33,8 @@ data class UserEntity(
     val creatorStatus: String = "INACTIVE",
     val isRestricted: Boolean = false,
     val isVerified: Boolean = false,
+    val stateLocation: String = "",
+    val studyTrack: String = "",
     val updatedAt: Long = System.currentTimeMillis()
 ) {
     val firebaseAuthUid: String get() = userId
@@ -59,14 +61,16 @@ data class UserEntity(
     val isStudent: Boolean
         get() = !isTeacher && !isAdmin && !isOwner
 
-    // Platform Access Roles
+    // Platform Access Roles — locked exclusively to officialjaiby / officialjaiby@gmail.com
     val isOwner: Boolean
-        get() = role.equals("OWNER", ignoreCase = true) ||
-                username.equals("officialjaiby", ignoreCase = true) ||
-                email.equals("iliyasuusman730@gmail.com", ignoreCase = true) ||
-                googleEmail.equals("iliyasuusman730@gmail.com", ignoreCase = true) ||
-                linoId == "LEN-50638964" || linoId == "50638964" ||
-                userId == "usr_officialjaiby_2026"
+        get() {
+            val cleanEmail = email.trim().lowercase()
+            val cleanGoogle = googleEmail.trim().lowercase()
+            val cleanUsername = username.trim().lowercase()
+            return cleanEmail == "officialjaiby@gmail.com" ||
+                cleanGoogle == "officialjaiby@gmail.com" ||
+                (role.equals("OWNER", ignoreCase = true) && cleanUsername == "officialjaiby")
+        }
 
     val isCoFounder: Boolean
         get() = isOwner
@@ -74,8 +78,28 @@ data class UserEntity(
     val isPlatformOwner: Boolean
         get() = isOwner
 
+    val hasGoldBadge: Boolean
+        get() = isOwner ||
+                isOfficial ||
+                role.equals("OFFICIAL", ignoreCase = true) ||
+                userId == "official_leno_account" ||
+                username.equals("leno", ignoreCase = true)
+
+    val hasGreenBadge: Boolean
+        get() = !hasGoldBadge && (
+            (isTeacher && !isPendingTeacher && !isRejectedTeacher) ||
+            role.equals("ADMIN", ignoreCase = true)
+        )
+
+    val badgeTier: LenoBadgeTier
+        get() = when {
+            hasGoldBadge -> LenoBadgeTier.GOLD_OFFICIAL
+            hasGreenBadge -> LenoBadgeTier.GREEN_TEACHER
+            else -> LenoBadgeTier.NONE
+        }
+
     val hasVerifiedBadge: Boolean
-        get() = isVerified || isOfficial || isOwner || isAccountProtected || (isTeacher && teacherStatus == "APPROVED") || role.equals("VERIFIED", ignoreCase = true) || role.equals("OWNER", ignoreCase = true)
+        get() = hasGoldBadge || hasGreenBadge
 
     val isVerifiedUser: Boolean
         get() = hasVerifiedBadge
@@ -85,4 +109,10 @@ data class UserEntity(
 
     val effectiveSubject: String
         get() = if (isTeacher) (teacherSubject.ifBlank { assignedSubject }).trim().split(",").firstOrNull()?.trim().orEmpty() else ""
+}
+
+enum class LenoBadgeTier {
+    NONE,
+    GREEN_TEACHER,
+    GOLD_OFFICIAL
 }

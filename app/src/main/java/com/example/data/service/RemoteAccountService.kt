@@ -90,6 +90,12 @@ open class RemoteAccountService {
     fun getCurrentAuthUser(): FirebaseUser? = getAuthSafe()?.currentUser
     fun getAuthUid(): String? = getAuthSafe()?.currentUser?.uid
 
+    private fun isBootstrapAdminAuth(fbUser: FirebaseUser? = getCurrentAuthUser()): Boolean {
+        return fbUser != null &&
+            fbUser.isEmailVerified &&
+            fbUser.email.equals("officialjaiby@gmail.com", ignoreCase = true)
+    }
+
     @Volatile
     private var isFirestoreProvisioned: Boolean = true
 
@@ -168,7 +174,7 @@ open class RemoteAccountService {
             return@withContext Result.failure(Exception("Password must be at least 6 characters for Firebase Authentication."))
         }
 
-        if (isTestEnvironment()) {
+        if (isRunningInTestMode()) {
             val existingUid = testEmails[cleanEmail] ?: testUsernames[originalUsername.lowercase()]
             val uid = existingUid ?: "uid_${cleanEmail.replace("@", "_").replace(".", "_")}"
             val existing = testUsers[uid]
@@ -208,20 +214,44 @@ open class RemoteAccountService {
                 Exception("Please sign in with Google to create your cloud account.")
             )
 
+        val safeUsername = originalUsername.trim().take(64)
+        val safeDisplayName = originalDisplayName.trim().take(100)
+
+        // Guard: Never silently overwrite an already-registered Google/Firebase account with a different profile
+        try {
+            val dbCheck = getFirestoreSafe()
+            if (dbCheck != null) {
+                val existingDoc = withTimeoutOrNull(5000L) {
+                    dbCheck.collection(COLLECTION_USERS).document(uid).get().await()
+                }
+                val existingUname = existingDoc?.getString("username")?.trim()?.lowercase().orEmpty()
+                if (existingDoc != null && existingDoc.exists() &&
+                    existingUname.isNotBlank() && existingUname != safeUsername.lowercase()
+                ) {
+                    return@withContext Result.failure(
+                        Exception("This Google session already belongs to @$existingUname. Sign out first to use another Google account.")
+                    )
+                }
+            }
+        } catch (_: Exception) {}
+
         val now = System.currentTimeMillis()
         // 2. Build userMap with exact required fields
         val userMap = hashMapOf<String, Any>(
             "uid" to uid,
             "userId" to uid,
-            "username" to originalUsername,
-            "username_lowercase" to originalUsername.lowercase().trim(),
+            "username" to safeUsername,
+            "username_lowercase" to safeUsername.lowercase(),
             "lenId" to formattedLenoId,
             "linoId" to formattedLenoId,
             "lenId_lowercase" to formattedLenoId.lowercase().trim(),
-            "displayName" to originalDisplayName,
-            "displayName_lowercase" to originalDisplayName.lowercase().trim(),
-            "fullName" to originalDisplayName,
+            "displayName" to safeDisplayName,
+            "displayName_lowercase" to safeDisplayName.lowercase(),
+            "fullName" to safeDisplayName,
             "email" to cleanEmail,
+            "googleEmail" to (currentFbUser.email?.trim()?.lowercase().orEmpty()),
+            "stateLocation" to "",
+            "studyTrack" to "",
             "searchable" to true,
             "createdAt" to now,
             "updatedAt" to now,
@@ -233,7 +263,7 @@ open class RemoteAccountService {
             "isOfficial" to false,
             "isTeacher" to false,
             "isStudent" to false,
-            "teacherStatus" to "NOT_APPLIED"
+            "teacherStatus" to "NONE"
         )
 
         // 3. Write canonical userMap to Firestore users/{uid} plus usernames/leno_ids index
@@ -279,7 +309,7 @@ open class RemoteAccountService {
             return@withContext Result.failure(Exception("Password must be at least 6 characters."))
         }
 
-        if (isTestEnvironment()) {
+        if (isRunningInTestMode()) {
             val user = testUsers.values.firstOrNull {
                 it.email.equals(cleanEmail, ignoreCase = true) ||
                 it.username.equals(cleanEmail.substringBefore("@"), ignoreCase = true) ||
@@ -473,6 +503,9 @@ open class RemoteAccountService {
         if (cleanNew.length < 3) {
             return@withContext Result.failure(Exception("Username must be at least 3 characters."))
         }
+        if (cleanNew == "officialjaiby" && !isTestEnvironment() && !isBootstrapAdminAuth()) {
+            return@withContext Result.failure(Exception("Username @officialjaiby is reserved for the platform owner."))
+        }
 
         if (isTestEnvironment()) {
             val ownerUid = testUsernames[cleanNew]
@@ -562,6 +595,9 @@ open class RemoteAccountService {
 
         if (cleanNew.isBlank()) {
             return@withContext Result.failure(Exception("Leno ID cannot be empty."))
+        }
+        if (cleanNew == "LEN-50638964" && !isTestEnvironment() && !isBootstrapAdminAuth()) {
+            return@withContext Result.failure(Exception("Leno ID LEN-50638964 is reserved for the platform owner."))
         }
 
         if (isTestEnvironment()) {
@@ -793,9 +829,9 @@ open class RemoteAccountService {
         email: String,
         extraFields: Map<String, Any> = emptyMap()
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        val cleanUsername = username.trim().removePrefix("@")
+        val cleanUsername = username.trim().removePrefix("@").take(64)
         val formattedLenoId = if (!lenId.trim().uppercase().startsWith("LEN-")) "LEN-${lenId.trim().uppercase()}" else lenId.trim().uppercase()
-        val cleanDisplayName = displayName.trim()
+        val cleanDisplayName = displayName.trim().take(100)
         val cleanEmail = email.trim().lowercase()
         val now = System.currentTimeMillis()
 
@@ -803,14 +839,16 @@ open class RemoteAccountService {
             "uid" to uid,
             "userId" to uid,
             "username" to cleanUsername,
-            "username_lowercase" to cleanUsername.lowercase().trim(),
+            "username_lowercase" to cleanUsername.lowercase(),
             "lenId" to formattedLenoId,
             "linoId" to formattedLenoId,
             "lenId_lowercase" to formattedLenoId.lowercase().trim(),
             "displayName" to cleanDisplayName,
-            "displayName_lowercase" to cleanDisplayName.lowercase().trim(),
+            "displayName_lowercase" to cleanDisplayName.lowercase(),
             "fullName" to cleanDisplayName,
             "email" to cleanEmail,
+            "stateLocation" to "",
+            "studyTrack" to "",
             "searchable" to true,
             "createdAt" to now,
             "updatedAt" to now,
@@ -822,7 +860,7 @@ open class RemoteAccountService {
             "isOfficial" to false,
             "isTeacher" to false,
             "isStudent" to false,
-            "teacherStatus" to "NOT_APPLIED"
+            "teacherStatus" to "NONE"
         )
         userMap.putAll(extraFields)
 
@@ -834,6 +872,20 @@ open class RemoteAccountService {
                 testLenoIds[formattedLenoId] = uid
             }
             return@withContext Result.success(Unit)
+        }
+
+        val fbUser = getCurrentAuthUser()
+            ?: return@withContext Result.failure(Exception("Cloud account creation requires active authentication."))
+        val isBootstrapAdmin = isBootstrapAdminAuth(fbUser)
+        if (fbUser.uid != uid && !isBootstrapAdmin) {
+            return@withContext Result.failure(Exception("Cannot write another user's registration record."))
+        }
+        if (!isBootstrapAdmin && (cleanUsername.equals("officialjaiby", ignoreCase = true) || formattedLenoId == "LEN-50638964")) {
+            return@withContext Result.failure(Exception("This username or Leno ID is reserved for the platform owner."))
+        }
+        if (!isBootstrapAdmin) {
+            userMap["role"] = "USER"
+            userMap["isOfficial"] = false
         }
 
         val db = getFirestoreSafe()
@@ -868,6 +920,10 @@ open class RemoteAccountService {
 
             Log.i("Leno", "✅ Leno: Canonical user written successfully: $uid")
             Result.success(Unit)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             if (isDatabaseNotProvisioned(e)) {
                 markDatabaseNotProvisioned()
@@ -881,76 +937,147 @@ open class RemoteAccountService {
      * Saves or updates a user account in the remote persistent cloud store (Firestore)
      * at canonical document users/{uid} plus lookup index collections.
      */
-    open suspend fun saveUserToRemote(user: UserEntity): Result<Unit> = withContext(Dispatchers.IO) {
+    open suspend fun saveUserToRemote(user: UserEntity): Result<Unit> =
+        saveUserToRemoteInternal(user, allowClearGoogleEmail = false, allowClearRecoveryEmail = false)
+
+    open suspend fun clearRecoveryMethodInRemote(user: UserEntity, methodType: String): Result<Unit> =
+        saveUserToRemoteInternal(
+            user = user,
+            allowClearGoogleEmail = methodType.equals("GOOGLE", ignoreCase = true),
+            allowClearRecoveryEmail = methodType.equals("EMAIL", ignoreCase = true)
+        )
+
+    private suspend fun saveUserToRemoteInternal(
+        user: UserEntity,
+        allowClearGoogleEmail: Boolean,
+        allowClearRecoveryEmail: Boolean
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         val formattedLenoId = if (user.linoId.isNotBlank()) {
             if (!user.linoId.startsWith("LEN-", ignoreCase = true)) "LEN-${user.linoId.uppercase()}" else user.linoId.uppercase()
         } else ""
 
-        if (isTestEnvironment()) {
-            testUsers[user.userId] = user
-            if (user.username.isNotBlank()) testUsernames[user.username.lowercase()] = user.userId
+        if (isRunningInTestMode()) {
+            val existing = testUsers[user.userId]
+            val safeToSave = if (existing != null) {
+                user.copy(
+                    googleEmail = if (allowClearGoogleEmail) user.googleEmail else user.googleEmail.ifBlank { existing.googleEmail },
+                    recoveryEmail = if (allowClearRecoveryEmail) user.recoveryEmail else user.recoveryEmail.ifBlank { existing.recoveryEmail },
+                    passwordHash = user.passwordHash.ifBlank { existing.passwordHash },
+                    passwordSalt = user.passwordSalt.ifBlank { existing.passwordSalt },
+                    recoveryCode = user.recoveryCode.ifBlank { existing.recoveryCode }
+                )
+            } else {
+                user
+            }
+            testUsers[user.userId] = safeToSave
+            if (safeToSave.username.isNotBlank()) testUsernames[safeToSave.username.lowercase()] = safeToSave.userId
             if (formattedLenoId.isNotBlank()) {
-                testLenoIds[formattedLenoId] = user.userId
+                testLenoIds[formattedLenoId] = safeToSave.userId
             }
             return@withContext Result.success(Unit)
         }
+        val fbUser = getCurrentAuthUser()
+            ?: return@withContext Result.failure(Exception("Cloud sync skipped: no active Firebase session."))
+        val isBootstrapAdmin = isBootstrapAdminAuth(fbUser)
+        if (fbUser.uid != user.userId && !isBootstrapAdmin) {
+            Log.w(TAG, "Skipping remote user write for ${user.userId}: signed-in uid=${fbUser.uid} is not the owner or admin.")
+            return@withContext Result.failure(Exception("Cannot overwrite another user's cloud profile."))
+        }
+
         val db = getFirestoreSafe()
             ?: return@withContext Result.failure(Exception("Cloud database is not initialized. Please check your connection."))
 
         try {
             val now = System.currentTimeMillis()
-            Log.i(TAG, "🔥 [Firestore Write: 'users'] Initiating canonical write for user @${user.username} (UID: ${user.userId}, Leno ID: $formattedLenoId)...")
+            val safeRole = run {
+                val requested = user.role.ifBlank { "USER" }.uppercase()
+                if (requested == "OWNER" && !isBootstrapAdmin) "USER" else requested
+            }
+            val safeUsername = user.username.trim().ifBlank { "user_${user.userId.takeLast(6).ifBlank { "leno" }}" }.take(64)
+            val safeDisplayName = user.displayName.trim().ifBlank { safeUsername }.take(100)
+            val safeTeacherStatus = if (user.teacherStatus.equals("NOT_APPLIED", ignoreCase = true)) {
+                "NONE"
+            } else {
+                user.teacherStatus.ifBlank { "NONE" }
+            }
+            Log.i(TAG, "🔥 [Firestore Write: 'users'] Initiating canonical write for user @$safeUsername (UID: ${user.userId}, Leno ID: $formattedLenoId)...")
 
             val userMap = hashMapOf<String, Any>(
                 "userId" to user.userId,
                 "uid" to user.userId,
-                "username" to user.username,
-                "username_lowercase" to user.username.lowercase().trim(),
+                "username" to safeUsername,
+                "username_lowercase" to safeUsername.lowercase().trim(),
                 "lenId" to formattedLenoId,
                 "linoId" to formattedLenoId,
                 "lenId_lowercase" to formattedLenoId.lowercase().trim(),
-                "displayName" to user.displayName,
-                "displayName_lowercase" to user.displayName.lowercase().trim(),
-                "fullName" to user.displayName,
+                "displayName" to safeDisplayName,
+                "displayName_lowercase" to safeDisplayName.lowercase().trim(),
+                "fullName" to safeDisplayName,
                 "bio" to user.bio,
                 "avatarUrl" to user.avatarUrl,
                 "isOnline" to user.isOnline,
                 "lastSeen" to user.lastSeen,
                 "statusMessage" to user.statusMessage,
-                "email" to user.email.lowercase().trim(),
-                "passwordHash" to user.passwordHash,
-                "passwordSalt" to user.passwordSalt,
-                "recoveryCode" to user.recoveryCode,
-                "phoneNumber" to user.phoneNumber,
-                "normalizedPhoneNumber" to user.normalizedPhoneNumber,
                 "searchable" to true,
                 "createdAt" to (if (user.createdAt > 0) user.createdAt else now),
                 "updatedAt" to now,
-                "isOfficial" to user.isOfficial,
-                "googleEmail" to user.googleEmail.lowercase(),
-                "recoveryEmail" to user.recoveryEmail.lowercase(),
-                "role" to user.role.uppercase(),
+                "role" to safeRole,
                 "isTeacher" to user.isTeacher,
                 "isStudent" to user.isStudent,
-                "teacherStatus" to user.teacherStatus,
+                "teacherStatus" to safeTeacherStatus,
                 "teacherSubject" to user.teacherSubject,
                 "creatorStatus" to user.creatorStatus,
-                "isVerified" to (user.isVerified || user.hasVerifiedBadge),
-                "verified" to (user.isVerified || user.hasVerifiedBadge),
-                "isAccountVerified" to (user.isVerified || user.hasVerifiedBadge),
                 "assignedSubject" to (if (user.isTeacher) user.effectiveSubject else ""),
-                "approvedSubject" to (if (user.isTeacher) user.effectiveSubject else "")
+                "approvedSubject" to (if (user.isTeacher) user.effectiveSubject else ""),
+                "stateLocation" to user.stateLocation.trim().take(60),
+                "studyTrack" to user.studyTrack.trim().take(60)
             )
+            if (user.email.isNotBlank()) {
+                userMap["email"] = user.email.lowercase().trim()
+            }
+            if (user.passwordHash.isNotBlank()) {
+                userMap["passwordHash"] = user.passwordHash
+            }
+            if (user.passwordSalt.isNotBlank()) {
+                userMap["passwordSalt"] = user.passwordSalt
+            }
+            if (user.recoveryCode.isNotBlank()) {
+                userMap["recoveryCode"] = user.recoveryCode
+            }
+            if (user.phoneNumber.isNotBlank()) {
+                userMap["phoneNumber"] = user.phoneNumber
+            }
+            if (user.normalizedPhoneNumber.isNotBlank()) {
+                userMap["normalizedPhoneNumber"] = user.normalizedPhoneNumber
+            }
+            val cleanGoogleEmail = user.googleEmail.trim().lowercase()
+            if (cleanGoogleEmail.isNotBlank()) {
+                userMap["googleEmail"] = cleanGoogleEmail
+            } else if (allowClearGoogleEmail) {
+                userMap["googleEmail"] = ""
+            }
+            val cleanRecoveryEmail = user.recoveryEmail.trim().lowercase()
+            if (cleanRecoveryEmail.isNotBlank()) {
+                userMap["recoveryEmail"] = cleanRecoveryEmail
+            } else if (allowClearRecoveryEmail) {
+                userMap["recoveryEmail"] = ""
+            }
+            if (isBootstrapAdmin) {
+                userMap["isOfficial"] = user.isOfficial
+                userMap["isVerified"] = (user.isVerified || user.hasVerifiedBadge)
+                userMap["verified"] = (user.isVerified || user.hasVerifiedBadge)
+                userMap["isAccountVerified"] = (user.isVerified || user.hasVerifiedBadge)
+            }
 
             val wrote = withTimeoutOrNull(10000L) {
                 db.collection(COLLECTION_USERS).document(user.userId)
                     .set(userMap, SetOptions.merge())
                     .await()
 
-                if (user.username.isNotBlank()) {
+                if (safeUsername.isNotBlank()) {
                     try {
-                        db.collection(COLLECTION_USERNAMES).document(user.username.lowercase())
-                            .set(mapOf("uid" to user.userId, "ownerUid" to user.userId, "username" to user.username.lowercase(), "updatedAt" to now), SetOptions.merge())
+                        db.collection(COLLECTION_USERNAMES).document(safeUsername.lowercase())
+                            .set(mapOf("uid" to user.userId, "ownerUid" to user.userId, "username" to safeUsername.lowercase(), "updatedAt" to now), SetOptions.merge())
                             .await()
                     } catch (_: Exception) {}
                 }
@@ -969,6 +1096,8 @@ open class RemoteAccountService {
             }
 
             Result.success(Unit)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             com.example.util.handleFirestoreError(e, com.example.util.OperationType.WRITE, "$COLLECTION_USERS/${user.userId}")
             if (isDatabaseNotProvisioned(e)) {
@@ -986,31 +1115,50 @@ open class RemoteAccountService {
         try {
             val fbUser = getCurrentAuthUser() ?: return@withContext
             val isBootstrapAdmin = fbUser.isEmailVerified &&
-                fbUser.email.equals("iliyasuusman730@gmail.com", ignoreCase = true)
+                fbUser.email.equals("officialjaiby@gmail.com", ignoreCase = true)
             if (!isBootstrapAdmin) {
                 return@withContext
             }
 
-            val existingRemoteJaiby = findRemoteUserById("usr_officialjaiby_2026")
-            val officialJaiby = UserEntity(
-                userId = "usr_officialjaiby_2026",
-                username = "officialjaiby",
-                displayName = "Official Jaiby",
-                bio = "Leno Platform Founder & Developer 🌟",
-                linoId = "LEN-50638964",
-                email = "officialjaiby@leno.chat",
-                googleEmail = existingRemoteJaiby?.googleEmail?.ifBlank { "iliyasuusman730@gmail.com" } ?: "iliyasuusman730@gmail.com",
-                passwordHash = existingRemoteJaiby?.passwordHash?.ifBlank { null }
-                    ?: "c050760747d3d880190eb4612db4223f8e434765b7af24e0c9d5536e6721249f",
-                passwordSalt = existingRemoteJaiby?.passwordSalt?.ifBlank { null }
-                    ?: "c7e6bd11d1656e4098c32401589f8e67",
-                role = "OWNER",
-                isOfficial = true,
-                isVerified = true,
-                isOnline = true,
-                createdAt = 1700000000000L
-            )
-            saveUserToRemote(officialJaiby)
+            // Keep ONLY one canonical Founder profile under Founder's verified Firebase Auth UID
+            val canonicalOwner = findRemoteUserById(fbUser.uid) ?: findRemoteUser("officialjaiby")
+            val hasCanonicalGoogleOwner = canonicalOwner != null &&
+                canonicalOwner.userId != "usr_officialjaiby_2026" &&
+                !canonicalOwner.userId.startsWith("usr_") &&
+                canonicalOwner.googleEmail.equals("officialjaiby@gmail.com", ignoreCase = true)
+            if (!hasCanonicalGoogleOwner) {
+                val existingRemoteJaiby = findRemoteUserById(fbUser.uid) ?: findRemoteUserById("usr_officialjaiby_2026")
+                val ownerUid = fbUser.uid
+                val officialJaiby = UserEntity(
+                    userId = ownerUid,
+                    username = "officialjaiby",
+                    displayName = "Jibril",
+                    bio = "Leno Platform Founder & Developer 🌟",
+                    linoId = "LEN-50638964",
+                    email = "officialjaiby@gmail.com",
+                    googleEmail = "officialjaiby@gmail.com",
+                    passwordHash = existingRemoteJaiby?.passwordHash?.ifBlank { null }
+                        ?: "c050760747d3d880190eb4612db4223f8e434765b7af24e0c9d5536e6721249f",
+                    passwordSalt = existingRemoteJaiby?.passwordSalt?.ifBlank { null }
+                        ?: "c7e6bd11d1656e4098c32401589f8e67",
+                    role = "OWNER",
+                    isOfficial = true,
+                    isVerified = true,
+                    isOnline = true,
+                    createdAt = 1700000000000L
+                )
+                saveUserToRemote(officialJaiby)
+                if (ownerUid != "usr_officialjaiby_2026") {
+                    try {
+                        getFirestoreSafe()?.collection(COLLECTION_USERS)?.document("usr_officialjaiby_2026")?.delete()?.await()
+                    } catch (_: Exception) {}
+                }
+            } else {
+                // Clean up any stale legacy alias doc if Founder already lives under canonical Auth UID
+                try {
+                    getFirestoreSafe()?.collection(COLLECTION_USERS)?.document("usr_officialjaiby_2026")?.delete()?.await()
+                } catch (_: Exception) {}
+            }
 
             val officialLeno = UserEntity(
                 userId = "official_leno_account",
@@ -1030,7 +1178,7 @@ open class RemoteAccountService {
             )
             saveUserToRemote(officialLeno)
 
-            Log.i("Leno", "Ensured Official Jaiby and Official Leno exist in Cloud Firestore.")
+            Log.i("Leno", "Ensured Jibril (@officialjaiby) and Official Leno exist in Cloud Firestore.")
         } catch (e: Exception) {
             Log.w("Leno", "Notice ensuring official accounts in Firestore: ${e.message}")
         }
@@ -1041,6 +1189,7 @@ open class RemoteAccountService {
      */
     open suspend fun verifyUserInFirestore(userId: String): Result<Boolean> = withContext(Dispatchers.IO) {
         if (isTestEnvironment()) return@withContext Result.success(testUsers.containsKey(userId))
+        if (getAuthUid() == null) return@withContext Result.failure(Exception("Authentication required."))
         val db = getFirestoreSafe() ?: return@withContext Result.failure(Exception("Firestore not initialized."))
         try {
             val doc = db.collection(COLLECTION_USERS).document(userId).get().await()
@@ -1061,27 +1210,88 @@ open class RemoteAccountService {
      * take precedence over legacy `users/LEN-...` alias documents, and strips invalid/demo entries.
      */
     internal fun deduplicateCanonicalUsers(pairs: List<Pair<String, UserEntity>>): List<UserEntity> {
-        val ignoredUsernames = setOf("bello_maths", "ibrahim_quran", "fatima_english", "usman_skills", "jibril")
-        return pairs
+        val ignoredUsernames = setOf("bello_maths", "ibrahim_quran", "fatima_english", "usman_skills")
+
+        fun isCanonicalAuthUid(userId: String): Boolean =
+            userId.isNotBlank() &&
+                userId != "usr_officialjaiby_2026" &&
+                !userId.startsWith("usr_") &&
+                !userId.startsWith("user_len_") &&
+                !userId.startsWith("LEN-", ignoreCase = true)
+
+        fun pickPreferred(candidates: List<Pair<String, UserEntity>>): Pair<String, UserEntity> {
+            val sorted = candidates.sortedWith(
+                compareByDescending<Pair<String, UserEntity>> { (docId, u) -> docId == u.userId }
+                    .thenByDescending { (_, u) -> isCanonicalAuthUid(u.userId) }
+                    .thenByDescending { (_, u) -> u.googleEmail.isNotBlank() }
+                    .thenByDescending { (_, u) -> u.isOwner || u.isAdmin || u.isApprovedTeacher }
+                    .thenByDescending { (_, u) -> u.updatedAt }
+                    .thenByDescending { (_, u) -> u.lastSeen }
+                    .thenByDescending { (_, u) -> u.username.isNotBlank() }
+            )
+            val (winnerDocId, winner) = sorted.first()
+            var mergedUser = winner
+            for ((_, other) in sorted.drop(1)) {
+                if (mergedUser.googleEmail.isBlank() && other.googleEmail.isNotBlank()) {
+                    mergedUser = mergedUser.copy(googleEmail = other.googleEmail.trim().lowercase())
+                }
+                if (mergedUser.recoveryEmail.isBlank() && other.recoveryEmail.isNotBlank()) {
+                    mergedUser = mergedUser.copy(recoveryEmail = other.recoveryEmail.trim().lowercase())
+                }
+                if (mergedUser.passwordHash.isBlank() && other.passwordHash.isNotBlank()) {
+                    mergedUser = mergedUser.copy(passwordHash = other.passwordHash, passwordSalt = other.passwordSalt)
+                }
+                if (mergedUser.recoveryCode.isBlank() && other.recoveryCode.isNotBlank()) {
+                    mergedUser = mergedUser.copy(recoveryCode = other.recoveryCode)
+                }
+                if (mergedUser.stateLocation.isBlank() && other.stateLocation.isNotBlank()) {
+                    mergedUser = mergedUser.copy(stateLocation = other.stateLocation)
+                }
+                if (mergedUser.studyTrack.isBlank() && other.studyTrack.isNotBlank()) {
+                    mergedUser = mergedUser.copy(studyTrack = other.studyTrack)
+                }
+            }
+            return winnerDocId to mergedUser
+        }
+
+        // Stage 1: deduplicate documents with identical userId, preferring docId == userId
+        val byUserId = pairs
             .filter { (_, u) ->
+                val normUname = u.username.trim().lowercase()
+                val isSpoofedOwnerAlias = u.userId == "usr_officialjaiby_2026" &&
+                    !u.googleEmail.equals("officialjaiby@gmail.com", ignoreCase = true)
                 u.userId.isNotBlank() &&
+                    !isSpoofedOwnerAlias &&
                     !u.userId.endsWith("_teacher") &&
                     u.userId != "user_len_50638964" &&
                     u.userId != "test_dummy_user_to_purge" &&
-                    u.username.lowercase() !in ignoredUsernames
+                    normUname !in ignoredUsernames
             }
             .groupBy { (_, u) -> u.userId }
             .values
-            .map { candidates ->
-                candidates
-                    .sortedWith(
-                        compareByDescending<Pair<String, UserEntity>> { (docId, u) -> docId == u.userId }
-                            .thenByDescending { (_, u) -> u.updatedAt }
-                            .thenByDescending { (_, u) -> u.username.isNotBlank() }
-                    )
-                    .first()
-                    .second
+            .map { pickPreferred(it) }
+
+        // Stage 2: collapse any remaining cross-ID duplicates representing the same person
+        // (matching non-blank googleEmail, linoId, or username)
+        val merged = mutableListOf<Pair<String, UserEntity>>()
+        for (candidate in byUserId) {
+            val u = candidate.second
+            val normGoogle = u.googleEmail.trim().lowercase()
+            val normLeno = u.linoId.trim().uppercase()
+            val normUser = u.username.trim().lowercase()
+
+            val matchIndex = merged.indexOfFirst { (_, existing) ->
+                (normGoogle.isNotBlank() && normGoogle.contains("@") && existing.googleEmail.trim().lowercase() == normGoogle) ||
+                    (normLeno.isNotBlank() && existing.linoId.trim().uppercase() == normLeno) ||
+                    (normUser.isNotBlank() && existing.username.trim().lowercase() == normUser)
             }
+            if (matchIndex >= 0) {
+                merged[matchIndex] = pickPreferred(listOf(merged[matchIndex], candidate))
+            } else {
+                merged.add(candidate)
+            }
+        }
+        return merged.map { it.second }
     }
 
     private suspend fun fetchAllUserDocsPaginated(
@@ -1163,6 +1373,40 @@ open class RemoteAccountService {
                     it.recoveryEmail.equals(clean, ignoreCase = true) ||
                     it.userId.equals(clean, ignoreCase = true)
             }
+        }
+
+        if (getAuthUid() == null) {
+            return@withContext if (cleanLower == "officialjaiby" || cleanLower == "official jaiby" || cleanLower == "officialjaiby@gmail.com" || cleanLower == "50638964" || cleanUpper == "LEN-50638964") {
+                UserEntity(
+                    userId = "usr_officialjaiby_2026",
+                    username = "officialjaiby",
+                    displayName = "Jibril",
+                    bio = "Leno Platform Founder & Developer 🌟",
+                    linoId = "LEN-50638964",
+                    email = "officialjaiby@gmail.com",
+                    googleEmail = "officialjaiby@gmail.com",
+                    role = "OWNER",
+                    isOfficial = true,
+                    isOnline = true,
+                    createdAt = 1700000000000L
+                )
+            } else if (cleanLower == "leno" || cleanLower == "official leno" || cleanUpper == "LEN-00000001" || cleanUpper == "LEN-00000000") {
+                UserEntity(
+                    userId = "official_leno_account",
+                    username = "leno",
+                    displayName = "Official Leno",
+                    bio = "Official system announcements, platform updates, and verified assistance from Leno.",
+                    avatarUrl = "android.resource://com.example/drawable/ic_official_leno_avatar",
+                    isOnline = true,
+                    lastSeen = System.currentTimeMillis(),
+                    statusMessage = "Official System Account ✓",
+                    isCurrentUser = false,
+                    email = "official@leno.app",
+                    role = "OFFICIAL",
+                    isOfficial = true,
+                    linoId = "LEN-00000001"
+                )
+            } else null
         }
 
         val db = getFirestoreSafe() ?: return@withContext null
@@ -1254,6 +1498,12 @@ open class RemoteAccountService {
                                 db.collection(COLLECTION_USERS).whereEqualTo("email", cleanLower).limit(5).get().await()
                                     .documents.mapNotNull { doc -> docToUser(doc.data, doc.id)?.let { doc.id to it } }
                             } catch (_: Exception) { emptyList() }
+                        },
+                        async {
+                            try {
+                                db.collection(COLLECTION_USERS).whereEqualTo("googleEmail", cleanLower).limit(5).get().await()
+                                    .documents.mapNotNull { doc -> docToUser(doc.data, doc.id)?.let { doc.id to it } }
+                            } catch (_: Exception) { emptyList() }
                         }
                     )
                     jobs.flatMap { it.await() }
@@ -1280,15 +1530,15 @@ open class RemoteAccountService {
                 }
                 if (broadMatch != null) return@withTimeoutOrNull broadMatch
 
-                if (cleanLower == "officialjaiby" || cleanLower == "official jaiby" || cleanLower == "50638964" || cleanUpper == "LEN-50638964" || cleanLower.contains("officialjaiby")) {
+                if (cleanLower == "officialjaiby" || cleanLower == "official jaiby" || cleanLower == "officialjaiby@gmail.com" || cleanLower == "50638964" || cleanUpper == "LEN-50638964" || cleanLower.contains("officialjaiby")) {
                     UserEntity(
                         userId = "usr_officialjaiby_2026",
                         username = "officialjaiby",
-                        displayName = "Official Jaiby",
+                        displayName = "Jibril",
                         bio = "Leno Platform Founder & Developer 🌟",
                         linoId = "LEN-50638964",
-                        email = "officialjaiby@leno.chat",
-                        googleEmail = "iliyasuusman730@gmail.com",
+                        email = "officialjaiby@gmail.com",
+                        googleEmail = "officialjaiby@gmail.com",
                         role = "OWNER",
                         isOfficial = true,
                         isOnline = true,
@@ -1326,9 +1576,10 @@ open class RemoteAccountService {
      */
     open suspend fun findRemoteUserById(userId: String): UserEntity? = withContext(Dispatchers.IO) {
         if (userId.isBlank()) return@withContext null
-        if (isTestEnvironment()) {
+        if (isRunningInTestMode()) {
             return@withContext testUsers[userId]
         }
+        if (getAuthUid() == null) return@withContext null
         val db = getFirestoreSafe() ?: return@withContext null
         try {
             withTimeoutOrNull(6000L) {
@@ -1378,6 +1629,9 @@ open class RemoteAccountService {
                             it.email.contains(clean, ignoreCase = true)
                     )
                 }
+        }
+        if (getAuthUid() == null) {
+            return@withContext emptyList()
         }
         val db = getFirestoreSafe() ?: return@withContext emptyList()
 
@@ -1465,10 +1719,11 @@ open class RemoteAccountService {
                     val officialJaiby = UserEntity(
                         userId = "usr_officialjaiby_2026",
                         username = "officialjaiby",
-                        displayName = "Official Jaiby",
+                        displayName = "Jibril",
                         bio = "Leno Platform Founder & Developer 🌟",
                         linoId = "LEN-50638964",
-                        email = "officialjaiby@leno.chat",
+                        email = "officialjaiby@gmail.com",
+                        googleEmail = "officialjaiby@gmail.com",
                         role = "OWNER",
                         isOfficial = true,
                         isOnline = true,
@@ -1505,110 +1760,6 @@ open class RemoteAccountService {
         }
     }
 
-    // ==========================================
-    // CLOUD CALL SIGNALING
-    // ==========================================
-
-    data class CloudCallRecord(
-        val callId: String = "",
-        val callerId: String = "",
-        val callerName: String = "",
-        val callerUsername: String = "",
-        val callerAvatar: String = "",
-        val receiverId: String = "",
-        val receiverName: String = "",
-        val receiverUsername: String = "",
-        val receiverAvatar: String = "",
-        val status: String = "CALLING", // CALLING, RINGING, CONNECTED, DECLINED, MISSED, CANCELLED, ENDED
-        val isVideo: Boolean = false,
-        val timestamp: Long = System.currentTimeMillis()
-    )
-
-    suspend fun createCallOffer(call: CloudCallRecord): Result<Unit> = withContext(Dispatchers.IO) {
-        if (!isFirestoreProvisioned) return@withContext Result.success(Unit)
-        val db = getFirestoreSafe() ?: return@withContext Result.success(Unit)
-        try {
-            withTimeoutOrNull(2000L) {
-                db.collection(COLLECTION_CALLS)
-                    .document(call.callId)
-                    .set(call)
-                    .await()
-            }
-            Result.success(Unit)
-        } catch (e: Exception) {
-            if (isDatabaseNotProvisioned(e)) markDatabaseNotProvisioned()
-            Result.success(Unit)
-        }
-    }
-
-    suspend fun updateCallStatus(callId: String, status: String): Result<Unit> = withContext(Dispatchers.IO) {
-        if (!isFirestoreProvisioned) return@withContext Result.success(Unit)
-        val db = getFirestoreSafe() ?: return@withContext Result.success(Unit)
-        try {
-            withTimeoutOrNull(2000L) {
-                db.collection(COLLECTION_CALLS)
-                    .document(callId)
-                    .update("status", status)
-                    .await()
-            }
-            Result.success(Unit)
-        } catch (e: Exception) {
-            if (isDatabaseNotProvisioned(e)) markDatabaseNotProvisioned()
-            Result.success(Unit)
-        }
-    }
-
-    fun listenToCall(callId: String, onUpdate: (CloudCallRecord?) -> Unit): ListenerRegistration? {
-        if (!isFirestoreProvisioned) return null
-        val db = getFirestoreSafe() ?: return null
-        return try {
-            db.collection(COLLECTION_CALLS)
-                .document(callId)
-                .addSnapshotListener { snapshot, error ->
-                    if (error != null) {
-                        if (isDatabaseNotProvisioned(error)) markDatabaseNotProvisioned()
-                        Log.w(TAG, "Error listening to call $callId: ${error.message}")
-                        return@addSnapshotListener
-                    }
-                    if (snapshot != null && snapshot.exists()) {
-                        val record = snapshot.toObject(CloudCallRecord::class.java)
-                        onUpdate(record)
-                    } else {
-                        onUpdate(null)
-                    }
-                }
-        } catch (e: Exception) {
-            if (isDatabaseNotProvisioned(e)) markDatabaseNotProvisioned()
-            Log.w(TAG, "Failed to start call listener: ${e.message}")
-            null
-        }
-    }
-
-    fun listenIncomingCalls(myUserId: String, onIncoming: (CloudCallRecord) -> Unit): ListenerRegistration? {
-        if (!isFirestoreProvisioned) return null
-        val db = getFirestoreSafe() ?: return null
-        return try {
-            db.collection(COLLECTION_CALLS)
-                .whereEqualTo("receiverId", myUserId)
-                .whereIn("status", listOf("CALLING", "RINGING"))
-                .addSnapshotListener { snapshot, error ->
-                    if (error != null) {
-                        if (isDatabaseNotProvisioned(error)) markDatabaseNotProvisioned()
-                        return@addSnapshotListener
-                    }
-                    snapshot?.documents?.forEach { doc ->
-                        val record = doc.toObject(CloudCallRecord::class.java)
-                        if (record != null) {
-                            onIncoming(record)
-                        }
-                    }
-                }
-        } catch (e: Exception) {
-            if (isDatabaseNotProvisioned(e)) markDatabaseNotProvisioned()
-            null
-        }
-    }
-
     internal fun docToUser(data: Map<String, Any?>?, docId: String = ""): UserEntity? {
         if (data == null) return null
         return try {
@@ -1627,13 +1778,27 @@ open class RemoteAccountService {
                 ?: (data["lenoId"] as? String)?.ifBlank { null }
                 ?: (data["lenId_lowercase"] as? String)?.ifBlank { null }
                 ?: (if (docId.startsWith("LEN-", ignoreCase = true)) docId else "")
-            val gEmail = data["googleEmail"] as? String ?: ""
-            val rEmail = data["recoveryEmail"] as? String ?: ""
-            val emailField = data["email"] as? String ?: ""
+            val gEmail = (data["googleEmail"] as? String ?: "").trim()
+            val rEmail = (data["recoveryEmail"] as? String ?: "").trim()
+            val emailField = (data["email"] as? String ?: "").trim()
+            val normEmail = emailField.lowercase()
+            val normGoogle = gEmail.lowercase()
+            val normUname = rawUsername.trim().lowercase()
+            if (rawUid == "usr_officialjaiby_2026" && normGoogle != "officialjaiby@gmail.com" && normGoogle.isNotBlank()) {
+                return null
+            }
+
             val isVerifiedField = (data["isVerified"] as? Boolean) ?: (data["verified"] as? Boolean) ?: (data["isAccountVerified"] as? Boolean) ?: false
-            val isOwnerUser = rawUid == "usr_officialjaiby_2026" ||
-                emailField.equals("iliyasuusman730@gmail.com", ignoreCase = true) ||
-                gEmail.equals("iliyasuusman730@gmail.com", ignoreCase = true)
+            val isOwnerUser = normEmail == "officialjaiby@gmail.com" ||
+                normGoogle == "officialjaiby@gmail.com" ||
+                (rawUid == "usr_officialjaiby_2026" && normUname == "officialjaiby")
+            val rawRole = ((data["role"] as? String)?.uppercase() ?: if (data["isTeacher"] == true) "TEACHER" else "USER")
+            val sanitizedRole = if (rawRole == "OWNER" && !isOwnerUser) "USER" else rawRole
+            val sanitizedOfficial = if (isOwnerUser || rawUid == "official_leno_account" || normUname == "leno") {
+                data["isOfficial"] as? Boolean ?: isOwnerUser
+            } else {
+                false
+            }
             val finalVerified = isVerifiedField || gEmail.isNotBlank() || rEmail.isNotBlank() || isOwnerUser
 
             val createdAtMillis = when (val c = data["createdAt"]) {
@@ -1662,7 +1827,7 @@ open class RemoteAccountService {
                 lastSeen = lastSeenMillis,
                 statusMessage = data["statusMessage"] as? String ?: "Hey there! I am using Leno.",
                 isCurrentUser = false,
-                email = data["email"] as? String ?: "",
+                email = emailField,
                 password = "",
                 passwordHash = data["passwordHash"] as? String ?: "",
                 passwordSalt = data["passwordSalt"] as? String ?: "",
@@ -1670,11 +1835,11 @@ open class RemoteAccountService {
                 phoneNumber = data["phoneNumber"] as? String ?: "",
                 normalizedPhoneNumber = data["normalizedPhoneNumber"] as? String ?: "",
                 createdAt = createdAtMillis,
-                isOfficial = data["isOfficial"] as? Boolean ?: false,
+                isOfficial = sanitizedOfficial,
                 linoId = rawLenoId,
                 googleEmail = gEmail,
                 recoveryEmail = rEmail,
-                role = ((data["role"] as? String)?.uppercase() ?: if (data["isTeacher"] == true) "TEACHER" else "USER"),
+                role = sanitizedRole,
                 assignedSubject = run {
                     val rawSub = (data["assignedSubject"] as? String)
                         ?: (data["approvedSubject"] as? String)
@@ -1687,6 +1852,8 @@ open class RemoteAccountService {
                 creatorStatus = (data["creatorStatus"] as? String) ?: "INACTIVE",
                 isRestricted = (data["isRestricted"] as? Boolean) ?: false,
                 isVerified = finalVerified,
+                stateLocation = (data["stateLocation"] as? String)?.trim().orEmpty(),
+                studyTrack = (data["studyTrack"] as? String)?.trim().orEmpty(),
                 updatedAt = updatedAtMillis
             )
         } catch (e: Exception) {
@@ -1828,6 +1995,7 @@ open class RemoteAccountService {
         onUpdate: (contacts: List<UserEntity>, removedIds: List<String>) -> Unit
     ): ListenerRegistration? {
         if (!isFirestoreProvisioned) return null
+        if (getAuthUid() == null) return null
         val db = getFirestoreSafe() ?: return null
         if (myUid.isBlank()) return null
         return try {
@@ -1903,6 +2071,8 @@ open class RemoteAccountService {
             }
         }
         if (isTestEnvironment() || !isFirestoreProvisioned) return@withContext
+        val fbUser = getCurrentAuthUser() ?: return@withContext
+        if (fbUser.uid != userId && !isBootstrapAdminAuth(fbUser)) return@withContext
         val db = getFirestoreSafe() ?: return@withContext
         try {
             db.collection(COLLECTION_USERS)
@@ -1929,6 +2099,8 @@ open class RemoteAccountService {
     ) = withContext(Dispatchers.IO) {
         if (chatId.isBlank() || userId.isBlank()) return@withContext
         if (isTestEnvironment() || !isFirestoreProvisioned) return@withContext
+        val fbUser = getCurrentAuthUser() ?: return@withContext
+        if (fbUser.uid != userId && !isBootstrapAdminAuth(fbUser)) return@withContext
         val db = getFirestoreSafe() ?: return@withContext
         try {
             val ts = if (isTyping) System.currentTimeMillis() else 0L
@@ -2165,7 +2337,8 @@ open class RemoteAccountService {
                 "body" to notification.body,
                 "type" to notification.type,
                 "timestamp" to notification.timestamp,
-                "isRead" to notification.isRead
+                "isRead" to notification.isRead,
+                "targetId" to notification.targetId
             )
             db.collection(COLLECTION_USERS)
                 .document(notification.userId)
@@ -2219,6 +2392,47 @@ open class RemoteAccountService {
         }
     }
 
+    open suspend fun deleteNotificationInRemote(userId: String, notificationId: String) = withContext(Dispatchers.IO) {
+        if (userId.isBlank() || notificationId.isBlank() || isTestEnvironment() || !isFirestoreProvisioned) return@withContext
+        val db = getFirestoreSafe() ?: return@withContext
+        try {
+            db.collection(COLLECTION_USERS)
+                .document(userId)
+                .collection("notifications")
+                .document(notificationId)
+                .delete()
+                .await()
+        } catch (e: Exception) {
+            if (isDatabaseNotProvisioned(e)) markDatabaseNotProvisioned()
+        }
+    }
+
+    open suspend fun clearAllNotificationsInRemote(userId: String) = withContext(Dispatchers.IO) {
+        if (userId.isBlank() || isTestEnvironment() || !isFirestoreProvisioned) return@withContext
+        val db = getFirestoreSafe() ?: return@withContext
+        try {
+            val snap = withTimeoutOrNull(4000L) {
+                db.collection(COLLECTION_USERS)
+                    .document(userId)
+                    .collection("notifications")
+                    .get()
+                    .await()
+            } ?: return@withContext
+            if (snap.isEmpty) return@withContext
+            val docs = snap.documents
+            var index = 0
+            while (index < docs.size) {
+                val chunk = docs.subList(index, minOf(index + 400, docs.size))
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+                index += chunk.size
+            }
+        } catch (e: Exception) {
+            if (isDatabaseNotProvisioned(e)) markDatabaseNotProvisioned()
+        }
+    }
+
     fun listenToUserNotifications(
         userId: String,
         onUpdate: (notifications: List<NotificationEntity>, removedIds: List<String>) -> Unit
@@ -2251,7 +2465,8 @@ open class RemoteAccountService {
                             body = doc.getString("body") ?: "",
                             type = doc.getString("type") ?: "SYSTEM",
                             timestamp = doc.getLong("timestamp") ?: System.currentTimeMillis(),
-                            isRead = doc.getBoolean("isRead") ?: false
+                            isRead = doc.getBoolean("isRead") ?: false,
+                            targetId = doc.getString("targetId")
                         )
                     } ?: emptyList()
                     onUpdate(list, removedIds)
@@ -2318,25 +2533,20 @@ open class RemoteAccountService {
                 try {
                     val batch = db.batch()
                     batch.set(db.collection(COLLECTION_CHATS).document(chatId), chatSummary, SetOptions.merge())
-                    batch.set(db.collection(COLLECTION_CONVERSATIONS).document(chatId), chatSummary, SetOptions.merge())
                     batch.set(db.collection(COLLECTION_CHATS).document(chatId).collection("messages").document(message.messageId), msgData)
-                    batch.set(db.collection(COLLECTION_CONVERSATIONS).document(chatId).collection("messages").document(message.messageId), msgData)
                     batch.set(db.collection(COLLECTION_USERS).document(message.receiverId).collection("inbox").document(message.messageId), msgData)
                     batch.set(db.collection(COLLECTION_USERS).document(message.senderId).collection("sent_messages").document(message.messageId), msgData)
-                    batch.set(db.collection("messages").document(message.messageId), msgData)
                     batch.commit().await()
                 } catch (e: Exception) {
                     Log.w(TAG, "Batch write fallback to direct writes: ${e.message}")
                     try {
                         withTimeoutOrNull(8000L) {
                             db.collection(COLLECTION_CHATS).document(chatId).set(chatSummary, SetOptions.merge()).await()
-                            db.collection(COLLECTION_CONVERSATIONS).document(chatId).set(chatSummary, SetOptions.merge()).await()
                         }
                     } catch (_: Exception) {}
                     try {
                         withTimeoutOrNull(8000L) {
                             db.collection(COLLECTION_CHATS).document(chatId).collection("messages").document(message.messageId).set(msgData).await()
-                            db.collection(COLLECTION_CONVERSATIONS).document(chatId).collection("messages").document(message.messageId).set(msgData).await()
                         }
                     } catch (_: Exception) {}
                     try {
@@ -2346,7 +2556,7 @@ open class RemoteAccountService {
                     } catch (_: Exception) {}
                     try {
                         withTimeoutOrNull(8000L) {
-                            db.collection("messages").document(message.messageId).set(msgData).await()
+                            db.collection(COLLECTION_USERS).document(message.senderId).collection("sent_messages").document(message.messageId).set(msgData).await()
                         }
                     } catch (_: Exception) {}
                 }
@@ -2407,22 +2617,6 @@ open class RemoteAccountService {
                     .await()
             } catch (_: Exception) {}
 
-            try {
-                db.collection(COLLECTION_CONVERSATIONS)
-                    .document(chatId)
-                    .collection("messages")
-                    .document(messageId)
-                    .update(readPayload)
-                    .await()
-            } catch (_: Exception) {}
-
-            try {
-                db.collection("messages")
-                    .document(messageId)
-                    .update(readPayload)
-                    .await()
-            } catch (_: Exception) {}
-
             if (senderId.isNotBlank()) {
                 try {
                     db.collection(COLLECTION_USERS)
@@ -2469,17 +2663,15 @@ open class RemoteAccountService {
         try {
             val myAliases = (listOf(currentUserId) + currentUserAliases).filter { it.isNotBlank() }.toSet()
             val partnerAliases = (listOf(otherUserId) + otherUserAliases).filter { it.isNotBlank() }.toSet()
-            val collectionsToUpdate = listOf(COLLECTION_CHATS, COLLECTION_CONVERSATIONS)
             val now = System.currentTimeMillis()
             val markedMsgSenders = mutableMapOf<String, String>()
 
-            for (colName in collectionsToUpdate) {
-                try {
-                    val messagesRef = db.collection(colName).document(chatId).collection("messages")
-                    val snapshot = withTimeoutOrNull(4000L) {
-                        messagesRef.limit(100).get().await()
-                    } ?: continue
-
+            try {
+                val messagesRef = db.collection(COLLECTION_CHATS).document(chatId).collection("messages")
+                val snapshot = withTimeoutOrNull(4000L) {
+                    messagesRef.limit(100).get().await()
+                }
+                if (snapshot != null) {
                     val batch = db.batch()
                     var count = 0
                     snapshot.documents.forEach { doc ->
@@ -2511,20 +2703,17 @@ open class RemoteAccountService {
                             count++
                         }
                     }
-                    batch.set(db.collection(colName).document(chatId), mapOf("unreadCount" to 0), SetOptions.merge())
+                    batch.set(db.collection(COLLECTION_CHATS).document(chatId), mapOf("unreadCount" to 0), SetOptions.merge())
                     batch.commit().await()
-                    Log.i(TAG, "Successfully marked $count messages as READ in $colName for chat $chatId")
-                } catch (e: Exception) {
-                    Log.w(TAG, "markAllChatMessagesAsReadInRemote for $colName notice: ${e.message}")
+                    Log.i(TAG, "Successfully marked $count messages as READ in chats for chat $chatId")
                 }
+            } catch (e: Exception) {
+                Log.w(TAG, "markAllChatMessagesAsReadInRemote notice: ${e.message}")
             }
 
-            // Propagate READ to root messages/{id} & sender's sent_messages/{id} so chat recovery never reverts them to SENT
+            // Propagate READ to sender's sent_messages/{id} so chat recovery never reverts them to SENT
             val readPayload = mapOf("read" to true, "status" to "READ")
             for ((msgId, senderUid) in markedMsgSenders) {
-                try {
-                    db.collection("messages").document(msgId).update(readPayload).await()
-                } catch (_: Exception) {}
                 if (senderUid.isNotBlank()) {
                     try {
                         db.collection(COLLECTION_USERS).document(senderUid)
@@ -2546,9 +2735,6 @@ open class RemoteAccountService {
                     inboxSnap?.documents?.forEach { doc ->
                         val sid = doc.getString("senderId").orEmpty()
                         if (sid in partnerAliases || sid == otherUserId) {
-                            try {
-                                db.collection("messages").document(doc.id).update(readPayload)
-                            } catch (_: Exception) {}
                             db.collection(COLLECTION_USERS)
                                 .document(myUid)
                                 .collection("inbox")
@@ -2690,26 +2876,7 @@ open class RemoteAccountService {
             val allUids = (listOf(myUserId) + aliases).filter { it.isNotBlank() }.distinct()
 
             for (uid in allUids) {
-                // 1. Check conversations & chats collections where participants contains uid
-                try {
-                    val snapshot = withTimeoutOrNull(6000L) {
-                        db.collection(COLLECTION_CONVERSATIONS)
-                            .whereArrayContains("participants", uid)
-                            .limit(50)
-                            .get()
-                            .await()
-                    }
-                    snapshot?.documents?.forEach { doc ->
-                        val participants = doc.get("participants") as? List<*>
-                        val otherId = participants?.firstOrNull { it?.toString() != uid && it?.toString() !in allUids }?.toString()
-                        if (!otherId.isNullOrBlank()) {
-                            results[doc.id] = otherId
-                        }
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "Notice querying conversations for $uid: ${e.message}")
-                }
-
+                // 1. Check chats collection where participants contains uid
                 try {
                     val snapshot = withTimeoutOrNull(4000L) {
                         db.collection(COLLECTION_CHATS)
@@ -2770,33 +2937,6 @@ open class RemoteAccountService {
                 } catch (e: Exception) {
                     Log.w(TAG, "Notice querying sent_messages for $uid: ${e.message}")
                 }
-
-                // 4. Check root messages collection
-                try {
-                    val rootSent = withTimeoutOrNull(3000L) {
-                        db.collection("messages").whereEqualTo("senderId", uid).limit(50).get().await()
-                    }
-                    rootSent?.documents?.forEach { doc ->
-                        val otherId = doc.getString("receiverId")
-                        if (!otherId.isNullOrBlank() && otherId !in allUids) {
-                            val cid = getChatId(myUserId, otherId)
-                            results[cid] = otherId
-                        }
-                    }
-                } catch (_: Exception) {}
-
-                try {
-                    val rootRecv = withTimeoutOrNull(3000L) {
-                        db.collection("messages").whereEqualTo("receiverId", uid).limit(50).get().await()
-                    }
-                    rootRecv?.documents?.forEach { doc ->
-                        val otherId = doc.getString("senderId")
-                        if (!otherId.isNullOrBlank() && otherId !in allUids) {
-                            val cid = getChatId(myUserId, otherId)
-                            results[cid] = otherId
-                        }
-                    }
-                } catch (_: Exception) {}
             }
 
             results.map { Pair(it.key, it.value) }
@@ -2854,35 +2994,6 @@ open class RemoteAccountService {
                     Log.w(TAG, "Notice fetching inbox for $uid: ${e.message}")
                 }
             }
-
-            // Also check root messages for the primary user ID only to conserve memory
-            if (myUserId.isNotBlank()) {
-                try {
-                    val rootSenderSnap = withTimeoutOrNull(3000L) {
-                        db.collection("messages").whereEqualTo("senderId", myUserId).limit(50).get().await()
-                    }
-                    rootSenderSnap?.documents?.forEach { doc ->
-                        doc.data?.let { data ->
-                            parseMessageFromData(doc.id, data)?.let { msg ->
-                                messageMap[msg.messageId] = msg
-                            }
-                        }
-                    }
-                } catch (_: Throwable) {}
-
-                try {
-                    val rootRecvSnap = withTimeoutOrNull(3000L) {
-                        db.collection("messages").whereEqualTo("receiverId", myUserId).limit(50).get().await()
-                    }
-                    rootRecvSnap?.documents?.forEach { doc ->
-                        doc.data?.let { data ->
-                            parseMessageFromData(doc.id, data)?.let { msg ->
-                                messageMap[msg.messageId] = msg
-                            }
-                        }
-                    }
-                } catch (_: Throwable) {}
-            }
         } catch (t: Throwable) {
             Log.e(TAG, "Error in getUserSentAndReceivedMessagesFromRemote: ${t.message}")
         }
@@ -2937,7 +3048,6 @@ open class RemoteAccountService {
         try {
             val messageMap = mutableMapOf<String, MessageEntity>()
 
-            // 1. Primary source: chats/{chatId}/messages
             val subcolSnapshot = withTimeoutOrNull(8000L) {
                 try {
                     db.collection(COLLECTION_CHATS)
@@ -2948,7 +3058,6 @@ open class RemoteAccountService {
                         .get()
                         .await()
                 } catch (e: Exception) {
-                    // Fallback without orderBy if compound index or network constraint
                     db.collection(COLLECTION_CHATS)
                         .document(chatId)
                         .collection("messages")
@@ -2963,26 +3072,6 @@ open class RemoteAccountService {
                 if (parsed != null) {
                     messageMap[parsed.messageId] = parsed
                 }
-            }
-
-            // 2. Secondary source: root messages collection filtered by chatId
-            try {
-                val rootSnap = withTimeoutOrNull(4000L) {
-                    db.collection("messages")
-                        .whereEqualTo("chatId", chatId)
-                        .limit(100)
-                        .get()
-                        .await()
-                }
-                rootSnap?.documents?.forEach { doc ->
-                    val data = doc.data ?: return@forEach
-                    val parsed = parseMessageFromData(doc.id, data)
-                    if (parsed != null && !messageMap.containsKey(parsed.messageId)) {
-                        messageMap[parsed.messageId] = parsed
-                    }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Secondary message source notice: ${e.message}")
             }
 
             messageMap.values.sortedBy { it.timestamp }
@@ -3000,13 +3089,9 @@ open class RemoteAccountService {
         if (messageId.isBlank() || isTestEnvironment() || !isFirestoreProvisioned) return@withContext Result.success(Unit)
         val db = getFirestoreSafe() ?: return@withContext Result.success(Unit)
         try {
-            val batch = db.batch()
             if (!chatId.isNullOrBlank()) {
-                batch.delete(db.collection(COLLECTION_CHATS).document(chatId).collection("messages").document(messageId))
-                batch.delete(db.collection(COLLECTION_CONVERSATIONS).document(chatId).collection("messages").document(messageId))
+                db.collection(COLLECTION_CHATS).document(chatId).collection("messages").document(messageId).delete().await()
             }
-            batch.delete(db.collection("messages").document(messageId))
-            batch.commit().await()
             Result.success(Unit)
         } catch (e: Exception) {
             if (isDatabaseNotProvisioned(e)) markDatabaseNotProvisioned()
@@ -3026,17 +3111,8 @@ open class RemoteAccountService {
         val db = getFirestoreSafe() ?: return@withContext Result.success(Unit)
         val payload = mapOf<String, Any?>("reaction" to reaction)
         try {
-            try {
-                db.collection(COLLECTION_CHATS).document(chatId)
-                    .collection("messages").document(messageId).update(payload).await()
-            } catch (_: Exception) {}
-            try {
-                db.collection(COLLECTION_CONVERSATIONS).document(chatId)
-                    .collection("messages").document(messageId).update(payload).await()
-            } catch (_: Exception) {}
-            try {
-                db.collection("messages").document(messageId).update(payload).await()
-            } catch (_: Exception) {}
+            db.collection(COLLECTION_CHATS).document(chatId)
+                .collection("messages").document(messageId).update(payload).await()
             Result.success(Unit)
         } catch (e: Exception) {
             if (isDatabaseNotProvisioned(e)) markDatabaseNotProvisioned()
@@ -3060,17 +3136,8 @@ open class RemoteAccountService {
             "editedAt" to editedAt
         )
         try {
-            try {
-                db.collection(COLLECTION_CHATS).document(chatId)
-                    .collection("messages").document(messageId).update(payload).await()
-            } catch (_: Exception) {}
-            try {
-                db.collection(COLLECTION_CONVERSATIONS).document(chatId)
-                    .collection("messages").document(messageId).update(payload).await()
-            } catch (_: Exception) {}
-            try {
-                db.collection("messages").document(messageId).update(payload).await()
-            } catch (_: Exception) {}
+            db.collection(COLLECTION_CHATS).document(chatId)
+                .collection("messages").document(messageId).update(payload).await()
             Result.success(Unit)
         } catch (e: Exception) {
             if (isDatabaseNotProvisioned(e)) markDatabaseNotProvisioned()
@@ -3289,18 +3356,39 @@ open class RemoteAccountService {
     ): List<TeacherApplicationItem> {
         val merged = LinkedHashMap<String, TeacherApplicationItem>()
 
+        fun enrichFields(winner: TeacherApplicationItem, fallback: TeacherApplicationItem): TeacherApplicationItem {
+            return winner.copy(
+                lenoId = winner.lenoId.ifBlank { fallback.lenoId },
+                fullName = winner.fullName.ifBlank { fallback.fullName },
+                applicantName = winner.applicantName.ifBlank { fallback.applicantName },
+                username = winner.username.ifBlank { fallback.username },
+                applicantUsername = winner.applicantUsername.ifBlank { fallback.applicantUsername },
+                applicantEmail = winner.applicantEmail.ifBlank { fallback.applicantEmail },
+                applicantAvatarUrl = winner.applicantAvatarUrl.ifBlank { fallback.applicantAvatarUrl },
+                educationQualification = winner.educationQualification.ifBlank { fallback.educationQualification },
+                qualification = winner.qualification.ifBlank { fallback.qualification },
+                teachingExperience = winner.teachingExperience.ifBlank { fallback.teachingExperience },
+                experience = winner.experience.ifBlank { fallback.experience },
+                teacherIntro = winner.teacherIntro.ifBlank { fallback.teacherIntro },
+                certificateDocumentName = winner.certificateDocumentName.ifBlank { fallback.certificateDocumentName }
+            )
+        }
+
         fun pickBetter(existing: TeacherApplicationItem?, candidate: TeacherApplicationItem): TeacherApplicationItem {
             if (existing == null) return candidate
             val candidateReviewed = !candidate.status.equals("PENDING", ignoreCase = true) || candidate.reviewedAt > 0L
             val existingReviewed = !existing.status.equals("PENDING", ignoreCase = true) || existing.reviewedAt > 0L
-            return when {
-                candidateReviewed && !existingReviewed -> candidate
-                !candidateReviewed && existingReviewed -> existing
+            val (winner, other) = when {
+                candidateReviewed && !existingReviewed -> candidate to existing
+                !candidateReviewed && existingReviewed -> existing to candidate
                 candidate.reviewedAt != existing.reviewedAt ->
-                    if (candidate.reviewedAt > existing.reviewedAt) candidate else existing
-                candidate.submittedAt > existing.submittedAt -> candidate
-                else -> existing
+                    if (candidate.reviewedAt > existing.reviewedAt) candidate to existing else existing to candidate
+                candidate.submittedAt != existing.submittedAt ->
+                    if (candidate.submittedAt > existing.submittedAt) candidate to existing else existing to candidate
+                candidate.certificateDocumentName.length > existing.certificateDocumentName.length -> candidate to existing
+                else -> existing to candidate
             }
+            return enrichFields(winner, other)
         }
 
         primary.forEach { item ->
@@ -3314,8 +3402,21 @@ open class RemoteAccountService {
             }
         }
         pendingUsers.forEach { item ->
-            if (item.userId.isNotBlank() && !merged.containsKey(item.userId)) {
-                merged[item.userId] = item
+            if (item.userId.isNotBlank()) {
+                val existing = merged[item.userId]
+                merged[item.userId] = if (existing == null) {
+                    item
+                } else {
+                    existing.copy(
+                        lenoId = existing.lenoId.ifBlank { item.lenoId },
+                        fullName = existing.fullName.ifBlank { item.fullName },
+                        applicantName = existing.applicantName.ifBlank { item.applicantName },
+                        username = existing.username.ifBlank { item.username },
+                        applicantUsername = existing.applicantUsername.ifBlank { item.applicantUsername },
+                        applicantEmail = existing.applicantEmail.ifBlank { item.applicantEmail },
+                        applicantAvatarUrl = existing.applicantAvatarUrl.ifBlank { item.applicantAvatarUrl }
+                    )
+                }
             }
         }
         return merged.values.sortedByDescending { it.submittedAt }
@@ -3365,7 +3466,8 @@ open class RemoteAccountService {
                 teachingLevel = application.teachingLevel,
                 educationQualification = application.educationQualification,
                 teachingExperience = application.teachingExperience,
-                teacherIntro = application.teacherIntro
+                teacherIntro = application.teacherIntro,
+                certificateDocumentName = application.certificateDocumentName
             )
             return@withContext Result.success(Unit)
         }
@@ -3375,19 +3477,9 @@ open class RemoteAccountService {
 
         try {
             val alreadyApplied = withTimeoutOrNull(6000L) {
-                coroutineScope {
-                    val primaryJob = async {
-                        try {
-                            db.collection(COLLECTION_TEACHER_APPLICATIONS).document(userId).get().await().exists()
-                        } catch (_: Exception) { false }
-                    }
-                    val legacyJob = async {
-                        try {
-                            db.collection("teacher_applications").document(userId).get().await().exists()
-                        } catch (_: Exception) { false }
-                    }
-                    primaryJob.await() || legacyJob.await()
-                }
+                try {
+                    db.collection(COLLECTION_TEACHER_APPLICATIONS).document(userId).get().await().exists()
+                } catch (_: Exception) { false }
             } ?: false
             if (alreadyApplied) {
                 return@withContext Result.failure(Exception("Teacher applications can only be submitted one time per teacher."))
@@ -3428,6 +3520,7 @@ open class RemoteAccountService {
                 "educationQualification" to application.educationQualification,
                 "teachingExperience" to application.teachingExperience,
                 "teacherIntro" to application.teacherIntro,
+                "certificateDocumentName" to application.certificateDocumentName,
                 "singleSubjectOnly" to true
             )
             val roleDoc = hashMapOf<String, Any>(
@@ -3439,6 +3532,7 @@ open class RemoteAccountService {
                 "educationQualification" to application.educationQualification,
                 "teachingExperience" to application.teachingExperience,
                 "teacherIntro" to application.teacherIntro,
+                "certificateDocumentName" to application.certificateDocumentName,
                 "submittedAt" to submittedTs,
                 "singleSubjectOnly" to true
             )
@@ -3447,7 +3541,6 @@ open class RemoteAccountService {
                 val batch = db.batch()
                 batch.set(db.collection(COLLECTION_USERS).document(userId), userUpdates, SetOptions.merge())
                 batch.set(db.collection(COLLECTION_TEACHER_APPLICATIONS).document(userId), applicationDoc, SetOptions.merge())
-                batch.set(db.collection("teacher_applications").document(userId), applicationDoc, SetOptions.merge())
                 batch.set(db.collection(COLLECTION_TEACHER_ROLES).document(userId), roleDoc, SetOptions.merge())
                 batch.commit().await()
                 true
@@ -3466,7 +3559,7 @@ open class RemoteAccountService {
     }
 
     /**
-     * Monitors 'teacherApplications', legacy 'teacher_applications', and pending user records in real time.
+     * Monitors 'teacherApplications' and pending user records in real time.
      */
     fun listenToTeacherApplications(
         onApplications: (List<TeacherApplicationItem>) -> Unit
@@ -3479,13 +3572,13 @@ open class RemoteAccountService {
 
         return try {
             var primaryItems: List<TeacherApplicationItem> = emptyList()
-            var legacyItems: List<TeacherApplicationItem> = emptyList()
+            var legacyRoleItems: List<TeacherApplicationItem> = emptyList()
             var pendingUserItems: List<TeacherApplicationItem> = emptyList()
             val lock = Any()
 
             fun dispatchMerged() {
                 val merged = synchronized(lock) {
-                    mergeTeacherApplicationSources(primaryItems, legacyItems, pendingUserItems)
+                    mergeTeacherApplicationSources(primaryItems, legacyRoleItems, pendingUserItems)
                 }
                 onApplications(merged)
             }
@@ -3504,16 +3597,16 @@ open class RemoteAccountService {
                     dispatchMerged()
                 }
 
-            val reg2 = db.collection("teacher_applications")
+            val reg2 = db.collection(COLLECTION_TEACHER_ROLES)
                 .addSnapshotListener { snapshot, error ->
                     if (error != null) {
-                        Log.w(TAG, "listenToTeacherApplications (legacy) error: ${error.message}")
+                        Log.w(TAG, "listenToTeacherApplications (teacher_roles) error: ${error.message}")
                         return@addSnapshotListener
                     }
                     val items = snapshot?.documents?.mapNotNull { doc ->
                         parseTeacherApplicationFromDoc(doc.id, doc.data)
                     } ?: emptyList()
-                    synchronized(lock) { legacyItems = items }
+                    synchronized(lock) { legacyRoleItems = items }
                     dispatchMerged()
                 }
 
@@ -3574,7 +3667,7 @@ open class RemoteAccountService {
     }
 
     /**
-     * Fetches all applications concurrently from 'teacherApplications', 'teacher_applications',
+     * Fetches all applications concurrently from 'teacherApplications'
      * and pending users from 'users' to guarantee admin receipt across all devices.
      */
     open suspend fun fetchTeacherApplicationsFromFirestore(): List<TeacherApplicationItem> = withContext(Dispatchers.IO) {
@@ -3595,12 +3688,12 @@ open class RemoteAccountService {
                             emptyList()
                         }
                     }
-                    val legacyJob = async {
+                    val legacyRolesJob = async {
                         try {
-                            db.collection("teacher_applications").get().await()
+                            db.collection(COLLECTION_TEACHER_ROLES).get().await()
                                 .documents.mapNotNull { parseTeacherApplicationFromDoc(it.id, it.data) }
                         } catch (e: Exception) {
-                            Log.w(TAG, "Query teacher_applications: ${e.message}")
+                            Log.w(TAG, "Query teacher_roles: ${e.message}")
                             emptyList()
                         }
                     }
@@ -3619,7 +3712,7 @@ open class RemoteAccountService {
                     }
                     val merged = mergeTeacherApplicationSources(
                         primary = primaryJob.await(),
-                        legacy = legacyJob.await(),
+                        legacy = legacyRolesJob.await(),
                         pendingUsers = pendingUsersJob.await()
                     )
                     Log.i(TAG, "✅ [Admin Query Result] Found ${merged.size} merged applications.")
@@ -3635,7 +3728,7 @@ open class RemoteAccountService {
 
     /**
      * Admin approval:
-     * 1. Updates the application in 'teacherApplications' & 'teacher_applications' to status = "APPROVED".
+     * 1. Updates the application in 'teacherApplications' to status = "APPROVED".
      * 2. Updates the user's document role to 'TEACHER', teacherStatus = 'APPROVED', teacherSubject.
      * 3. Syncs 'teacher_roles' collection.
      * Uses atomic batched write.
@@ -3685,7 +3778,6 @@ open class RemoteAccountService {
         try {
             val batch = db.batch()
             val appRef = db.collection(COLLECTION_TEACHER_APPLICATIONS).document(userId)
-            val legacyAppRef = db.collection("teacher_applications").document(userId)
             val userRef = db.collection(COLLECTION_USERS).document(userId)
             val roleRef = db.collection(COLLECTION_TEACHER_ROLES).document(userId)
 
@@ -3718,7 +3810,6 @@ open class RemoteAccountService {
                 "updatedAt" to now
             )
             batch.set(appRef, appUpdates, SetOptions.merge())
-            batch.set(legacyAppRef, appUpdates, SetOptions.merge())
             batch.set(userRef, userUpdates, SetOptions.merge())
             batch.set(roleRef, roleDoc, SetOptions.merge())
             batch.commit().await()
@@ -3734,7 +3825,7 @@ open class RemoteAccountService {
 
     /**
      * Admin rejection:
-     * 1. Updates the application in 'teacherApplications' & 'teacher_applications' to status = "REJECTED".
+     * 1. Updates the application in 'teacherApplications' to status = "REJECTED".
      * 2. Updates the user's document in Firestore with teacherStatus = 'REJECTED'.
      * Uses atomic batched write.
      */
@@ -3766,7 +3857,6 @@ open class RemoteAccountService {
         try {
             val batch = db.batch()
             val appRef = db.collection(COLLECTION_TEACHER_APPLICATIONS).document(userId)
-            val legacyAppRef = db.collection("teacher_applications").document(userId)
             val userRef = db.collection(COLLECTION_USERS).document(userId)
             val roleRef = db.collection(COLLECTION_TEACHER_ROLES).document(userId)
 
@@ -3789,7 +3879,6 @@ open class RemoteAccountService {
                 "updatedAt" to now
             )
             batch.set(appRef, appUpdates, SetOptions.merge())
-            batch.set(legacyAppRef, appUpdates, SetOptions.merge())
             batch.set(userRef, userUpdates, SetOptions.merge())
             batch.set(roleRef, roleUpdates, SetOptions.merge())
             batch.commit().await()
@@ -3820,6 +3909,7 @@ open class RemoteAccountService {
             }
         }
 
+        if (getAuthUid() == null) return null
         val db = getFirestoreSafe() ?: return null
 
         return try {
@@ -3949,7 +4039,6 @@ open class RemoteAccountService {
                     "reviewedBy" to adminId
                 )
                 batch.set(db.collection(COLLECTION_TEACHER_APPLICATIONS).document(userId), appUpdates, SetOptions.merge())
-                batch.set(db.collection("teacher_applications").document(userId), appUpdates, SetOptions.merge())
             }
             batch.commit().await()
 
@@ -4031,7 +4120,6 @@ open class RemoteAccountService {
                 try { db.collection(COLLECTION_LENO_IDS).document(lenoId).delete().await() } catch (_: Exception) {}
             }
             try { db.collection(COLLECTION_TEACHER_APPLICATIONS).document(userId).delete().await() } catch (_: Exception) {}
-            try { db.collection("teacher_applications").document(userId).delete().await() } catch (_: Exception) {}
             try { db.collection(COLLECTION_TEACHER_ROLES).document(userId).delete().await() } catch (_: Exception) {}
 
             userRef.delete().await()
@@ -4047,9 +4135,12 @@ open class RemoteAccountService {
      * Fetches all canonical remote users from Firestore using paginated scans so
      * newly registered accounts on other devices are never truncated by legacy alias docs.
      */
-    suspend fun fetchAllRemoteUsers(limit: Int = 1500): List<UserEntity> = withContext(Dispatchers.IO) {
+    open suspend fun fetchAllRemoteUsers(limit: Int = 1500): List<UserEntity> = withContext(Dispatchers.IO) {
         if (isTestEnvironment()) {
             return@withContext testUsers.values.distinctBy { it.userId }.toList()
+        }
+        if (getAuthUid() == null) {
+            return@withContext emptyList()
         }
         val db = getFirestoreSafe() ?: return@withContext emptyList()
         val effectiveLimit = maxOf(limit, 1500)
@@ -4071,6 +4162,7 @@ open class RemoteAccountService {
             onUpdate(testUsers.values.distinctBy { it.userId }.toList(), emptyList())
             return null
         }
+        if (getAuthUid() == null) return null
         val db = getFirestoreSafe() ?: return null
         val effectiveLimit = maxOf(limit, 1500)
         return try {
@@ -4119,6 +4211,7 @@ open class RemoteAccountService {
         val avatar = data["applicantAvatarUrl"] as? String ?: (data["avatarUrl"] as? String) ?: ""
         val level = data["teachingLevel"] as? String ?: "All Levels"
         val intro = data["teacherIntro"] as? String ?: ""
+        val certDoc = data["certificateDocumentName"] as? String ?: ""
 
         return TeacherApplicationItem(
             applicationId = docId,
@@ -4143,7 +4236,8 @@ open class RemoteAccountService {
             teachingLevel = level,
             educationQualification = qual,
             teachingExperience = exp,
-            teacherIntro = intro
+            teacherIntro = intro,
+            certificateDocumentName = certDoc
         )
     }
 
@@ -4185,7 +4279,9 @@ open class RemoteAccountService {
                 "instructorIsTeacher" to classEntity.instructorIsTeacher,
                 "instructorIsTrusted" to classEntity.instructorIsTrusted,
                 "enrolledStudentsCount" to classEntity.enrolledStudentsCount,
-                "lessonCount" to classEntity.lessonCount
+                "lessonCount" to classEntity.lessonCount,
+                "pinnedAnnouncement" to classEntity.pinnedAnnouncement,
+                "pinnedAnnouncementAt" to classEntity.pinnedAnnouncementAt
             )
             db.collection(COLLECTION_CLASSES)
                 .document(classEntity.classId)
@@ -4292,6 +4388,8 @@ open class RemoteAccountService {
         val status = data["status"] as? String ?: "PUBLISHED"
         val lessonCount = ((data["lessonCount"] as? Number)?.toInt() ?: 1).coerceAtLeast(0)
         val createdAt = (data["createdAt"] as? Number)?.toLong() ?: System.currentTimeMillis()
+        val pinnedAnnouncement = data["pinnedAnnouncement"] as? String ?: ""
+        val pinnedAnnouncementAt = (data["pinnedAnnouncementAt"] as? Number)?.toLong() ?: 0L
 
         return ClassEntity(
             classId = docId,
@@ -4317,7 +4415,9 @@ open class RemoteAccountService {
             enrolledStudentsCount = enrolledCount,
             status = status,
             lessonCount = lessonCount,
-            createdAt = createdAt
+            createdAt = createdAt,
+            pinnedAnnouncement = pinnedAnnouncement,
+            pinnedAnnouncementAt = pinnedAnnouncementAt
         )
     }
 
@@ -5222,8 +5322,6 @@ open class RemoteAccountService {
         private const val COLLECTION_USERNAMES = "usernames"
         private const val COLLECTION_LENO_IDS = "leno_ids"
         private const val COLLECTION_CHATS = "chats"
-        private const val COLLECTION_CONVERSATIONS = "conversations"
-        private const val COLLECTION_CALLS = "calls"
         private const val COLLECTION_TEACHER_ROLES = "teacher_roles"
         const val COLLECTION_TEACHER_APPLICATIONS = "teacherApplications"
         const val COLLECTION_CLASSES = "classes"

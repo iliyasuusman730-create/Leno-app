@@ -33,6 +33,9 @@ interface NotificationDao {
     @Query("DELETE FROM notifications WHERE userId = :userId AND id NOT IN (:ids)")
     suspend fun deleteNotificationsNotIn(userId: String, ids: List<String>)
 
+    @Query("UPDATE notifications SET userId = :newUid WHERE userId = :oldUid")
+    suspend fun migrateUserId(oldUid: String, newUid: String)
+
     @Query("DELETE FROM notifications WHERE userId = :userId")
     suspend fun clearNotificationsForUser(userId: String)
 }

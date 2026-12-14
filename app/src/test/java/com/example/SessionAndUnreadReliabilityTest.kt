@@ -6,7 +6,6 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
 import com.example.data.AppDatabase
 import com.example.data.LenoRepository
 import com.example.data.dao.BlockReportDao
-import com.example.data.dao.CallDao
 import com.example.data.dao.ClassDao
 import com.example.data.dao.ClassQuestionDao
 import com.example.data.dao.EnrollmentDao
@@ -17,9 +16,14 @@ import com.example.data.dao.NotificationDao
 import com.example.data.dao.TeacherRoleDao
 import com.example.data.dao.UserDao
 import com.example.data.dao.UserSettingsDao
+import com.example.data.entity.ClassEntity
 import com.example.data.entity.MessageEntity
 import com.example.data.entity.UserEntity
+import com.example.data.model.SchoolShareHelper
+import com.example.data.service.CommunityService
 import com.example.data.service.RemoteAccountService
+import com.example.data.service.SchoolService
+import com.example.util.LessonProgressManager
 import com.example.util.SessionManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -249,6 +253,27 @@ class SessionAndUnreadReliabilityTest {
     }
 
     @Test
+    fun repository_pinChatOutcome_enforcesMax3WithoutEvictingExistingPins() = runBlocking {
+        val userDao = InMemoryUserDao()
+        val messageDao = InMemoryMessageDao()
+        val repo = LenoRepository(database = FakeAppDatabase(userDao, messageDao), context = null)
+
+        assertEquals(com.example.data.PinChatOutcome.PINNED, repo.togglePinChatOutcome("p1"))
+        assertEquals(com.example.data.PinChatOutcome.PINNED, repo.togglePinChatOutcome("p2"))
+        assertEquals(com.example.data.PinChatOutcome.PINNED, repo.togglePinChatOutcome("p3"))
+
+        // 4th pin must return LIMIT_REACHED and keep all 3 existing pinned chats intact
+        assertEquals(com.example.data.PinChatOutcome.LIMIT_REACHED, repo.togglePinChatOutcome("p4"))
+        assertEquals(setOf("p1", "p2", "p3"), repo.pinnedChatIds.value)
+        assertFalse(repo.isChatPinned("p4"))
+
+        // Unpinning frees a slot cleanly
+        assertEquals(com.example.data.PinChatOutcome.UNPINNED, repo.togglePinChatOutcome("p2"))
+        assertEquals(com.example.data.PinChatOutcome.PINNED, repo.togglePinChatOutcome("p4"))
+        assertEquals(setOf("p1", "p3", "p4"), repo.pinnedChatIds.value)
+    }
+
+    @Test
     fun remoteAccountService_crossDeviceDocParsingAndDeduplicationWorksForOtherApkUsers() {
         val service = RemoteAccountService()
         val remoteDoc = service.docToUser(
@@ -311,14 +336,14 @@ class SessionAndUnreadReliabilityTest {
     fun repository_ensureOfficialAccounts_seedsAndPreservesOwnerPasswordHash() = runBlocking {
         val userDao = InMemoryUserDao()
         val messageDao = InMemoryMessageDao()
-        // Seed a legacy Official Jaiby record with blank passwordHash/passwordSalt
+        // Seed a legacy owner record with blank passwordHash/passwordSalt
         userDao.insertUser(
             UserEntity(
                 userId = "usr_officialjaiby_2026",
                 username = "officialjaiby",
-                displayName = "Official Jaiby",
+                displayName = "Jibril",
                 linoId = "LEN-50638964",
-                email = "officialjaiby@leno.chat",
+                email = "officialjaiby@gmail.com",
                 role = "OWNER",
                 passwordHash = "",
                 passwordSalt = ""
@@ -338,7 +363,9 @@ class SessionAndUnreadReliabilityTest {
         val patchedOwner = userDao.getUserByIdSync("usr_officialjaiby_2026")!!
         assertTrue("Seeded owner must have non-blank passwordHash", patchedOwner.passwordHash.isNotBlank())
         assertTrue("Seeded owner must have non-blank passwordSalt", patchedOwner.passwordSalt.isNotBlank())
-        assertEquals("iliyasuusman730@gmail.com", patchedOwner.googleEmail)
+        assertEquals("officialjaiby@gmail.com", patchedOwner.googleEmail)
+        assertEquals("Jibril", patchedOwner.displayName)
+        assertTrue(patchedOwner.isOwner)
 
         // If owner later changes their password, ensureOfficialLenoAccountCreated must NOT overwrite it
         val customSalt = com.example.util.AuthSecurity.generateSalt()
@@ -374,9 +401,853 @@ class SessionAndUnreadReliabilityTest {
         assertFalse(officialMsg.text.contains("orange verified badge", ignoreCase = true))
     }
 
+    @Test
+    fun repository_upsertRemoteUsersSafely_consolidatesLocalDuplicates() = runBlocking {
+        val userDao = InMemoryUserDao()
+        // Stale legacy local record before canonical Firebase UID synced
+        userDao.insertUser(
+            UserEntity(
+                userId = "usr_amina_stale",
+                username = "amina_kano",
+                displayName = "Amina Old",
+                linoId = "LEN-55443322",
+                googleEmail = "amina@gmail.com"
+            )
+        )
+        val canonicalRemote = UserEntity(
+            userId = "firebase_uid_amina_99",
+            username = "amina_kano",
+            displayName = "Amina Kano",
+            linoId = "LEN-55443322",
+            googleEmail = "amina@gmail.com"
+        )
+
+        userDao.upsertRemoteUsersSafely(listOf(canonicalRemote), activeUserId = "firebase_uid_musa_01")
+
+        val all = userDao.getAllUsersSync()
+        assertEquals(1, all.size)
+        assertEquals("firebase_uid_amina_99", all.first().userId)
+        assertEquals("Amina Kano", all.first().displayName)
+    }
+
+    @Test
+    fun repository_twoCloudUsers_discoverEachOtherWithoutDuplicates() = runBlocking {
+        val userDao = InMemoryUserDao()
+        val messageDao = InMemoryMessageDao()
+        val cloudUsers = linkedMapOf<String, UserEntity>()
+        val testCloudService = object : RemoteAccountService() {
+            override fun isRunningInTestMode(): Boolean = true
+            override suspend fun saveUserToRemote(user: UserEntity): Result<Unit> {
+                cloudUsers[user.userId] = user
+                return Result.success(Unit)
+            }
+            override suspend fun findRemoteUserById(userId: String): UserEntity? = cloudUsers[userId]
+            override suspend fun findRemoteUser(identifier: String): UserEntity? {
+                val clean = identifier.trim().removePrefix("@")
+                return cloudUsers.values.firstOrNull {
+                    it.userId.equals(clean, ignoreCase = true) ||
+                        it.username.equals(clean, ignoreCase = true) ||
+                        it.linoId.equals(clean, ignoreCase = true) ||
+                        it.displayName.equals(clean, ignoreCase = true)
+                }
+            }
+            override suspend fun fetchAllRemoteUsers(limit: Int): List<UserEntity> = cloudUsers.values.toList()
+        }
+        val repo = LenoRepository(
+            database = FakeAppDatabase(userDao, messageDao),
+            context = null,
+            remoteAccountService = testCloudService
+        )
+
+        val userA = UserEntity(
+            userId = "uid_user_a_lagos",
+            username = "amina_lagos",
+            displayName = "Amina Yusuf",
+            linoId = "LEN-11112222",
+            googleEmail = "amina.yusuf@gmail.com",
+            stateLocation = "Lagos"
+        )
+        val userB = UserEntity(
+            userId = "uid_user_b_abuja",
+            username = "musa_abuja",
+            displayName = "Musa Ibrahim",
+            linoId = "LEN-33334444",
+            googleEmail = "musa.ibrahim@gmail.com",
+            stateLocation = "FCT Abuja"
+        )
+        testCloudService.saveUserToRemote(userA)
+        testCloudService.saveUserToRemote(userB)
+        userDao.switchActiveUserAtomic(userA)
+
+        // Sync remote users into Room as User A and verify User B is discoverable by search and ID/username
+        repo.syncAllRemoteUsersIntoRoom()
+        val foundB = repo.searchUserByLinoOrUsername("musa_abuja")
+        assertTrue("User A must find User B across cloud service", foundB.isSuccess)
+        assertEquals("uid_user_b_abuja", foundB.getOrNull()?.userId)
+
+        val searchResults = repo.searchUsers("musa", userA.userId).first()
+        assertEquals(1, searchResults.count { it.userId == "uid_user_b_abuja" })
+
+        val deduped = repo.deduplicateCanonicalUsersList(
+            listOf(
+                userB.copy(userId = "usr_musa_legacy"),
+                userB
+            )
+        )
+        assertEquals(1, deduped.size)
+        assertEquals("uid_user_b_abuja", deduped.first().userId)
+    }
+
+    @Test
+    fun userDao_upsertRemoteUsersSafely_preservesGoogleEmailAndProfileMetadata() = runBlocking {
+        val dao = InMemoryUserDao()
+        val existingUser = UserEntity(
+            userId = "firebase_uid_musa",
+            username = "musa_kano",
+            displayName = "Musa Kano",
+            linoId = "LEN-77889900",
+            email = "musa.linked@gmail.com",
+            googleEmail = "musa.linked@gmail.com",
+            recoveryEmail = "musa.backup@yahoo.com",
+            stateLocation = "Kano",
+            studyTrack = "Science",
+            isCurrentUser = false
+        )
+        val staleDuplicate = UserEntity(
+            userId = "usr_musa_old",
+            username = "musa_kano",
+            displayName = "Musa Kano",
+            linoId = "LEN-77889900",
+            googleEmail = "musa.linked@gmail.com",
+            recoveryEmail = "musa.backup@yahoo.com"
+        )
+        dao.insertUsers(listOf(existingUser, staleDuplicate))
+
+        // Partial snapshot arrives with blank googleEmail, recoveryEmail, stateLocation, studyTrack, and synthetic email
+        val partialRemoteSnapshot = UserEntity(
+            userId = "firebase_uid_musa",
+            username = "musa_kano",
+            displayName = "Musa Updated",
+            linoId = "LEN-77889900",
+            email = "musa_kano@leno.chat",
+            googleEmail = "",
+            recoveryEmail = "",
+            stateLocation = "",
+            studyTrack = ""
+        )
+
+        dao.upsertRemoteUsersSafely(listOf(partialRemoteSnapshot), activeUserId = "other_active_uid")
+
+        val merged = dao.getUserByIdSync("firebase_uid_musa")
+        assertNotNull(merged)
+        assertEquals("Musa Updated", merged!!.displayName)
+        assertEquals("musa.linked@gmail.com", merged.googleEmail)
+        assertEquals("musa.backup@yahoo.com", merged.recoveryEmail)
+        assertEquals("musa.linked@gmail.com", merged.email)
+        assertEquals("Kano", merged.stateLocation)
+        assertEquals("Science", merged.studyTrack)
+        assertNull("Duplicate row must be consolidated", dao.getUserByIdSync("usr_musa_old"))
+    }
+
+    @Test
+    fun repository_connectGoogle_requiresCloudSave_andPersistsAcrossLogoutAndPasswordRelogin() = runBlocking {
+        val userDao = InMemoryUserDao()
+        val messageDao = InMemoryMessageDao()
+        val cloudUsers = linkedMapOf<String, UserEntity>()
+        var failCloudSave = false
+
+        val testCloudService = object : RemoteAccountService() {
+            override fun isRunningInTestMode(): Boolean = true
+            override suspend fun signUpWithFirebaseAuth(
+                email: String,
+                password: String,
+                username: String,
+                displayName: String,
+                lenId: String
+            ): Result<String> = Result.success("usr_zainab_local")
+
+            override suspend fun signInWithFirebaseAuth(email: String, password: String): Result<String> {
+                val matched = cloudUsers.values.firstOrNull {
+                    it.email.equals(email, true) || it.googleEmail.equals(email, true)
+                }
+                return if (matched != null) Result.success(matched.userId)
+                else Result.failure(Exception("User not found"))
+            }
+
+            override suspend fun writeRegisteredUserToFirestore(
+                uid: String,
+                username: String,
+                lenId: String,
+                displayName: String,
+                email: String,
+                extraFields: Map<String, Any>
+            ): Result<Unit> = Result.success(Unit)
+
+            override suspend fun claimUsernameAtomic(uid: String, newUsername: String, oldUsername: String?): Result<Unit> =
+                Result.success(Unit)
+
+            override suspend fun claimLenoIdAtomic(uid: String, newLenoId: String, oldLenoId: String?): Result<Unit> =
+                Result.success(Unit)
+
+            override suspend fun saveUserToRemote(user: UserEntity): Result<Unit> {
+                if (failCloudSave) {
+                    return Result.failure(Exception("Simulated network timeout"))
+                }
+                cloudUsers[user.userId] = user
+                return Result.success(Unit)
+            }
+            override suspend fun findRemoteUserById(userId: String): UserEntity? = cloudUsers[userId]
+            override suspend fun findRemoteUser(identifier: String): UserEntity? {
+                val clean = identifier.trim().removePrefix("@")
+                return cloudUsers.values.firstOrNull {
+                    it.userId.equals(clean, ignoreCase = true) ||
+                        it.username.equals(clean, ignoreCase = true) ||
+                        it.linoId.equals(clean, ignoreCase = true) ||
+                        it.googleEmail.equals(clean, ignoreCase = true)
+                }
+            }
+            override suspend fun fetchAllRemoteUsers(limit: Int): List<UserEntity> = cloudUsers.values.toList()
+        }
+
+        val repo = LenoRepository(
+            database = FakeAppDatabase(userDao, messageDao),
+            context = null,
+            remoteAccountService = testCloudService
+        )
+
+        val regRes = repo.registerWithLino("Zainab Bello", "zainab_bello", "ZainabPass#2026")
+        assertTrue("Registration should succeed: ${regRes.exceptionOrNull()}", regRes.isSuccess)
+        val initialUser = regRes.getOrThrow()
+
+        // 1. If cloud save fails, connectGoogleAccount must fail rather than creating an unsynced local-only state
+        failCloudSave = true
+        val failedLink = repo.connectVerifiedGoogleIdentity(
+            userId = initialUser.userId,
+            verifiedGoogleUid = "firebase_uid_zainab",
+            verifiedGoogleEmail = "zainab.bello@gmail.com"
+        )
+        assertTrue("Connect Google must fail when Cloud Firestore write fails", failedLink.isFailure)
+        assertNotNull("Local user must remain intact when cloud write fails", userDao.getUserByIdSync(initialUser.userId))
+        assertEquals("", userDao.getUserByIdSync(initialUser.userId)?.googleEmail)
+
+        // 2. When cloud save succeeds, Google link is persisted locally and remotely
+        failCloudSave = false
+        val linkedRes = repo.connectVerifiedGoogleIdentity(
+            userId = initialUser.userId,
+            verifiedGoogleUid = "firebase_uid_zainab",
+            verifiedGoogleEmail = "zainab.bello@gmail.com"
+        )
+        assertTrue("Connect Google should succeed when cloud write succeeds: ${linkedRes.exceptionOrNull()}", linkedRes.isSuccess)
+        val linkedUser = linkedRes.getOrThrow()
+        assertEquals("firebase_uid_zainab", linkedUser.userId)
+        assertEquals("zainab.bello@gmail.com", linkedUser.googleEmail)
+        assertEquals("zainab.bello@gmail.com", cloudUsers["firebase_uid_zainab"]?.googleEmail)
+
+        // 3. Logging out clears active session, NEVER disconnects Google
+        repo.logout("firebase_uid_zainab")
+        assertNull(userDao.getCurrentUserSync())
+        assertEquals("zainab.bello@gmail.com", userDao.getUserByIdSync("firebase_uid_zainab")?.googleEmail)
+        assertEquals("zainab.bello@gmail.com", cloudUsers["firebase_uid_zainab"]?.googleEmail)
+
+        // 4. Returning via username & password keeps Google permanently connected
+        val reloginRes = repo.loginWithLino("zainab_bello", "ZainabPass#2026")
+        assertTrue("Re-login with username/password should succeed: ${reloginRes.exceptionOrNull()}", reloginRes.isSuccess)
+        val restoredUser = reloginRes.getOrThrow()
+        assertEquals("firebase_uid_zainab", restoredUser.userId)
+        assertEquals("zainab.bello@gmail.com", restoredUser.googleEmail)
+        assertTrue(restoredUser.isAccountProtected)
+    }
+
+    @Test
+    fun repository_staleOldUidWithBlankGoogleEmail_doesNotShadowLinkedAccountAcrossLogoutAndRelogin() = runBlocking {
+        val userDao = InMemoryUserDao()
+        val messageDao = InMemoryMessageDao()
+        val salt = com.example.util.AuthSecurity.generateSalt()
+        val hash = com.example.util.AuthSecurity.hashPassword("PassWord#2026", salt)
+
+        val staleOldUser = UserEntity(
+            userId = "legacy_uid_umar",
+            username = "umar_kano",
+            displayName = "Umar Kano",
+            linoId = "LEN-77889900",
+            googleEmail = "",
+            passwordHash = hash,
+            passwordSalt = salt,
+            isCurrentUser = false,
+            updatedAt = 9_999_999L
+        )
+        val linkedCanonicalUser = UserEntity(
+            userId = "firebase_uid_umar",
+            username = "umar_kano",
+            displayName = "Umar Kano",
+            linoId = "LEN-77889900",
+            googleEmail = "umar.kano@gmail.com",
+            passwordHash = hash,
+            passwordSalt = salt,
+            isCurrentUser = true,
+            updatedAt = 5_000_000L
+        )
+        userDao.insertUser(staleOldUser)
+        userDao.insertUser(linkedCanonicalUser)
+
+        val cloudUsers = linkedMapOf(
+            staleOldUser.userId to staleOldUser,
+            linkedCanonicalUser.userId to linkedCanonicalUser
+        )
+
+        val testCloudService = object : RemoteAccountService() {
+            override fun isRunningInTestMode(): Boolean = true
+            override suspend fun findRemoteUserById(userId: String): UserEntity? = cloudUsers[userId]
+            override suspend fun findRemoteUser(identifier: String): UserEntity? {
+                val clean = identifier.trim().removePrefix("@")
+                val matches = cloudUsers.entries.filter { (_, u) ->
+                    u.userId.equals(clean, true) || u.username.equals(clean, true) ||
+                        u.linoId.equals(clean, true) || u.googleEmail.equals(clean, true)
+                }.map { it.key to it.value }
+                return deduplicateCanonicalUsers(matches).firstOrNull()
+            }
+            override suspend fun fetchAllRemoteUsers(limit: Int): List<UserEntity> =
+                deduplicateCanonicalUsers(cloudUsers.entries.map { it.key to it.value })
+            override suspend fun saveUserToRemote(user: UserEntity): Result<Unit> {
+                val existing = cloudUsers[user.userId]
+                cloudUsers[user.userId] = if (existing != null) {
+                    user.copy(googleEmail = user.googleEmail.ifBlank { existing.googleEmail })
+                } else user
+                return Result.success(Unit)
+            }
+        }
+
+        val repo = LenoRepository(
+            database = FakeAppDatabase(userDao, messageDao),
+            context = null,
+            remoteAccountService = testCloudService
+        )
+
+        repo.logout("firebase_uid_umar")
+        assertNull(userDao.getCurrentUserSync())
+
+        val reloginRes = repo.loginWithLino("umar_kano", "PassWord#2026")
+        assertTrue("Re-login should succeed: ${reloginRes.exceptionOrNull()}", reloginRes.isSuccess)
+        val restored = reloginRes.getOrThrow()
+        assertEquals("umar.kano@gmail.com", restored.googleEmail)
+        assertTrue(restored.isAccountProtected)
+
+        val dedupedRemote = testCloudService.fetchAllRemoteUsers()
+        assertEquals(1, dedupedRemote.size)
+        assertEquals("umar.kano@gmail.com", dedupedRemote.first().googleEmail)
+    }
+
+    @Test
+    fun remoteAccountService_partialSaveDoesNotWipeGoogleEmail_unlessExplicitlyDisconnected() = runBlocking {
+        val service = object : RemoteAccountService() {
+            override fun isRunningInTestMode(): Boolean = true
+        }
+        val initial = UserEntity(
+            userId = "firebase_uid_sadiq",
+            username = "sadiq_dev",
+            displayName = "Sadiq",
+            linoId = "LEN-11223344",
+            googleEmail = "sadiq@gmail.com",
+            recoveryEmail = "sadiq.backup@gmail.com"
+        )
+        assertTrue(service.saveUserToRemote(initial).isSuccess)
+
+        // Simulate partial update missing googleEmail
+        val partialWrite = initial.copy(displayName = "Sadiq Pro", googleEmail = "", recoveryEmail = "")
+        assertTrue(service.saveUserToRemote(partialWrite).isSuccess)
+
+        val afterPartial = service.findRemoteUserById("firebase_uid_sadiq")!!
+        assertEquals("Sadiq Pro", afterPartial.displayName)
+        assertEquals("sadiq@gmail.com", afterPartial.googleEmail)
+        assertEquals("sadiq.backup@gmail.com", afterPartial.recoveryEmail)
+
+        // Explicit disconnect clears googleEmail while preserving recoveryEmail
+        assertTrue(service.clearRecoveryMethodInRemote(afterPartial.copy(googleEmail = ""), "GOOGLE").isSuccess)
+        val afterDisconnect = service.findRemoteUserById("firebase_uid_sadiq")!!
+        assertEquals("", afterDisconnect.googleEmail)
+        assertEquals("sadiq.backup@gmail.com", afterDisconnect.recoveryEmail)
+    }
+
+    @Test
+    fun repository_handleRemoteUserDocumentUpdate_preservesLinkedGoogleEmail() = runBlocking {
+        val userDao = InMemoryUserDao()
+        val messageDao = InMemoryMessageDao()
+        val repo = LenoRepository(database = FakeAppDatabase(userDao, messageDao), context = null)
+
+        val localUser = UserEntity(
+            userId = "firebase_uid_aisha",
+            username = "aisha_abuja",
+            displayName = "Aisha",
+            linoId = "LEN-22446688",
+            googleEmail = "aisha@gmail.com",
+            recoveryEmail = "aisha.backup@gmail.com",
+            stateLocation = "FCT Abuja",
+            isCurrentUser = true,
+            updatedAt = 1000L
+        )
+        userDao.insertUser(localUser)
+
+        val partialRemoteUpdate = UserEntity(
+            userId = "firebase_uid_aisha",
+            username = "aisha_abuja",
+            displayName = "Aisha Musa",
+            linoId = "LEN-22446688",
+            googleEmail = "",
+            recoveryEmail = "",
+            stateLocation = "",
+            updatedAt = 2000L
+        )
+        repo.handleRemoteUserDocumentUpdate(partialRemoteUpdate)
+
+        val after = userDao.getUserByIdSync("firebase_uid_aisha")!!
+        assertEquals("Aisha Musa", after.displayName)
+        assertEquals("aisha@gmail.com", after.googleEmail)
+        assertEquals("aisha.backup@gmail.com", after.recoveryEmail)
+        assertEquals("FCT Abuja", after.stateLocation)
+    }
+
+    @Test
+    fun repository_muteChatAndSavedPostsLessons_toggleCorrectly() = runBlocking {
+        val userDao = InMemoryUserDao()
+        val messageDao = InMemoryMessageDao()
+        val repo = LenoRepository(database = FakeAppDatabase(userDao, messageDao), context = null)
+
+        // Mute chat toggle
+        assertFalse(repo.isChatMuted("partner_1"))
+        repo.toggleMuteChat("partner_1")
+        assertTrue(repo.isChatMuted("partner_1"))
+        assertEquals(setOf("partner_1"), repo.mutedChatIds.value)
+        repo.toggleMuteChat("partner_1")
+        assertFalse(repo.isChatMuted("partner_1"))
+
+        // Saved community post toggle
+        assertFalse(repo.savedPostIds.value.contains("post_99"))
+        repo.toggleSaveCommunityPost("post_99")
+        assertTrue(repo.savedPostIds.value.contains("post_99"))
+        repo.toggleSaveCommunityPost("post_99")
+        assertFalse(repo.savedPostIds.value.contains("post_99"))
+
+        // Saved lesson toggle
+        assertFalse(repo.savedLessonIds.value.contains("lesson_42"))
+        repo.toggleSaveLesson("lesson_42")
+        assertTrue(repo.savedLessonIds.value.contains("lesson_42"))
+        repo.toggleSaveLesson("lesson_42")
+        assertFalse(repo.savedLessonIds.value.contains("lesson_42"))
+    }
+
+    @Test
+    fun repository_updateClassPinnedAnnouncement_enforcesOwnershipAndSyncsToRemote() = runBlocking {
+        val userDao = InMemoryUserDao()
+        val messageDao = InMemoryMessageDao()
+        val classDao = InMemoryClassDao()
+        val savedRemoteClasses = linkedMapOf<String, ClassEntity>()
+        val testCloudService = object : RemoteAccountService() {
+            override fun isRunningInTestMode(): Boolean = true
+            override suspend fun saveClassToRemote(classEntity: ClassEntity): Result<Unit> {
+                savedRemoteClasses[classEntity.classId] = classEntity
+                return Result.success(Unit)
+            }
+        }
+        val repo = LenoRepository(
+            database = FakeAppDatabase(userDao, messageDao, classDao),
+            context = null,
+            remoteAccountService = testCloudService
+        )
+
+        val teacher = UserEntity(
+            userId = "uid_teacher_1",
+            username = "mallam_isa",
+            displayName = "Mallam Isa",
+            linoId = "LEN-44445555",
+            role = "TEACHER",
+            teacherStatus = "APPROVED"
+        )
+        val student = UserEntity(
+            userId = "uid_student_1",
+            username = "student_ali",
+            displayName = "Ali",
+            linoId = "LEN-66667777"
+        )
+        userDao.insertUsers(listOf(teacher, student))
+
+        val classEntity = ClassEntity(
+            classId = "cls_math_101",
+            title = "JAMB Mathematics Intensive",
+            subject = "Mathematics",
+            shortDescription = "Daily algebra and geometry drills.",
+            instructorUserId = teacher.userId,
+            instructorName = teacher.displayName,
+            instructorUsername = teacher.username,
+            instructorLinoId = teacher.linoId
+        )
+        classDao.insertClass(classEntity)
+
+        // Student cannot update pinned notice
+        val denied = repo.updateClassPinnedAnnouncement(classEntity.classId, student.userId, "Unauthorized edit")
+        assertTrue(denied.isFailure)
+        assertEquals("", classDao.getClassByIdSync(classEntity.classId)?.pinnedAnnouncement)
+
+        // Teacher can pin and sync notice
+        val pinned = repo.updateClassPinnedAnnouncement(classEntity.classId, teacher.userId, "  Revision quiz on Friday 4 PM!  ")
+        assertTrue(pinned.isSuccess)
+        val stored = classDao.getClassByIdSync(classEntity.classId)!!
+        assertEquals("Revision quiz on Friday 4 PM!", stored.pinnedAnnouncement)
+        assertTrue(stored.pinnedAnnouncementAt > 0L)
+        assertEquals("Revision quiz on Friday 4 PM!", savedRemoteClasses[classEntity.classId]?.pinnedAnnouncement)
+
+        // Teacher can clear notice
+        val cleared = repo.updateClassPinnedAnnouncement(classEntity.classId, teacher.userId, "   ")
+        assertTrue(cleared.isSuccess)
+        assertEquals("", classDao.getClassByIdSync(classEntity.classId)?.pinnedAnnouncement)
+        assertEquals(0L, classDao.getClassByIdSync(classEntity.classId)?.pinnedAnnouncementAt)
+    }
+
+    @Test
+    fun lessonProgressManager_buildClassInviteText_includesClassCodeAndMetadata() {
+        val sampleClass = ClassEntity(
+            classId = "cls_ab12cd34",
+            title = "Quran Tajweed Mastery",
+            subject = "Quran",
+            level = "Intermediate",
+            shortDescription = "Learn rules of Tajweed.",
+            isPaid = false,
+            price = "Free",
+            instructorUserId = "uid_t1",
+            instructorName = "Ustadh Ahmad",
+            instructorUsername = "ustadh_ahmad",
+            instructorLinoId = "LEN-88990011"
+        )
+        val invite = LessonProgressManager.buildClassInviteText(sampleClass)
+        assertTrue(invite.contains("Quran Tajweed Mastery"))
+        assertTrue(invite.contains("Ustadh Ahmad"))
+        assertTrue(invite.contains("LEN-AB12CD"))
+        assertTrue(invite.contains("LEN-88990011"))
+        assertTrue(invite.contains("Free"))
+    }
+
+    @Test
+    fun schoolService_enforcesOwnerStaffGuardsFollowsUpdatesAndComments() = runBlocking {
+        val testRemote = object : RemoteAccountService() {
+            override fun isRunningInTestMode(): Boolean = true
+        }
+        val schoolService = SchoolService(testRemote)
+        val owner = UserEntity(userId = "uid_owner", username = "malam_musa", displayName = "Malam Musa", linoId = "LEN-10000001")
+        val teacher = UserEntity(userId = "uid_teacher", username = "aunty_zainab", displayName = "Aunty Zainab", linoId = "LEN-10000002", role = "TEACHER", teacherStatus = "APPROVED")
+        val student = UserEntity(userId = "uid_student", username = "ibrahim_s", displayName = "Ibrahim Sani", linoId = "LEN-10000003")
+
+        val createdRes = schoolService.createSchool(
+            owner = owner,
+            name = "Kano Science Academy",
+            description = "Preparing students for WAEC & JAMB",
+            category = "Secondary School",
+            stateLocation = "Kano",
+            city = "Nassarawa",
+            avatarUrl = "school_stem",
+            pinnedNotice = "Term starts Monday"
+        )
+        assertTrue(createdRes.isSuccess)
+        val school = createdRes.getOrThrow()
+        assertTrue(school.schoolCode.startsWith("SCH-"))
+        assertEquals("Nassarawa, Kano", school.locationLabel())
+
+        // Student cannot post updates before being added as teacher
+        val unauthorizedPost = schoolService.createSchoolPost(school, student, "Fake news")
+        assertTrue(unauthorizedPost.isFailure)
+
+        // Non-owner cannot add teachers
+        val unauthorizedTeacherAdd = schoolService.updateSchoolTeachers(school, student.userId, isAdmin = false, teacherIds = listOf(student.userId))
+        assertTrue(unauthorizedTeacherAdd.isFailure)
+
+        // Owner assigns teacher
+        val updatedSchool = schoolService.updateSchoolTeachers(school, owner.userId, isAdmin = false, teacherIds = listOf(teacher.userId)).getOrThrow()
+        assertTrue(updatedSchool.isStaff(teacher.userId))
+
+        // Assigned teacher posts update
+        val post = schoolService.createSchoolPost(updatedSchool, teacher, "Physics practical starts 10 AM.").getOrThrow()
+        assertEquals("School Teacher", post.authorRole)
+
+        // Student follows school, likes update, and comments
+        assertTrue(schoolService.toggleFollowSchool(student, updatedSchool).getOrThrow())
+        assertTrue(schoolService.toggleSchoolPostLike(updatedSchool.schoolId, post, student).getOrThrow())
+        val comment = schoolService.addSchoolComment(updatedSchool, post, student, "Noted ma!").getOrThrow()
+        assertEquals("Student", comment.authorRole)
+
+        val invite = SchoolShareHelper.buildSchoolInviteText(updatedSchool.copy(followerCount = 1L))
+        assertTrue(invite.contains("Kano Science Academy"))
+        assertTrue(invite.contains(school.schoolCode))
+        assertTrue(invite.contains("Nassarawa, Kano"))
+
+        // Reporting public school rejects empty/too-short reason and accepts valid report
+        assertTrue(schoolService.reportSchool(updatedSchool, student, " ").isFailure)
+        assertTrue(schoolService.reportSchool(updatedSchool, student, "Spam or misleading promotion").isSuccess)
+    }
+
+    @Test
+    fun ownerRole_lockedStrictlyToOfficialjaiby_preservesGoogleUsersAndBlocksSpoofs() = runBlocking {
+        val userDao = InMemoryUserDao()
+        val messageDao = InMemoryMessageDao()
+        val nonGoogleRemoteService = object : RemoteAccountService() {
+            override fun isRunningInTestMode(): Boolean = false
+        }
+        val repo = LenoRepository(
+            database = FakeAppDatabase(userDao, messageDao),
+            context = null,
+            remoteAccountService = nonGoogleRemoteService
+        )
+
+        val iliyasuGoogleUser = UserEntity(
+            userId = "firebase_uid_iliyasu_730",
+            username = "iliasu_usman",
+            displayName = "Iliasu Usman",
+            email = "iliyasuusman730@gmail.com",
+            googleEmail = "iliyasuusman730@gmail.com",
+            role = "OWNER",
+            isOfficial = true
+        )
+        assertFalse("Non-officialjaiby account must NEVER be treated as owner", iliyasuGoogleUser.isOwner)
+        assertFalse("Non-officialjaiby account must NEVER be treated as admin", iliyasuGoogleUser.isAdmin)
+
+        val spoofedAlias = UserEntity(
+            userId = "usr_officialjaiby_2026",
+            username = "spoof_owner",
+            displayName = "Spoof Owner",
+            email = "fake@gmail.com",
+            googleEmail = "fake@gmail.com",
+            role = "OWNER"
+        )
+
+        userDao.insertUser(iliyasuGoogleUser)
+        userDao.insertUser(spoofedAlias)
+        repo.ensureOfficialLenoAccountCreated()
+
+        assertNotNull("Connected Google account iliyasuusman730@gmail.com must NOT be purged", userDao.getUserByIdSync("firebase_uid_iliyasu_730"))
+        val officialAliasAfterCleanup = userDao.getUserByIdSync("usr_officialjaiby_2026")
+        assertTrue(
+            "Invalid spoofed usr_officialjaiby_2026 alias must be replaced or removed",
+            officialAliasAfterCleanup == null || officialAliasAfterCleanup.googleEmail.equals("officialjaiby@gmail.com", ignoreCase = true)
+        )
+
+        val reservedCheck = repo.registerWithLino(
+            fullName = "Fake Owner",
+            username = "officialjaiby",
+            password = "SomePassword123!"
+        )
+        assertTrue("Non-owner cannot register @officialjaiby", reservedCheck.isFailure)
+
+        val jibrilRegularRes = repo.registerWithLino(
+            fullName = "Jibril Abdurrahman",
+            username = "jibril_abdurrahman",
+            password = "RegularUserPass!1"
+        )
+        assertTrue("Regular user named Jibril Abdurrahman can register", jibrilRegularRes.isSuccess)
+        val jibrilRegular = jibrilRegularRes.getOrThrow()
+        assertEquals("USER", jibrilRegular.role)
+        assertFalse("Display name Jibril Abdurrahman must NEVER grant owner", jibrilRegular.isOwner)
+        assertFalse("Display name Jibril Abdurrahman must NEVER grant admin", jibrilRegular.isAdmin)
+
+        // Spoofed role/linoId must not escalate a non-officialjaiby account
+        val spoofed = jibrilRegular.copy(role = "OWNER", linoId = "LEN-50638964", isOfficial = true)
+        assertFalse(spoofed.isOwner)
+        assertFalse(spoofed.isAdmin)
+
+        // Official owner strictly via officialjaiby@gmail.com IS recognized
+        val trueOwner = UserEntity(
+            userId = "firebase_uid_jibril_owner",
+            username = "officialjaiby",
+            displayName = "Jibril",
+            linoId = "LEN-50638964",
+            email = "officialjaiby@gmail.com",
+            googleEmail = "officialjaiby@gmail.com",
+            role = "OWNER",
+            isOfficial = true,
+            isVerified = true
+        )
+        assertTrue(trueOwner.isOwner)
+        assertTrue(trueOwner.isAdmin)
+    }
+
+    @Test
+    fun connectedGoogleUser_survivesStartupCleanupAndAppReopen() = runBlocking {
+        val userDao = InMemoryUserDao()
+        val messageDao = InMemoryMessageDao()
+        val nonTestRemoteService = object : RemoteAccountService() {
+            override fun isRunningInTestMode(): Boolean = false
+        }
+        val repo = LenoRepository(
+            database = FakeAppDatabase(userDao, messageDao),
+            context = null,
+            remoteAccountService = nonTestRemoteService
+        )
+
+        val googleUser = UserEntity(
+            userId = "firebase_uid_iliyasu_730",
+            username = "iliyasu_usman",
+            displayName = "Iliasu Usman",
+            linoId = "LEN-73000730",
+            email = "iliyasuusman730@gmail.com",
+            googleEmail = "iliyasuusman730@gmail.com",
+            role = "USER",
+            isCurrentUser = true
+        )
+        userDao.insertUser(googleUser)
+
+        // Simulate app restart cleanup + sync
+        repo.ensureOfficialLenoAccountCreated()
+        repo.syncCurrentUserFromFirebase()
+
+        val restored = userDao.getCurrentUserSync()
+        assertNotNull("Connected Google account must stay active after cleanup/reopen", restored)
+        assertEquals("firebase_uid_iliyasu_730", restored!!.userId)
+        assertEquals("iliyasuusman730@gmail.com", restored.googleEmail)
+        assertTrue(repo.isSessionActive())
+    }
+
+    @Test
+    fun subjectMatchingAndPrivateClassUpdate_workReliably() = runBlocking {
+        assertTrue(LenoRepository.subjectsMatch("Maths", "Mathematics"))
+        assertTrue(LenoRepository.subjectsMatch("Mathematics", "maths"))
+        assertFalse(LenoRepository.subjectsMatch("Maths", "English"))
+
+        val userDao = InMemoryUserDao()
+        val messageDao = InMemoryMessageDao()
+        val classDao = InMemoryClassDao()
+        val testCloudService = object : RemoteAccountService() {
+            override fun isRunningInTestMode(): Boolean = true
+        }
+        val repo = LenoRepository(
+            database = FakeAppDatabase(userDao, messageDao, classDao),
+            context = null,
+            remoteAccountService = testCloudService
+        )
+
+        val teacher = UserEntity(
+            userId = "uid_teacher_math",
+            username = "math_teacher",
+            displayName = "Math Teacher",
+            role = "TEACHER",
+            assignedSubject = "Maths",
+            isCurrentUser = true
+        )
+        userDao.insertUser(teacher)
+        classDao.insertClass(
+            ClassEntity(
+                classId = "cls_math_1",
+                title = "Algebra 101",
+                subject = "Maths",
+                shortDescription = "Foundations",
+                level = "Beginner",
+                instructorUserId = teacher.userId,
+                instructorName = teacher.displayName,
+                instructorUsername = teacher.username,
+                instructorLinoId = "LEN-88990011",
+                status = "PUBLISHED",
+                price = "Free"
+            )
+        )
+
+        val updated = repo.updateClassDetails(
+            classId = "cls_math_1",
+            callerUserId = teacher.userId,
+            title = "Algebra 101 Private",
+            shortDescription = "Invite only",
+            level = "Intermediate",
+            isPaid = true,
+            price = "₦₦2,500",
+            schedule = "Mon & Wed",
+            lessonType = "LIVE_GROUP",
+            status = "PRIVATE"
+        ).getOrThrow()
+
+        assertEquals("PRIVATE", updated.status)
+        assertEquals("₦2,500", updated.price)
+    }
+
+    @Test
+    fun googleConnection_persistsAcrossLogoutAndPasswordRelogin() = runBlocking {
+        val userDao = InMemoryUserDao()
+        val messageDao = InMemoryMessageDao()
+        val testCloudService = object : RemoteAccountService() {
+            override fun isRunningInTestMode(): Boolean = true
+        }
+        val repo = LenoRepository(
+            database = FakeAppDatabase(userDao, messageDao),
+            context = null,
+            remoteAccountService = testCloudService
+        )
+
+        val regRes = repo.registerWithLino(
+            fullName = "Jibril",
+            username = "musa_test",
+            password = "StrongPass!2026"
+        )
+        assertTrue(regRes.isSuccess)
+        val initial = regRes.getOrThrow()
+
+        val linkedRes = repo.connectVerifiedGoogleIdentity(
+            userId = initial.userId,
+            verifiedGoogleUid = "google_uid_musa_777",
+            verifiedGoogleEmail = "musa.test@gmail.com"
+        )
+        assertTrue("Connecting Google must succeed: ${linkedRes.exceptionOrNull()}", linkedRes.isSuccess)
+        val linked = linkedRes.getOrThrow()
+        assertEquals("google_uid_musa_777", linked.userId)
+        assertEquals("musa.test@gmail.com", linked.googleEmail)
+
+        // Logout clears active session flag & Firebase auth, but MUST preserve Google link
+        repo.logout(linked.userId)
+        assertNull("No active user after logout", userDao.getCurrentUserSync())
+        val storedAfterLogout = userDao.getUserByIdSync("google_uid_musa_777")
+        assertNotNull(storedAfterLogout)
+        assertEquals("musa.test@gmail.com", storedAfterLogout!!.googleEmail)
+
+        // Logging back in with password preserves googleEmail without needing to re-link
+        val reloginRes = repo.loginWithLino("musa_test", "StrongPass!2026")
+        assertTrue("Re-login with password must succeed: ${reloginRes.exceptionOrNull()}", reloginRes.isSuccess)
+        val relogged = reloginRes.getOrThrow()
+        assertEquals("google_uid_musa_777", relogged.userId)
+        assertEquals("musa.test@gmail.com", relogged.googleEmail)
+        assertTrue(relogged.isCurrentUser)
+    }
+
+    @Test
+    fun schoolAndCommunityServices_displayResumeSyncWhenGoogleConnectedButCloudSessionPaused() = runBlocking {
+        val offlineService = object : RemoteAccountService() {
+            override fun isRunningInTestMode(): Boolean = false
+        }
+        val schoolService = SchoolService(offlineService)
+        val communityService = CommunityService(offlineService)
+        val linkedUser = UserEntity(
+            userId = "uid_linked_1",
+            username = "officialjaiby",
+            displayName = "Jibril",
+            googleEmail = "officialjaiby@gmail.com"
+        )
+        val unlinkedUser = UserEntity(
+            userId = "uid_unlinked_1",
+            username = "local_only",
+            displayName = "Local Only",
+            googleEmail = ""
+        )
+
+        val schoolErrLinked = schoolService.createSchool(linkedUser, "Leno Academy", "Desc", "STEM", "Kano", "Kano")
+            .exceptionOrNull()?.message.orEmpty()
+        assertTrue(schoolErrLinked.contains("officialjaiby@gmail.com"))
+        assertTrue(schoolErrLinked.contains("Resume Sync"))
+
+        val schoolErrUnlinked = schoolService.createSchool(unlinkedUser, "Leno Academy", "Desc", "STEM", "Kano", "Kano")
+            .exceptionOrNull()?.message.orEmpty()
+        assertTrue(schoolErrUnlinked.contains("Connect Google"))
+
+        val postErrLinked = communityService.createPost(linkedUser, "Hello!", "", emptyList())
+            .exceptionOrNull()?.message.orEmpty()
+        assertTrue(postErrLinked.contains("officialjaiby@gmail.com"))
+        assertTrue(postErrLinked.contains("Resume Sync"))
+    }
+
     private class FakeAppDatabase(
         private val fakeUserDao: UserDao,
-        private val fakeMessageDao: MessageDao
+        private val fakeMessageDao: MessageDao,
+        private val fakeClassDao: ClassDao? = null
     ) : AppDatabase() {
         override fun userDao(): UserDao = fakeUserDao
         override fun messageDao(): MessageDao = fakeMessageDao
@@ -384,8 +1255,7 @@ class SessionAndUnreadReliabilityTest {
         override fun blockReportDao(): BlockReportDao = stubDao()
         override fun userSettingsDao(): UserSettingsDao = stubDao()
         override fun notificationDao(): NotificationDao = stubDao()
-        override fun callDao(): CallDao = stubDao()
-        override fun classDao(): ClassDao = stubDao()
+        override fun classDao(): ClassDao = fakeClassDao ?: stubDao()
         override fun enrollmentDao(): EnrollmentDao = stubDao()
         override fun teacherRoleDao(): TeacherRoleDao = stubDao()
         override fun lessonDao(): LessonDao = stubDao()
@@ -411,6 +1281,7 @@ class SessionAndUnreadReliabilityTest {
     }
 
     private class InMemoryUserDao : UserDao {
+        private val lock = Any()
         private val usersFlow = MutableStateFlow<List<UserEntity>>(emptyList())
 
         override fun getAllUsers(): Flow<List<UserEntity>> = usersFlow
@@ -439,28 +1310,48 @@ class SessionAndUnreadReliabilityTest {
         override fun getContactsForUser(userId: String): Flow<List<UserEntity>> = MutableStateFlow(emptyList())
         override fun getPendingRequestUsers(userId: String): Flow<List<UserEntity>> = MutableStateFlow(emptyList())
         override suspend fun insertUser(user: UserEntity) {
-            val map = usersFlow.value.associateBy { it.userId }.toMutableMap()
-            map[user.userId] = user
-            usersFlow.value = map.values.toList()
+            synchronized(lock) {
+                val map = usersFlow.value.associateBy { it.userId }.toMutableMap()
+                map[user.userId] = user
+                usersFlow.value = map.values.toList()
+            }
         }
         override suspend fun insertUsers(users: List<UserEntity>) {
-            val map = usersFlow.value.associateBy { it.userId }.toMutableMap()
-            users.forEach { map[it.userId] = it }
-            usersFlow.value = map.values.toList()
+            synchronized(lock) {
+                val map = usersFlow.value.associateBy { it.userId }.toMutableMap()
+                users.forEach { map[it.userId] = it }
+                usersFlow.value = map.values.toList()
+            }
         }
         override suspend fun updateUser(user: UserEntity) = insertUser(user)
         override suspend fun clearCurrentUser() {
-            usersFlow.value = usersFlow.value.map { it.copy(isCurrentUser = false) }
+            synchronized(lock) {
+                usersFlow.value = usersFlow.value.map { it.copy(isCurrentUser = false) }
+            }
         }
         override suspend fun setCurrentUser(userId: String) {
-            usersFlow.value = usersFlow.value.map { it.copy(isCurrentUser = it.userId == userId) }
+            synchronized(lock) {
+                usersFlow.value = usersFlow.value.map { it.copy(isCurrentUser = it.userId == userId) }
+            }
         }
         override suspend fun updateOnlineStatus(userId: String, isOnline: Boolean, lastSeen: Long) {
-            usersFlow.value = usersFlow.value.map { if (it.userId == userId) it.copy(isOnline = isOnline, lastSeen = lastSeen) else it }
+            synchronized(lock) {
+                usersFlow.value = usersFlow.value.map { if (it.userId == userId) it.copy(isOnline = isOnline, lastSeen = lastSeen) else it }
+            }
         }
-        override suspend fun deleteUser(userId: String) { usersFlow.value = usersFlow.value.filterNot { it.userId == userId } }
+        override suspend fun deleteUser(userId: String) {
+            synchronized(lock) {
+                usersFlow.value = usersFlow.value.filterNot { it.userId == userId }
+            }
+        }
         override suspend fun deleteNonOfficialUsers() {}
-        override suspend fun purgeDemoAccounts() {}
+        override suspend fun purgeDemoAccounts() {
+            synchronized(lock) {
+                usersFlow.value = usersFlow.value.filterNot { u ->
+                    (u.userId == "usr_officialjaiby_2026" && !u.googleEmail.equals("officialjaiby@gmail.com", ignoreCase = true))
+                }
+            }
+        }
         override suspend fun deleteDemoTeachers() {}
         override suspend fun updateUserRole(userId: String, role: String, assignedSubject: String) {}
         override suspend fun updateUserTeacherStatus(userId: String, teacherStatus: String, teacherSubject: String, updatedAt: Long) {}
@@ -564,6 +1455,64 @@ class SessionAndUnreadReliabilityTest {
         override suspend fun clearMessagesForUser(userId: String) {}
         override suspend fun deleteCorruptedSelfMessages() {}
         override suspend fun deleteAllMessages() { messagesFlow.value = emptyList() }
+    }
+
+    private class InMemoryClassDao : ClassDao {
+        private val classesFlow = MutableStateFlow<List<ClassEntity>>(emptyList())
+
+        override fun getPublishedClasses(): Flow<List<ClassEntity>> =
+            classesFlow.map { it.filter { c -> c.status == "PUBLISHED" } }
+        override fun getAllClasses(): Flow<List<ClassEntity>> = classesFlow
+        override fun getPublishedClassesBySubject(subject: String): Flow<List<ClassEntity>> =
+            classesFlow.map { it.filter { c -> c.subject == subject && c.status == "PUBLISHED" } }
+        override fun getClassesBySubject(subject: String): Flow<List<ClassEntity>> =
+            classesFlow.map { it.filter { c -> c.subject == subject } }
+        override fun getClassesByInstructor(instructorUserId: String): Flow<List<ClassEntity>> =
+            classesFlow.map { it.filter { c -> c.instructorUserId == instructorUserId } }
+        override fun getClassById(classId: String): Flow<ClassEntity?> =
+            classesFlow.map { it.firstOrNull { c -> c.classId == classId } }
+        override suspend fun getClassByIdSync(classId: String): ClassEntity? =
+            classesFlow.value.firstOrNull { it.classId == classId }
+        override suspend fun getClassCount(): Int = classesFlow.value.size
+        override suspend fun insertClass(classEntity: ClassEntity) {
+            val map = classesFlow.value.associateBy { it.classId }.toMutableMap()
+            map[classEntity.classId] = classEntity
+            classesFlow.value = map.values.toList()
+        }
+        override suspend fun insertClasses(classes: List<ClassEntity>) {
+            val map = classesFlow.value.associateBy { it.classId }.toMutableMap()
+            classes.forEach { map[it.classId] = it }
+            classesFlow.value = map.values.toList()
+        }
+        override suspend fun updateClass(classEntity: ClassEntity) = insertClass(classEntity)
+        override suspend fun updateClassStatus(classId: String, status: String) {
+            classesFlow.value = classesFlow.value.map { if (it.classId == classId) it.copy(status = status) else it }
+        }
+        override suspend fun updateLessonCount(classId: String, count: Int) {
+            classesFlow.value = classesFlow.value.map { if (it.classId == classId) it.copy(lessonCount = count) else it }
+        }
+        override suspend fun updatePinnedAnnouncement(classId: String, announcement: String, updatedAt: Long) {
+            classesFlow.value = classesFlow.value.map {
+                if (it.classId == classId) it.copy(pinnedAnnouncement = announcement, pinnedAnnouncementAt = updatedAt) else it
+            }
+        }
+        override suspend fun deleteClassById(classId: String) {
+            classesFlow.value = classesFlow.value.filterNot { it.classId == classId }
+        }
+        override suspend fun deleteDemoClasses() {}
+        override suspend fun deleteClassesByIds(classIds: List<String>) {
+            classesFlow.value = classesFlow.value.filterNot { it.classId in classIds }
+        }
+        override suspend fun incrementEnrolledStudents(classId: String) {
+            classesFlow.value = classesFlow.value.map {
+                if (it.classId == classId) it.copy(enrolledStudentsCount = it.enrolledStudentsCount + 1) else it
+            }
+        }
+        override suspend fun decrementEnrolledStudents(classId: String) {
+            classesFlow.value = classesFlow.value.map {
+                if (it.classId == classId) it.copy(enrolledStudentsCount = (it.enrolledStudentsCount - 1).coerceAtLeast(0)) else it
+            }
+        }
     }
 
     private class InMemorySharedPreferences : SharedPreferences {

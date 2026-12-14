@@ -50,6 +50,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.entity.ClassEntity
 import com.example.ui.theme.LenoPrimary
 import com.example.ui.theme.LenoPrimaryDark
+import com.example.ui.theme.LocalLenoDarkTheme
 
 /**
  * Teacher Evaluation & Certificate Award Dialog.
@@ -82,6 +83,11 @@ fun AwardStudentCertificateDialog(
     }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
+    val isDark = LocalLenoDarkTheme.current
+    val amberAccent = Color(0xFFD97706)
+    val amberBadgeBg = if (isDark) Color(0xFF451A03) else Color(0xFFFEF3C7)
+    val amberSubtitleColor = if (isDark) Color(0xFFFBBF24) else Color(0xFF92400E)
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -90,9 +96,9 @@ fun AwardStudentCertificateDialog(
             modifier = Modifier
                 .fillMaxWidth(0.94f)
                 .clip(RoundedCornerShape(20.dp))
-                .border(2.dp, Color(0xFFD97706), RoundedCornerShape(20.dp))
+                .border(2.dp, amberAccent, RoundedCornerShape(20.dp))
                 .testTag("award_student_certificate_dialog"),
-            color = Color(0xFFFFFDF7)
+            color = MaterialTheme.colorScheme.surface
         ) {
             Column(
                 modifier = Modifier
@@ -111,13 +117,13 @@ fun AwardStudentCertificateDialog(
                             modifier = Modifier
                                 .size(36.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFFFEF3C7)),
+                                .background(amberBadgeBg),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.WorkspacePremium,
                                 contentDescription = null,
-                                tint = Color(0xFFD97706),
+                                tint = amberAccent,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -127,18 +133,22 @@ fun AwardStudentCertificateDialog(
                                 text = "Award Student Certificate",
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF1E293B)
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = "Teacher Endorsement & Recognition",
                                 fontSize = 11.sp,
-                                color = Color(0xFF92400E)
+                                color = amberSubtitleColor
                             )
                         }
                     }
 
                     IconButton(onClick = onDismiss) {
-                        Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = Color(0xFF4B5563))
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
 
@@ -254,7 +264,7 @@ fun AwardStudentCertificateDialog(
                     text = "Teacher's Personal Commendation & Feedback *",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF1E293B)
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 OutlinedTextField(
@@ -285,7 +295,7 @@ fun AwardStudentCertificateDialog(
                     horizontalArrangement = Arrangement.End
                 ) {
                     TextButton(onClick = onDismiss) {
-                        Text("Cancel", color = Color(0xFF4B5563))
+                        Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(

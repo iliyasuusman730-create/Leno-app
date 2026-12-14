@@ -24,7 +24,8 @@ data class TeacherApplicationItem(
     val teachingLevel: String = "All Levels",
     val educationQualification: String = qualification,
     val teachingExperience: String = experience,
-    val teacherIntro: String = ""
+    val teacherIntro: String = "",
+    val certificateDocumentName: String = ""
 ) {
     val isPending: Boolean
         get() = status.equals("PENDING", ignoreCase = true)
@@ -37,4 +38,40 @@ data class TeacherApplicationItem(
 
     val effectiveSubject: String
         get() = approvedSubject.ifBlank { subject.split(",").firstOrNull()?.trim() ?: "Mathematics" }
+
+    val credentialLabel: String
+        get() = certificateDocumentName
+            .replace(PHOTO_TAG_REGEX, "")
+            .replace(FILE_TAG_REGEX, "")
+            .replace(Regex("\\s{2,}"), " ")
+            .trim()
+
+    val credentialPhotoUrl: String?
+        get() = PHOTO_TAG_REGEX.find(certificateDocumentName)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+
+    val credentialFileName: String?
+        get() = FILE_TAG_REGEX.find(certificateDocumentName)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+
+    val credentialFileUrl: String?
+        get() = FILE_TAG_REGEX.find(certificateDocumentName)
+            ?.groupValues
+            ?.getOrNull(2)
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+
+    val hasCredentialAttachments: Boolean
+        get() = credentialLabel.isNotBlank() || credentialPhotoUrl != null || credentialFileUrl != null
+
+    companion object {
+        private val PHOTO_TAG_REGEX = Regex("""\[Photo:\s*([^\]]+)\]""", RegexOption.IGNORE_CASE)
+        private val FILE_TAG_REGEX = Regex("""\[File:\s*([^\]|]+?)\s*\|\s*([^\]]+)\]""", RegexOption.IGNORE_CASE)
+    }
 }

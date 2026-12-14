@@ -2,7 +2,12 @@ package com.example.util
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 object NetworkUtils {
 
@@ -37,4 +42,61 @@ object NetworkUtils {
             false
         }
     }
+
+    /**
+     * Observes real-time connectivity changes on Android devices for offline/reconnecting indicators.
+     */
+    fun observeNetworkAvailability(context: Context): Flow<Boolean> = callbackFlow {
+        if (isTestEnvironment()) {
+            trySend(true)
+            awaitClose {}
+            return@callbackFlow
+        }
+        val appContext = context.applicationContext
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        if (cm == null) {
+            trySend(true)
+            awaitClose {}
+            return@callbackFlow
+        }
+
+        trySend(isNetworkAvailable(appContext))
+
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                trySend(true)
+            }
+
+            override fun onLost(network: Network) {
+                trySend(isNetworkAvailable(appContext))
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                val hasInternet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && (
+                    networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                    networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                    networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+                    networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                )
+                trySend(hasInternet)
+            }
+        }
+
+        val registered = try {
+            cm.registerDefaultNetworkCallback(callback)
+            true
+        } catch (_: Exception) {
+            false
+        }
+
+        awaitClose {
+            if (registered) {
+                try {
+                    cm.unregisterNetworkCallback(callback)
+                } catch (_: Exception) {}
+            }
+        }
+    }.distinctUntilChanged()
 }
+

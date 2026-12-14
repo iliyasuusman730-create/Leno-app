@@ -128,4 +128,41 @@ class LessonComposerSerializerTest {
         assertEquals("Notes:\n## Section Title", insertedHeading.text)
         assertEquals(TextRange(10, 23), insertedHeading.selection)
     }
+
+    @Test
+    fun serializeQuizWithCommas_roundTripsOptionsIntact() {
+        val attachments = listOf(
+            ComposerMediaAttachment.QuizAttachment(
+                question = "Which states border Niger?",
+                options = listOf("Katsina, Zamfara", "Sokoto, Kebbi", "Lagos only"),
+                correctIndex = 0
+            )
+        )
+
+        val serialized = serializeComposerState("Geography check", attachments)
+        val parsedComposer = parseRawLessonToComposerState(serialized)
+        val parsedQuiz = parsedComposer.attachments.single() as ComposerMediaAttachment.QuizAttachment
+        assertEquals(listOf("Katsina, Zamfara", "Sokoto, Kebbi", "Lagos only"), parsedQuiz.options)
+
+        val richBlocks = parseLessonContentToBlocks(serialized)
+        val quizBlock = richBlocks.filterIsInstance<LessonBlock.QuizBlock>().single()
+        assertEquals(listOf("Katsina, Zamfara", "Sokoto, Kebbi", "Lagos only"), quizBlock.options)
+    }
+
+    @Test
+    fun parseLessonContentToBlocks_parsesCircuitAndOpticsDiagrams() {
+        val content = """
+            ## Lab Diagrams
+            [circuit: Series R-L-C loop]
+            [optics: Convex lens focal plane]
+        """.trimIndent()
+
+        val blocks = parseLessonContentToBlocks(content)
+        val diagrams = blocks.filterIsInstance<LessonBlock.DiagramTagBlock>()
+        assertEquals(2, diagrams.size)
+        assertEquals("CIRCUIT", diagrams[0].kind)
+        assertEquals("Series R-L-C loop", diagrams[0].label)
+        assertEquals("OPTICS", diagrams[1].kind)
+        assertEquals("Convex lens focal plane", diagrams[1].label)
+    }
 }

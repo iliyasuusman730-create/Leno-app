@@ -1,15 +1,19 @@
 package com.example.ui.components
 
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import coil.compose.AsyncImage
 import java.io.File
 import java.io.FileOutputStream
@@ -467,6 +471,8 @@ fun TeacherApplicationDialog(
     var teacherIntro by remember { mutableStateOf("") }
     var certificateDocumentName by remember { mutableStateOf("") }
     var certificatePhotoPath by remember { mutableStateOf("") }
+    var certificateFileName by remember { mutableStateOf("") }
+    var certificateFilePath by remember { mutableStateOf("") }
     var sampleTeachingInfo by remember { mutableStateOf("") }
     var agreedToGuidelines by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -476,6 +482,7 @@ fun TeacherApplicationDialog(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
+            errorMessage = null
             try {
                 val file = File(context.filesDir, "teacher_credential_${System.currentTimeMillis()}.jpg")
                 context.contentResolver.openInputStream(uri)?.use { input ->
@@ -485,12 +492,58 @@ fun TeacherApplicationDialog(
                 }
                 certificatePhotoPath = file.absolutePath
                 if (certificateDocumentName.isBlank()) {
-                    certificateDocumentName = "Credential Document (${file.name})"
+                    certificateDocumentName = "Credential Photo (${file.name})"
                 }
             } catch (e: Exception) {
                 certificatePhotoPath = uri.toString()
                 if (certificateDocumentName.isBlank()) {
-                    certificateDocumentName = "Credential Document Attached"
+                    certificateDocumentName = "Credential Photo Attached"
+                }
+            }
+        }
+    }
+
+    val documentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            errorMessage = null
+            var displayName = uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { null } ?: "credential_file.pdf"
+            try {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) {
+                            val resolved = cursor.getString(idx)
+                            if (!resolved.isNullOrBlank()) displayName = resolved
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+            val cleanFileName = displayName.replace("|", "-").replace("[", "(").replace("]", ")")
+            val safeDiskName = cleanFileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            try {
+                val destFile = File(context.filesDir, "teacher_doc_${System.currentTimeMillis()}_$safeDiskName")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(destFile).use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                if (destFile.exists() && destFile.length() > 0L) {
+                    certificateFileName = cleanFileName
+                    certificateFilePath = destFile.absolutePath
+                } else {
+                    certificateFileName = cleanFileName
+                    certificateFilePath = uri.toString()
+                }
+                if (certificateDocumentName.isBlank()) {
+                    certificateDocumentName = cleanFileName
+                }
+            } catch (_: Exception) {
+                certificateFileName = cleanFileName
+                certificateFilePath = uri.toString()
+                if (certificateDocumentName.isBlank()) {
+                    certificateDocumentName = cleanFileName
                 }
             }
         }
@@ -798,18 +851,24 @@ fun TeacherApplicationDialog(
                                     onClick = { certificatePhotoPath = "" },
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .padding(4.dp)
-                                        .background(Color.Black.copy(alpha = 0.6f), CircleShape)
-                                        .size(28.dp)
+                                        .size(48.dp)
                                 ) {
-                                    Icon(
-                                        Icons.Default.Delete,
-                                        contentDescription = "Remove Document Photo",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .background(Color.Black.copy(alpha = 0.6f), CircleShape)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "Remove Document Photo",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
                             }
+                            Spacer(modifier = Modifier.height(6.dp))
                         } else {
                             OutlinedButton(
                                 onClick = {
@@ -817,12 +876,83 @@ fun TeacherApplicationDialog(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
                                 },
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("teacher_app_upload_photo_btn"),
                                 shape = RoundedCornerShape(8.dp)
                             ) {
                                 Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, tint = LenoPrimary, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Upload Certificate Photo from Gallery", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                        }
+
+                        if (certificateFilePath.isNotBlank() && certificateFileName.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Description,
+                                        contentDescription = null,
+                                        tint = LenoPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = certificateFileName,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            certificateFileName = ""
+                                            certificateFilePath = ""
+                                        },
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "Remove Attached File",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = {
+                                    documentPickerLauncher.launch(
+                                        arrayOf(
+                                            "application/pdf",
+                                            "application/msword",
+                                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                            "text/plain",
+                                            "image/*"
+                                        )
+                                    )
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("teacher_app_upload_file_btn"),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Icon(Icons.Default.AttachFile, contentDescription = null, tint = LenoPrimary, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Attach Document / PDF File", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -905,9 +1035,24 @@ fun TeacherApplicationDialog(
                         selectedSubject
                     }
 
-                    val finalDoc = if (certificatePhotoPath.isNotBlank()) {
-                        "${certificateDocumentName.ifBlank { "Credential Document" }} [Photo: $certificatePhotoPath]"
-                    } else certificateDocumentName
+                    val finalDoc = buildString {
+                        val baseLabel = certificateDocumentName.trim().ifBlank {
+                            when {
+                                certificateFileName.isNotBlank() -> certificateFileName
+                                certificatePhotoPath.isNotBlank() -> "Credential Document"
+                                else -> ""
+                            }
+                        }
+                        if (baseLabel.isNotBlank()) append(baseLabel)
+                        if (certificatePhotoPath.isNotBlank()) {
+                            if (isNotEmpty()) append(" ")
+                            append("[Photo: $certificatePhotoPath]")
+                        }
+                        if (certificateFilePath.isNotBlank() && certificateFileName.isNotBlank()) {
+                            if (isNotEmpty()) append(" ")
+                            append("[File: $certificateFileName | $certificateFilePath]")
+                        }
+                    }.trim()
 
                     isSubmitting = true
                     errorMessage = null

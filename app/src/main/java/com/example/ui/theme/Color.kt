@@ -99,8 +99,8 @@ val LenoChatInputBg = Color(0xFFFFFFFF)
 val LenoChatInputText = Color(0xFF111111)
 val LenoChatPlaceholder = Color(0xFF8A9691)
 val LenoChatInputBorder = Color(0xFFE1E7E4)
-val LenoChatSendBtn = Color(0xFF16A36A)
-val LenoChatSendButton = Color(0xFF16A36A)
+val LenoChatSendBtn = LenoActionGreen
+val LenoChatSendButton = LenoActionGreen
 val LenoChatSendButtonIcon = Color(0xFFFFFFFF)
 val LenoChatAttachmentBtn = Color(0xFF5F6B66)
 val LenoChatSystemMsgBg = Color(0xFFF1F5F3)
@@ -108,7 +108,7 @@ val LenoChatSystemMsgText = Color(0xFF5F6B66)
 val LenoMessageStatusSeen = Color(0xFF34B7F1) // Read double-tick indicator
 val LenoMessageStatusSent = Color(0xFF8696A0) // Sent/delivered tick indicator
 val LenoStatusErrorText = Color(0xFFD93025)
-val LenoBadgeNotificationBg = Color(0xFF25D366) // Unread count badge fill
+val LenoBadgeNotificationBg = LenoActionGreen // Unread count badge fill
 val LenoBadgeNotificationText = Color(0xFFFFFFFF)
 val LenoAvatarIconText = Color(0xFF111111)
 
@@ -120,13 +120,15 @@ val LenoProfileName = Color(0xFF111111)
 val LenoProfileUsername = Color(0xFF5F6B66)
 val LenoProfileLenoId = Color(0xFF111111)
 val LenoProfileBio = Color(0xFF5F6B66)
-val LenoOnlineIndicator = Color(0xFF16A36A)
+val LenoOnlineIndicator = LenoActionGreen
 val LenoOfflineIndicator = Color(0xFFB7BFBB)
-val LenoProfileActionButton = Color(0xFF16A36A)
+val LenoProfileActionButton = LenoPrimary
 val LenoProfileActionText = Color(0xFFFFFFFF)
-val LenoIdBadgeBg = Color(0xFFF1FBF6)
-val LenoIdBadgeText = Color(0xFF111111)
-val LenoOfficialBadge = Color(0xFF16A36A)
+val LenoIdBadgeBg = Color(0xFFEBF7F2)
+val LenoIdBadgeText = Color(0xFF066347)
+val LenoOfficialBadge = LenoPrimary
+val LenoOfficialGoldBadge = Color(0xFFE5A000)
+val LenoTeacherGreenBadge = LenoPrimary
 val LenoProfileActionBtn = Color(0xFFF1F5F3)
 
 // 8. NAVIGATION COLORS
@@ -177,10 +179,10 @@ val LenoInputErrorBorder = Color(0xFFD93025)
 val LenoInputDisabledBackground = Color(0xFFF1F3F2)
 
 // 12. STATUS & FEEDBACK COLORS
-val LenoStatusSuccess = Color(0xFF16A36A)
-val LenoStatusSuccessBg = Color(0xFFDDF7EA)
-val LenoSuccess = Color(0xFF16A36A)
-val LenoSuccessBg = Color(0xFFDDF7EA)
+val LenoStatusSuccess = LenoPrimary
+val LenoStatusSuccessBg = Color(0xFFD3EFE5)
+val LenoSuccess = LenoPrimary
+val LenoSuccessBg = Color(0xFFD3EFE5)
 val LenoStatusWarning = Color(0xFFE9A23B)
 val LenoStatusWarningBg = Color(0xFFFFF4DF)
 val LenoWarning = Color(0xFFE9A23B)
@@ -195,13 +197,13 @@ val LenoInfo = Color(0xFF3578E5)
 val LenoInfoBg = Color(0xFFE8F0FE)
 
 // 13. NOTIFICATION COLORS
-val LenoNotifUnread = Color(0xFF16A36A)
-val LenoNotificationBadge = Color(0xFF16A36A)
+val LenoNotifUnread = LenoActionGreen
+val LenoNotificationBadge = LenoActionGreen
 val LenoNotificationBadgeText = Color(0xFFFFFFFF)
-val LenoUnreadChatBackground = Color(0xFFF1FBF6)
-val LenoUnreadChatBg = Color(0xFFF1FBF6)
-val LenoNotifUnreadDot = Color(0xFF16A36A)
-val LenoNotifUnreadBg = Color(0xFFF1FBF6)
+val LenoUnreadChatBackground = Color(0xFFEBF7F2)
+val LenoUnreadChatBg = Color(0xFFEBF7F2)
+val LenoNotifUnreadDot = LenoActionGreen
+val LenoNotifUnreadBg = Color(0xFFEBF7F2)
 val LenoNotifReadBg = Color(0xFFFFFFFF)
 val LenoNotifTime = Color(0xFF8A9691)
 
@@ -212,11 +214,11 @@ val LenoPostPrimaryText = Color(0xFF111111)
 val LenoPostAuthorName = Color(0xFF111111)
 val LenoPostSecondaryText = Color(0xFF5F6B66)
 val LenoPostTimestamp = Color(0xFF8A9691)
-val LenoPostLikeActive = Color(0xFF16A36A)
+val LenoPostLikeActive = LenoPrimary
 val LenoPostLikeInactive = Color(0xFF8A9691)
 val LenoPostCommentIcon = Color(0xFF8A9691)
 val LenoPostShareIcon = Color(0xFF8A9691)
-val LenoPostActiveSocialAction = Color(0xFF16A36A)
+val LenoPostActiveSocialAction = LenoPrimary
 val LenoPostActionIcon = Color(0xFF5F6B66)
 
 // 15. SETTINGS COLORS
@@ -225,14 +227,14 @@ val LenoSettingsCard = Color(0xFFFFFFFF)
 val LenoSettingsTitle = Color(0xFF111111)
 val LenoSettingsDescription = Color(0xFF5F6B66)
 val LenoSettingsIcon = Color(0xFF5F6B66)
-val LenoSettingsActiveIcon = Color(0xFF16A36A)
+val LenoSettingsActiveIcon = LenoPrimary
 val LenoSettingsDivider = Color(0xFFE1E7E4)
 val LenoSettingsSectionHeader = Color(0xFF5F6B66)
 val LenoSettingsItemBg = Color(0xFFFFFFFF)
 val LenoSettingsItemText = Color(0xFF111111)
 val LenoSettingsItemIcon = Color(0xFF5F6B66)
 val LenoSettingsItemArrow = Color(0xFF8A9691)
-val LenoSettingsSwitchActive = Color(0xFF16A36A)
+val LenoSettingsSwitchActive = LenoPrimary
 val LenoSettingsSwitchInactive = Color(0xFFB7BFBB)
 
 // 16. DANGER / DESTRUCTIVE COLORS
@@ -246,8 +248,8 @@ val LenoDangerBorder = Color(0xFFD93025)
 
 // 17. LOADING & SKELETON COLORS
 val LenoLoadingBackground = Color(0xFFF8FAF9)
-val LenoLoadingIndicator = Color(0xFF16A36A)
-val LenoLoadingSpinner = Color(0xFF16A36A)
+val LenoLoadingIndicator = LenoPrimary
+val LenoLoadingSpinner = LenoPrimary
 val LenoSkeletonBase = Color(0xFFE8EEEB)
 val LenoSkeletonHighlight = Color(0xFFF3F6F4)
 val LenoSkeletonBg = Color(0xFFE8EEEB)
@@ -259,8 +261,8 @@ val LenoEmptyStateIcon = Color(0xFF8A9691)
 val LenoEmptyStateTitle = Color(0xFF111111)
 val LenoEmptyStateDescription = Color(0xFF5F6B66)
 val LenoEmptyStateDesc = Color(0xFF5F6B66)
-val LenoEmptyStateAction = Color(0xFF16A36A)
-val LenoEmptyStateActionBtn = Color(0xFF16A36A)
+val LenoEmptyStateAction = LenoPrimary
+val LenoEmptyStateActionBtn = LenoPrimary
 
 // 19. OVERLAY COLORS
 val LenoModalOverlay = Color(0x73111111) // rgba(17,17,17,0.45)
@@ -270,17 +272,17 @@ val LenoActionSheetBackdrop = LenoModalOverlay
 val LenoImagePreviewBg = Color(0xF2111111) // 95% opacity
 
 // 20. AVATAR COLORS
-val LenoDefaultAvatarBackground = Color(0xFFDDF7EA)
+val LenoDefaultAvatarBackground = Color(0xFFD3EFE5)
 val LenoDefaultAvatarIcon = Color(0xFF111111)
-val LenoAvatarDefaultBg = Color(0xFFDDF7EA)
+val LenoAvatarDefaultBg = Color(0xFFD3EFE5)
 val LenoAvatarDefaultText = Color(0xFF111111)
 val LenoAvatarBorder = Color(0xFFFFFFFF)
 
 // 21. LENO LOGO
-val LenoPrimaryLogoGreen = Color(0xFF16A36A)
-val LenoDarkLogoGreen = Color(0xFF0D7A4F)
+val LenoPrimaryLogoGreen = LenoPrimary
+val LenoDarkLogoGreen = LenoPrimaryDark
 val LenoWhiteLogoVersion = Color(0xFFFFFFFF)
-val LenoLogoPrimary = Color(0xFF16A36A)
+val LenoLogoPrimary = LenoPrimary
 val LenoLogoBackground = Color(0xFFFFFFFF)
 
 // ==========================================

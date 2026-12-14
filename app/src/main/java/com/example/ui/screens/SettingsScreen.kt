@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.widget.Toast
 import com.example.data.LenoRepository
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -81,7 +82,9 @@ import com.example.ui.components.ChangePasswordDialog
 import com.example.ui.components.ContactSupportDialog
 import com.example.ui.components.DisableSecurityPinDialog
 import com.example.ui.components.LenoAvatar
+import com.example.ui.components.LenoBackHeader
 import com.example.ui.components.SetupSecurityPinDialog
+import com.example.ui.theme.LenoPrimary
 import com.example.util.MaxContentWidth
 import com.example.util.ThemeMode
 import com.example.viewmodel.LenoViewModel
@@ -108,6 +111,7 @@ fun SettingsScreen(
     val blockedList by viewModel.blockedUsers.collectAsState()
     val allUsers by viewModel.allUsers.collectAsState()
     val isPinEnabled by viewModel.isSecurityPinEnabled.collectAsState()
+    val isCloudAuthenticated by viewModel.isCloudAuthenticated.collectAsState()
 
     LaunchedEffect(currentUser?.userId) {
         if (currentUser != null) {
@@ -145,40 +149,14 @@ fun SettingsScreen(
                 .verticalScroll(scrollState)
                 .padding(16.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                if (onBack != null) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("settings_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = MaterialTheme.colorScheme.onBackground
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(4.dp))
-                }
-                Column {
-                    Text(
-                        text = "Settings",
-                        style = MaterialTheme.typography.displayLarge.copy(fontSize = 26.sp, fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "Preferences, security & account controls",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+            LenoBackHeader(
+                title = "Settings",
+                subtitle = "Preferences, security & account controls",
+                onBack = onBack,
+                backTestTag = "settings_back_button"
+            )
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         // Preference Settings Section
         Text(
@@ -191,8 +169,9 @@ fun SettingsScreen(
 
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 SettingSwitchRow(
@@ -216,7 +195,7 @@ fun SettingsScreen(
                 SettingSwitchRow(
                     icon = Icons.Default.Notifications,
                     title = "Notifications",
-                    subtitle = "Receive alerts for new messages & friend requests",
+                    subtitle = "Receive alerts for messages, Community & class updates",
                     checked = notificationsEnabled,
                     onCheckedChange = {
                         notificationsEnabled = it
@@ -321,23 +300,6 @@ fun SettingsScreen(
                         }
                     }
                 }
-
-                HorizontalDivider(
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(vertical = 14.dp)
-                )
-
-                SettingSwitchRow(
-                    icon = Icons.Default.DarkMode,
-                    title = "Dark Theme",
-                    subtitle = if (themeMode == ThemeMode.SYSTEM) "Device system setting active" else "Reduce eye strain in low-light environments",
-                    checked = isDarkActive,
-                    onCheckedChange = { checked ->
-                        viewModel.setThemeMode(if (checked) ThemeMode.DARK else ThemeMode.LIGHT)
-                    },
-                    tag = "setting_dark_theme_switch"
-                )
             }
         }
 
@@ -354,14 +316,15 @@ fun SettingsScreen(
 
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 SettingActionRow(
                     icon = Icons.Default.Lock,
                     title = "Protect Your Account",
-                    subtitle = "Manage backup recovery code, Google & email recovery, and activity log.",
+                    subtitle = "Leno ID (${currentUser?.linoId?.ifBlank { "Active" } ?: "Active"}): manage recovery code, Google & email recovery, and activity log.",
                     badge = if (currentUser?.isAccountProtected == true) "Protected ✓" else "Recommended",
                     badgeColor = if (currentUser?.isAccountProtected == true) com.example.ui.theme.LenoSuccess else accentColor,
                     onClick = { onNavigateToProtectAccount() },
@@ -411,23 +374,9 @@ fun SettingsScreen(
                 )
 
                 SettingActionRow(
-                    icon = Icons.Default.Lock,
-                    title = "Leno ID Account Security",
-                    subtitle = "Account secured via Leno unique ID (${currentUser?.linoId?.ifBlank { "Active" } ?: "Active"})",
-                    onClick = { onNavigateToProtectAccount() },
-                    tag = "setting_id_sec_row"
-                )
-
-                HorizontalDivider(
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(vertical = 12.dp)
-                )
-
-                SettingActionRow(
                     icon = Icons.Default.Block,
                     title = "Blocked Users (${blockedList.size})",
-                    subtitle = "Manage contacts you have blocked",
+                    subtitle = "Manage users you have blocked",
                     onClick = { showBlockedUsersModal = true },
                     tag = "setting_blocked_users_row"
                 )
@@ -447,8 +396,9 @@ fun SettingsScreen(
 
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f))
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)),
+                border = BorderStroke(1.dp, LenoPrimary.copy(alpha = 0.35f))
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     SettingActionRow(
@@ -477,8 +427,9 @@ fun SettingsScreen(
 
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 SettingActionRow(
@@ -536,75 +487,42 @@ fun SettingsScreen(
 
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
+                val activeUsername = currentUser?.username?.takeIf { it.isNotBlank() }
+                val activeLenoId = currentUser?.linoId?.takeIf { it.isNotBlank() }
+                val activeGoogle = currentUser?.googleEmail?.takeIf { it.isNotBlank() }
                 SettingActionRow(
                     icon = Icons.Default.SwitchAccount,
-                    title = "Switch Account / Sign In as Other",
-                    subtitle = "Currently logged in as @${currentUser?.username ?: ""}",
-                    onClick = { viewModel.logout { onLogoutSuccess() } },
-                    tag = "setting_switch_account_row"
-                )
-
-                val altAccounts by viewModel.alternativeAccounts.collectAsState()
-                if (altAccounts.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "Available Accounts on this device:",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    for (alt in altAccounts) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "${alt.displayName} (@${alt.username})",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp
-                                    )
-                                    Text(
-                                        text = when {
-                                            alt.isApprovedTeacher -> "🎓 Approved Teacher (${alt.assignedSubject})"
-                                            else -> "👤 Leno ID: ${alt.linoId}"
-                                        },
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Button(
-                                    onClick = {
-                                        viewModel.switchToAccount(alt.userId) { res ->
-                                            res.onFailure { err ->
-                                                Toast.makeText(context, err.message ?: "Unable to switch account", Toast.LENGTH_LONG).show()
-                                            }
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(50),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(36.dp)
-                                ) {
-                                    Text("Switch", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
+                    title = "Single Leno Account",
+                    subtitle = buildString {
+                        if (activeUsername != null) append("@$activeUsername")
+                        if (activeLenoId != null) {
+                            if (isNotEmpty()) append(" • ")
+                            append(activeLenoId)
+                        }
+                        if (activeGoogle != null) {
+                            if (isNotEmpty()) append("\n")
+                            if (isCloudAuthenticated) {
+                                append("Connected & synced with $activeGoogle")
+                            } else {
+                                append("Google connected ($activeGoogle) • Tap to resume sync")
                             }
                         }
-                    }
-                }
+                        if (isEmpty()) append("One account for chats, classes, and community")
+                    },
+                    badge = when {
+                        activeGoogle != null && isCloudAuthenticated -> "Cloud Synced"
+                        activeGoogle != null -> "Connected"
+                        else -> "Active"
+                    },
+                    badgeColor = if (activeGoogle != null) com.example.ui.theme.LenoSuccess else accentColor,
+                    onClick = { onNavigateToProtectAccount() },
+                    tag = "setting_switch_account_row"
+                )
 
                 HorizontalDivider(
                     thickness = 0.5.dp,
@@ -687,8 +605,9 @@ fun SettingsScreen(
         // About Leno Info Footer
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         ) {
             Row(
                 modifier = Modifier.padding(16.dp),

@@ -130,6 +130,234 @@
         "lastUpdatedAt": { "type": "number" }
       },
       "required": ["userId", "status"]
+    },
+    "CommunityPost": {
+      "title": "CommunityPost",
+      "description": "Public Community feed post authored by a registered Leno member",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorUsername": { "type": "string" },
+        "authorAvatarUrl": { "type": "string" },
+        "authorRole": { "type": "string" },
+        "authorIsVerified": { "type": "boolean" },
+        "authorIsOfficial": { "type": "boolean" },
+        "text": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "hashtags": { "type": "array" },
+        "mentionUids": { "type": "array" },
+        "mentionUsernames": { "type": "array" },
+        "postType": { "type": "string", "enum": ["POST", "HELP"] },
+        "helpTopic": { "type": "string" },
+        "helpStatus": { "type": "string", "enum": ["OPEN", "SOLVED"] },
+        "acceptedCommentId": { "type": "string" },
+        "acceptedSolverId": { "type": "string" },
+        "acceptedSolverName": { "type": "string" },
+        "acceptedSolverUsername": { "type": "string" },
+        "solvedAt": { "type": "number" },
+        "likeCount": { "type": "number" },
+        "commentCount": { "type": "number" },
+        "repostCount": { "type": "number" },
+        "viewCount": { "type": "number" },
+        "reportCount": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["authorId", "authorName", "authorUsername", "text", "createdAt"]
+    },
+    "CommunityLike": {
+      "title": "CommunityLike",
+      "description": "Per-user like record on a Community post",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "CommunityView": {
+      "title": "CommunityView",
+      "description": "Per-user unique view record on a Community post",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "CommunityRepost": {
+      "title": "CommunityRepost",
+      "description": "Per-user repost record for an existing Community post",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "reposterId": { "type": "string" },
+        "reposterName": { "type": "string" },
+        "reposterUsername": { "type": "string" },
+        "originalAuthorId": { "type": "string" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["postId", "reposterId", "reposterName", "reposterUsername", "originalAuthorId", "createdAt"]
+    },
+    "CommunityComment": {
+      "title": "CommunityComment",
+      "description": "Comment or threaded reply on a Community post",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorUsername": { "type": "string" },
+        "authorAvatarUrl": { "type": "string" },
+        "authorRole": { "type": "string" },
+        "authorIsVerified": { "type": "boolean" },
+        "authorIsOfficial": { "type": "boolean" },
+        "text": { "type": "string" },
+        "hashtags": { "type": "array" },
+        "mentionUids": { "type": "array" },
+        "mentionUsernames": { "type": "array" },
+        "replyToCommentId": { "type": "string" },
+        "replyToAuthorId": { "type": "string" },
+        "replyToAuthorName": { "type": "string" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["postId", "authorId", "authorName", "text", "createdAt"]
+    },
+    "CommunityHashtag": {
+      "title": "CommunityHashtag",
+      "description": "Canonical lowercase-keyed Community hashtag metadata for discoverability",
+      "type": "object",
+      "properties": {
+        "tagLower": { "type": "string" },
+        "displayTag": { "type": "string" },
+        "postCount": { "type": "number" },
+        "lastUsedAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["tagLower", "displayTag", "postCount"]
+    },
+    "CommunityReport": {
+      "title": "CommunityReport",
+      "description": "User moderation report for a Community post",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "postAuthorId": { "type": "string" },
+        "postTextPreview": { "type": "string" },
+        "reporterId": { "type": "string" },
+        "reporterName": { "type": "string" },
+        "reason": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "DISMISSED", "REMOVED"] },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["postId", "reporterId", "reason", "status", "createdAt"]
+    },
+    "UserFollow": {
+      "title": "UserFollow",
+      "description": "Directed follow edge between two registered Leno users",
+      "type": "object",
+      "properties": {
+        "followerId": { "type": "string" },
+        "followedId": { "type": "string" },
+        "followerName": { "type": "string" },
+        "followerUsername": { "type": "string" },
+        "followerAvatarUrl": { "type": "string" },
+        "followerRole": { "type": "string" },
+        "followerIsVerified": { "type": "boolean" },
+        "followedName": { "type": "string" },
+        "followedUsername": { "type": "string" },
+        "followedAvatarUrl": { "type": "string" },
+        "followedRole": { "type": "string" },
+        "followedIsVerified": { "type": "boolean" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["followerId", "followedId", "followerName", "followerUsername", "followedName", "followedUsername", "createdAt"]
+    },
+    "School": {
+      "title": "School",
+      "description": "User-created School hub linking teachers, classes, updates, and followers",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolCode": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string" },
+        "stateLocation": { "type": "string" },
+        "city": { "type": "string" },
+        "avatarUrl": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "ownerUsername": { "type": "string" },
+        "teacherIds": { "type": "array" },
+        "pinnedNotice": { "type": "string" },
+        "followerCount": { "type": "number" },
+        "postCount": { "type": "number" },
+        "isVerified": { "type": "boolean" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["schoolId", "schoolCode", "name", "ownerId", "ownerName", "ownerUsername", "createdAt"]
+    },
+    "SchoolPost": {
+      "title": "SchoolPost",
+      "description": "Update or announcement posted inside a School by its owner or teachers",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolName": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorUsername": { "type": "string" },
+        "authorAvatarUrl": { "type": "string" },
+        "authorRole": { "type": "string" },
+        "authorIsVerified": { "type": "boolean" },
+        "text": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "likeCount": { "type": "number" },
+        "commentCount": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["schoolId", "authorId", "authorName", "authorUsername", "text", "createdAt"]
+    },
+    "SchoolComment": {
+      "title": "SchoolComment",
+      "description": "Comment on a School update",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "postId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorUsername": { "type": "string" },
+        "authorAvatarUrl": { "type": "string" },
+        "authorRole": { "type": "string" },
+        "authorIsVerified": { "type": "boolean" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["schoolId", "postId", "authorId", "authorName", "authorUsername", "text", "createdAt"]
+    },
+    "SchoolFollow": {
+      "title": "SchoolFollow",
+      "description": "User follow subscription to a School",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "schoolId": { "type": "string" },
+        "schoolName": { "type": "string" },
+        "schoolCode": { "type": "string" },
+        "stateLocation": { "type": "string" },
+        "userName": { "type": "string" },
+        "userUsername": { "type": "string" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["userId", "schoolId", "schoolName", "userName", "userUsername", "createdAt"]
     }
   },
   "firestore": {
@@ -137,7 +365,6 @@
     "/usernames/{username}": { "schema": "User", "description": "Unique lowercase username claims" },
     "/leno_ids/{lenoId}": { "schema": "User", "description": "Unique Leno ID claims" },
     "/teacherApplications/{applicationId}": { "schema": "TeacherApplication", "description": "Teacher applications" },
-    "/teacher_applications/{applicationId}": { "schema": "TeacherApplication", "description": "Legacy teacher applications mirror" },
     "/teacher_roles/{userId}": { "schema": "TeacherApplication", "description": "Teacher role records" },
     "/classes/{classId}": { "schema": "OnlineClass", "description": "Published online classes" },
     "/classes/{classId}/lessons/{lessonId}": { "schema": "ClassLesson", "description": "Class lessons" },
@@ -145,9 +372,19 @@
     "/enrollments/{enrollmentId}": { "schema": "Enrollment", "description": "Top-level enrollments" },
     "/chats/{chatId}": { "schema": "ChatChannel", "description": "Direct message channels" },
     "/chats/{chatId}/messages/{messageId}": { "schema": "ChatMessage", "description": "Messages inside chat channel" },
-    "/conversations/{conversationId}": { "schema": "ChatChannel", "description": "Conversation channels mirror" },
-    "/conversations/{conversationId}/messages/{messageId}": { "schema": "ChatMessage", "description": "Messages mirror" },
-    "/messages/{messageId}": { "schema": "ChatMessage", "description": "Direct messages index" },
-    "/support_chats/{chatId}": { "schema": "SupportChat", "description": "Support conversations" }
+    "/support_chats/{chatId}": { "schema": "SupportChat", "description": "Support conversations" },
+    "/community_posts/{postId}": { "schema": "CommunityPost", "description": "Public Community feed posts" },
+    "/community_posts/{postId}/likes/{userId}": { "schema": "CommunityLike", "description": "Per-user likes on Community posts" },
+    "/community_posts/{postId}/views/{userId}": { "schema": "CommunityView", "description": "Per-user unique views on Community posts" },
+    "/community_posts/{postId}/comments/{commentId}": { "schema": "CommunityComment", "description": "Comments and replies on Community posts" },
+    "/community_reposts/{repostId}": { "schema": "CommunityRepost", "description": "Public Community post repost edges" },
+    "/community_hashtags/{tagLower}": { "schema": "CommunityHashtag", "description": "Normalized hashtag registry" },
+    "/community_reports/{reportId}": { "schema": "CommunityReport", "description": "Community moderation reports" },
+    "/user_follows/{followId}": { "schema": "UserFollow", "description": "Public directed user follow edges" },
+    "/schools/{schoolId}": { "schema": "School", "description": "User-created School directories and metadata" },
+    "/schools/{schoolId}/posts/{postId}": { "schema": "SchoolPost", "description": "School announcements and updates" },
+    "/schools/{schoolId}/posts/{postId}/likes/{userId}": { "schema": "CommunityLike", "description": "Per-user likes on School updates" },
+    "/schools/{schoolId}/posts/{postId}/comments/{commentId}": { "schema": "SchoolComment", "description": "Comments on School updates" },
+    "/school_follows/{followId}": { "schema": "SchoolFollow", "description": "User follow records for Schools" }
   }
 }

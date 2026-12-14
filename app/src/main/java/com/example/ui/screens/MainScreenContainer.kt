@@ -1,13 +1,22 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -16,9 +25,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Notifications
@@ -44,11 +55,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -61,7 +75,10 @@ import com.example.ui.components.AdminTeacherApplicationsDialog
 import com.example.ui.navigation.Screen
 import com.example.viewmodel.LenoViewModel
 
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material3.Surface
 import com.example.util.MaxContentWidth
+import com.example.util.NetworkUtils
 import com.example.util.isLargeScreen
 import com.example.util.isSmallScreen
 import androidx.compose.material3.NavigationRail
@@ -81,11 +98,14 @@ fun MainScreenContainer(
 ) {
     var currentTabRoute by remember { mutableStateOf(Screen.ChatsTab.route) }
     var previousTabRoute by remember { mutableStateOf(Screen.ChatsTab.route) }
+    var communityRetapTrigger by remember { mutableIntStateOf(0) }
     var showAdminPortal by remember { mutableStateOf(false) }
 
     val navigateToSecondary: (String) -> Unit = { targetRoute ->
         if (currentTabRoute != targetRoute) {
-            if (currentTabRoute != Screen.NotificationsTab.route && currentTabRoute != Screen.SettingsTab.route) {
+            if (currentTabRoute != Screen.NotificationsTab.route &&
+                currentTabRoute != Screen.SettingsTab.route
+            ) {
                 previousTabRoute = currentTabRoute
             }
             currentTabRoute = targetRoute
@@ -93,7 +113,9 @@ fun MainScreenContainer(
     }
 
     BackHandler(enabled = currentTabRoute != Screen.ChatsTab.route) {
-        if (currentTabRoute == Screen.NotificationsTab.route || currentTabRoute == Screen.SettingsTab.route) {
+        if (currentTabRoute == Screen.NotificationsTab.route ||
+            currentTabRoute == Screen.SettingsTab.route
+        ) {
             currentTabRoute = previousTabRoute
         } else {
             currentTabRoute = Screen.ChatsTab.route
@@ -105,12 +127,26 @@ fun MainScreenContainer(
     val notificationMsg by viewModel.notification.collectAsState()
     val unreadNotifCount by viewModel.unreadNotificationCount.collectAsState()
     val totalUnreadChatCount by viewModel.totalUnreadChatCount.collectAsState()
-    val pendingReqs by viewModel.pendingRequests.collectAsState()
 
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val isFetchingUserData by viewModel.isFetchingUserData.collectAsState()
     val isLarge = isLargeScreen()
     val isSmall = isSmallScreen()
+    val isNetworkOnline by remember(context) {
+        NetworkUtils.observeNetworkAvailability(context)
+    }.collectAsState(initial = NetworkUtils.isNetworkAvailable(context))
+    var wasOffline by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isNetworkOnline) {
+        if (!isNetworkOnline) {
+            wasOffline = true
+        } else if (wasOffline) {
+            wasOffline = false
+            viewModel.refreshUserData()
+            viewModel.refreshCommunityFeed()
+        }
+    }
 
     LaunchedEffect(currentUser, isFetchingUserData) {
         if (currentUser == null && !isFetchingUserData && !viewModel.repository.isSessionActive()) {
@@ -125,28 +161,82 @@ fun MainScreenContainer(
         }
     }
 
-    val totalAlertCount = unreadNotifCount + pendingReqs.size
+    val pendingCommunityPostId by viewModel.pendingCommunityPostId.collectAsState()
+    val pendingOpenSchoolsDirectory by viewModel.pendingOpenSchoolsDirectory.collectAsState()
+    val selectedCommunityHashtag by viewModel.selectedHashtag.collectAsState()
+    LaunchedEffect(pendingCommunityPostId, selectedCommunityHashtag, pendingOpenSchoolsDirectory) {
+        if (!pendingCommunityPostId.isNullOrBlank() || !selectedCommunityHashtag.isNullOrBlank() || pendingOpenSchoolsDirectory) {
+            currentTabRoute = Screen.CommunityTab.route
+        }
+    }
+
+    val unreadCommunityAlertCount = viewModel.userNotifications.collectAsState().value.count {
+        !it.isRead && com.example.data.model.CommunityNotificationType.isCommunityType(it.type)
+    }
+
+    val totalAlertCount = unreadNotifCount
 
     val contentComposable: @Composable () -> Unit = {
-        Crossfade(targetState = currentTabRoute, label = "TabTransition") { route ->
+        Column(modifier = Modifier.fillMaxSize()) {
+            AnimatedVisibility(
+                visible = !isNetworkOnline,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("offline_reconnecting_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CloudOff,
+                            contentDescription = "Offline",
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Offline — showing saved data. Reconnecting...",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                Crossfade(targetState = currentTabRoute, label = "TabTransition") { route ->
             when (route) {
                 Screen.ChatsTab.route -> ChatsListScreen(
                     viewModel = viewModel,
                     onOpenChat = onOpenChat,
                     onOpenProfile = onOpenProfile,
-                    onNavigateToDiscover = { currentTabRoute = Screen.ContactsTab.route },
                     onOpenNotifications = { navigateToSecondary(Screen.NotificationsTab.route) },
                     onOpenSettings = { navigateToSecondary(Screen.SettingsTab.route) }
                 )
-                Screen.ContactsTab.route -> DiscoverScreen(
+                Screen.CommunityTab.route -> CommunityScreen(
                     viewModel = viewModel,
+                    onOpenProfile = onOpenProfile,
+                    onOpenNotifications = { navigateToSecondary(Screen.NotificationsTab.route) },
                     onOpenChat = onOpenChat,
-                    onOpenProfile = onOpenProfile
+                    retapTrigger = communityRetapTrigger
                 )
                 Screen.ClassTab.route -> ClassScreen(
                     viewModel = viewModel,
                     onOpenChat = onOpenChat,
-                    onOpenSupportChat = onOpenSupportChat
+                    onOpenSupportChat = onOpenSupportChat,
+                    onOpenProfile = onOpenProfile
                 )
                 Screen.ProfileTab.route -> ProfileScreen(
                     viewModel = viewModel,
@@ -154,12 +244,33 @@ fun MainScreenContainer(
                     onLogout = onLogout,
                     onOpenChat = onOpenChat,
                     onOpenSupportChat = onOpenSupportChat,
+                    onOpenProfile = onOpenProfile,
                     onOpenSettings = { navigateToSecondary(Screen.SettingsTab.route) },
-                    onOpenNotifications = { navigateToSecondary(Screen.NotificationsTab.route) }
+                    onOpenNotifications = { navigateToSecondary(Screen.NotificationsTab.route) },
+                    onOpenClasses = { currentTabRoute = Screen.ClassTab.route }
                 )
                 Screen.NotificationsTab.route -> NotificationsScreen(
                     viewModel = viewModel,
                     onOpenChat = onOpenChat,
+                    onOpenProfile = onOpenProfile,
+                    onOpenClasses = { currentTabRoute = Screen.ClassTab.route },
+                    onOpenMyProfile = { currentTabRoute = Screen.ProfileTab.route },
+                    onOpenSettings = { navigateToSecondary(Screen.SettingsTab.route) },
+                    onOpenCommunityPost = { postId ->
+                        if (!postId.isNullOrBlank()) {
+                            viewModel.requestOpenCommunityPost(postId)
+                        }
+                        currentTabRoute = Screen.CommunityTab.route
+                    },
+                    onOpenSupport = {
+                        val user = currentUser
+                        if (user != null) {
+                            val displayName = user.displayName.ifBlank { user.username }.ifBlank { "Leno User" }
+                            viewModel.getOrCreateSupportChat(user.userId, displayName) { chatId ->
+                                onOpenSupportChat(chatId)
+                            }
+                        }
+                    },
                     onBack = { currentTabRoute = previousTabRoute }
                 )
                 Screen.SettingsTab.route -> SettingsScreen(
@@ -170,6 +281,8 @@ fun MainScreenContainer(
                     onOpenSupportChat = onOpenSupportChat,
                     onBack = { currentTabRoute = previousTabRoute }
                 )
+            }
+        }
             }
         }
     }
@@ -195,9 +308,12 @@ fun MainScreenContainer(
                         modifier = Modifier.padding(top = 16.dp, bottom = 12.dp)
                     ) {
                         androidx.compose.foundation.Image(
-                            painter = androidx.compose.ui.res.painterResource(id = com.example.R.drawable.ic_leno_sparkle_star),
+                            painter = androidx.compose.ui.res.painterResource(id = com.example.R.drawable.ic_official_leno_avatar),
                             contentDescription = "Leno Logo",
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape),
+                            contentScale = ContentScale.Crop
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
@@ -214,7 +330,13 @@ fun MainScreenContainer(
                     val selected = currentTabRoute == item.route
                     NavigationRailItem(
                         selected = selected,
-                        onClick = { currentTabRoute = item.route },
+                        onClick = {
+                            if (currentTabRoute == Screen.CommunityTab.route && item.route == Screen.CommunityTab.route) {
+                                communityRetapTrigger++
+                            } else {
+                                currentTabRoute = item.route
+                            }
+                        },
                         colors = NavigationRailItemDefaults.colors(
                             selectedIconColor = navSelectedColor,
                             selectedTextColor = MaterialTheme.colorScheme.onSurface,
@@ -234,13 +356,12 @@ fun MainScreenContainer(
                                         contentColor = androidx.compose.ui.graphics.Color.White
                                     ) { Text(if (totalUnreadChatCount > 99) "99+" else totalUnreadChatCount.toString()) }
                                 }
-                                if (item.route == Screen.ContactsTab.route) {
-                                    val totalBadges = pendingReqs.size
-                                    if (totalBadges > 0) {
-                                        Badge(
-                                            containerColor = LenoNotificationBadge,
-                                            contentColor = LenoNotificationBadgeText
-                                        ) { Text(totalBadges.toString()) }
+                                if (item.route == Screen.CommunityTab.route && unreadCommunityAlertCount > 0) {
+                                    Badge(
+                                        containerColor = LenoNotificationBadge,
+                                        contentColor = LenoNotificationBadgeText
+                                    ) {
+                                        Text(if (unreadCommunityAlertCount > 99) "99+" else unreadCommunityAlertCount.toString())
                                     }
                                 }
                             }
@@ -380,7 +501,13 @@ fun MainScreenContainer(
                             val selected = currentTabRoute == item.route
                             NavigationBarItem(
                                 selected = selected,
-                                onClick = { currentTabRoute = item.route },
+                                onClick = {
+                                    if (currentTabRoute == Screen.CommunityTab.route && item.route == Screen.CommunityTab.route) {
+                                        communityRetapTrigger++
+                                    } else {
+                                        currentTabRoute = item.route
+                                    }
+                                },
                                 alwaysShowLabel = true,
                                 colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
                                     selectedIconColor = navSelectedColor,
@@ -403,14 +530,13 @@ fun MainScreenContainer(
                                                 contentColor = androidx.compose.ui.graphics.Color.White
                                             ) { Text(if (totalUnreadChatCount > 99) "99+" else totalUnreadChatCount.toString()) }
                                         }
-                                        // Show badge on Contacts tab for pending requests
-                                        if (item.route == Screen.ContactsTab.route) {
-                                            val totalBadges = pendingReqs.size
-                                            if (totalBadges > 0) {
-                                                Badge(
-                                                    containerColor = LenoNotificationBadge,
-                                                    contentColor = LenoNotificationBadgeText
-                                                ) { Text(totalBadges.toString()) }
+                                        // Show badge on Community tab for unread Community alerts (likes, comments, replies, mentions)
+                                        if (item.route == Screen.CommunityTab.route && unreadCommunityAlertCount > 0) {
+                                            Badge(
+                                                containerColor = LenoNotificationBadge,
+                                                contentColor = LenoNotificationBadgeText
+                                            ) {
+                                                Text(if (unreadCommunityAlertCount > 99) "99+" else unreadCommunityAlertCount.toString())
                                             }
                                         }
                                     }

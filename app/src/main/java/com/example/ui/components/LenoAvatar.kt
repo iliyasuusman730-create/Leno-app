@@ -113,7 +113,10 @@ fun LenoAvatar(
     val context = LocalContext.current
     val isDemoAvatar = avatarUrl?.contains("picsum.photos", ignoreCase = true) == true ||
         avatarUrl?.contains("seed/", ignoreCase = true) == true ||
-        avatarUrl?.contains("demo", ignoreCase = true) == true
+        avatarUrl?.contains("demo_avatar", ignoreCase = true) == true ||
+        avatarUrl?.contains("demo_user", ignoreCase = true) == true ||
+        avatarUrl?.contains("/demo/", ignoreCase = true) == true ||
+        avatarUrl?.startsWith("demo-", ignoreCase = true) == true
 
     val model = if (!avatarUrl.isNullOrBlank() && !isDemoAvatar) {
         ImageRequest.Builder(context)

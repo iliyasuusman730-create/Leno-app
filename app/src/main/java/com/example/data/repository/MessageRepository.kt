@@ -21,13 +21,23 @@ import java.util.UUID
  * live streams, sending messages, read receipts, and message lifecycle management.
  */
 class MessageRepository(
-    firestoreInstance: FirebaseFirestore? = null,
+    private val firestoreInstance: FirebaseFirestore? = null,
     private val storageService: FirebaseStorageService = FirebaseStorageService()
 ) {
     private val firestore: FirebaseFirestore? = firestoreInstance ?: try {
         com.example.LenoApplication.getFirestoreInstance()
     } catch (e: Exception) {
         null
+    }
+
+    private fun canUseFirestore(): Boolean {
+        if (firestore == null) return false
+        if (firestoreInstance != null) return true
+        return try {
+            com.google.firebase.auth.FirebaseAuth.getInstance().currentUser != null
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private val inMemoryFallback = mutableListOf<Message>()
@@ -41,7 +51,7 @@ class MessageRepository(
         currentUserId: String? = null
     ): Flow<List<Message>> = callbackFlow {
         val db = firestore
-        if (db == null) {
+        if (db == null || !canUseFirestore()) {
             trySend(synchronized(inMemoryFallback) { inMemoryFallback.sortedBy { it.timestamp } })
             awaitClose { }
             return@callbackFlow
@@ -88,7 +98,7 @@ class MessageRepository(
      */
     fun getChatMessagesFlow(chatId: String, collectionName: String = "messages"): Flow<List<Message>> = callbackFlow {
         val db = firestore
-        if (db == null) {
+        if (db == null || !canUseFirestore()) {
             trySend(synchronized(inMemoryFallback) {
                 inMemoryFallback.filter { it.chatId == chatId }.sortedBy { it.timestamp }
             })
@@ -135,7 +145,7 @@ class MessageRepository(
             val messageToSend = message.copy(id = messageId)
 
             val db = firestore
-            if (db != null) {
+            if (db != null && canUseFirestore()) {
                 db.collection(collectionName)
                     .document(messageId)
                     .set(messageToSend.toMap(), SetOptions.merge())
@@ -152,6 +162,8 @@ class MessageRepository(
             }
 
             Result.success(messageToSend)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -251,7 +263,7 @@ class MessageRepository(
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val db = firestore
-            if (db != null) {
+            if (db != null && canUseFirestore()) {
                 db.collection(collectionName)
                     .document(messageId)
                     .update(
@@ -271,6 +283,8 @@ class MessageRepository(
             }
 
             Result.success(Unit)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -285,7 +299,8 @@ class MessageRepository(
         collectionName: String = "messages"
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            val db = firestore ?: return@withContext Result.success(Unit)
+            val db = if (canUseFirestore()) firestore else null
+            if (db == null) return@withContext Result.success(Unit)
 
             var query: Query = db.collection(collectionName)
                 .whereEqualTo("receiverId", currentUserId)
@@ -310,6 +325,8 @@ class MessageRepository(
             }
 
             Result.success(Unit)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             com.example.util.handleFirestoreError(e, com.example.util.OperationType.UPDATE, collectionName)
             Result.failure(e)
@@ -325,7 +342,7 @@ class MessageRepository(
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val db = firestore
-            if (db != null) {
+            if (db != null && canUseFirestore()) {
                 db.collection(collectionName)
                     .document(messageId)
                     .delete()
@@ -337,6 +354,8 @@ class MessageRepository(
             }
 
             Result.success(Unit)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -348,7 +367,7 @@ class MessageRepository(
     suspend fun readMessagesOnce(collectionName: String = "messages"): Result<List<Message>> = withContext(Dispatchers.IO) {
         try {
             val db = firestore
-            if (db == null) {
+            if (db == null || !canUseFirestore()) {
                 return@withContext Result.success(synchronized(inMemoryFallback) { inMemoryFallback.sortedBy { it.timestamp } })
             }
 
@@ -364,6 +383,8 @@ class MessageRepository(
             }
 
             Result.success(messages)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }

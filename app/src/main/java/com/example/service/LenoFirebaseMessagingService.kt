@@ -1,5 +1,6 @@
 package com.example.service
 
+import android.content.Context
 import android.util.Log
 import com.example.LenoApplication
 import com.example.util.NotificationHelper
@@ -45,6 +46,14 @@ class LenoFirebaseMessagingService : FirebaseMessagingService() {
             if (!senderId.isNullOrBlank() && senderId == currentActiveChatPartnerId) {
                 // Suppress redundant push banner when user is already viewing this chat
                 return
+            }
+            if (!senderId.isNullOrBlank()) {
+                val mutedIds = applicationContext
+                    .getSharedPreferences("leno_chat_features_prefs", Context.MODE_PRIVATE)
+                    .getStringSet("muted_chat_ids", emptySet())
+                if (mutedIds?.contains(senderId) == true) {
+                    return
+                }
             }
 
             val title = remoteMessage.notification?.title

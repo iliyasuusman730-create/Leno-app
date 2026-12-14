@@ -292,9 +292,10 @@ fun CourseCertificateDialog(
                     OutlinedButton(
                         onClick = onDismiss,
                         shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Close", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                        Text("Close", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF1E293B))
                     }
 
                     Button(

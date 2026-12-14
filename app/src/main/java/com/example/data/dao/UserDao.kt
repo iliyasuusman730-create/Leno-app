@@ -29,7 +29,14 @@ interface UserDao {
     @Query("SELECT * FROM users WHERE userId = :userId")
     suspend fun getUserByIdSync(userId: String): UserEntity?
 
-    @Query("SELECT * FROM users WHERE LOWER(username) = LOWER(:username) LIMIT 1")
+    @Query("""
+        SELECT * FROM users
+        WHERE LOWER(username) = LOWER(:username)
+        ORDER BY isCurrentUser DESC,
+            (CASE WHEN googleEmail != '' THEN 1 ELSE 0 END) DESC,
+            updatedAt DESC
+        LIMIT 1
+    """)
     suspend fun getUserByUsernameSync(username: String): UserEntity?
 
     @Query("""
@@ -40,6 +47,9 @@ interface UserDao {
            OR UPPER(REPLACE(linoId, '-', '')) = UPPER(REPLACE(:linoId, '-', ''))
            OR UPPER(REPLACE(REPLACE(linoId, 'LEN-', ''), '-', '')) = UPPER(REPLACE(REPLACE(:linoId, 'LEN-', ''), '-', ''))
            OR linoId LIKE '%' || :linoId || '%'
+        ORDER BY isCurrentUser DESC,
+            (CASE WHEN googleEmail != '' THEN 1 ELSE 0 END) DESC,
+            updatedAt DESC
         LIMIT 1
     """)
     suspend fun getUserByLinoIdSync(linoId: String): UserEntity?
@@ -89,7 +99,6 @@ interface UserDao {
            OR LOWER(email) = LOWER(:identifier) 
            OR LOWER(googleEmail) = LOWER(:identifier) 
            OR LOWER(recoveryEmail) = LOWER(:identifier) 
-           OR LOWER(displayName) = LOWER(:identifier) 
            OR phoneNumber = :identifier 
            OR userId = :identifier
         ORDER BY 
@@ -183,22 +192,112 @@ interface UserDao {
     @Transaction
     suspend fun upsertRemoteUsersSafely(users: List<UserEntity>, activeUserId: String?) {
         if (users.isEmpty()) return
-        val existingById = getAllUsersSync().associateBy { it.userId }
-        val merged = users.mapNotNull { remote ->
-            if (remote.userId.isBlank()) return@mapNotNull null
-            val existing = existingById[remote.userId]
-            val keepCurrent = existing?.isCurrentUser == true ||
+        val existingList = getAllUsersSync()
+        val existingById = existingList.associateBy { it.userId }.toMutableMap()
+        val toInsert = mutableListOf<UserEntity>()
+
+        fun isCanonicalAccountId(id: String): Boolean =
+            id.isNotBlank() &&
+                id != "usr_officialjaiby_2026" &&
+                !id.startsWith("usr_") &&
+                !id.startsWith("user_len_") &&
+                !id.startsWith("LEN-", ignoreCase = true)
+
+        for (remote in users) {
+            if (remote.userId.isBlank()) continue
+            val normEmail = remote.email.trim().lowercase()
+            val normUser = remote.username.trim().lowercase()
+            val normLeno = remote.linoId.trim().uppercase()
+            val normGoogle = remote.googleEmail.trim().lowercase()
+            if (remote.userId == "usr_officialjaiby_2026" && normGoogle != "officialjaiby@gmail.com") {
+                deleteUser(remote.userId)
+                existingById.remove(remote.userId)
+                continue
+            }
+
+            // Check if a different canonical row for the exact same person already exists locally
+            val conflicting = existingById.values.filter { existing ->
+                existing.userId != remote.userId &&
+                    existing.userId != "official_leno_account" && (
+                        (normUser.isNotBlank() && existing.username.trim().lowercase() == normUser) ||
+                            (normLeno.isNotBlank() && existing.linoId.trim().uppercase() == normLeno) ||
+                            (normGoogle.isNotBlank() && normGoogle.contains("@") && existing.googleEmail.trim().lowercase() == normGoogle)
+                        )
+            }
+
+            // Never let a stale non-canonical or unlinked row overwrite an active, canonical, or Google-linked local account
+            val blockedByCanonical = conflicting.any { existing ->
+                existing.isCurrentUser ||
+                    (!activeUserId.isNullOrBlank() && existing.userId == activeUserId) ||
+                    (isCanonicalAccountId(existing.userId) && !isCanonicalAccountId(remote.userId)) ||
+                    (isCanonicalAccountId(existing.userId) && existing.googleEmail.isNotBlank() && remote.googleEmail.isBlank())
+            }
+            if (blockedByCanonical) continue
+
+            // Remove any stale duplicate rows now superseded by this canonical remote record
+            var carriedHash = remote.passwordHash
+            var carriedSalt = remote.passwordSalt
+            var carriedRecovery = remote.recoveryCode
+            var carriedGoogleEmail = remote.googleEmail.trim().lowercase()
+            var carriedRecoveryEmail = remote.recoveryEmail.trim().lowercase()
+            var carriedEmail = remote.email.trim().lowercase()
+            var carriedStateLocation = remote.stateLocation.trim()
+            var carriedStudyTrack = remote.studyTrack.trim()
+            for (dup in conflicting) {
+                if (carriedHash.isBlank()) carriedHash = dup.passwordHash
+                if (carriedSalt.isBlank()) carriedSalt = dup.passwordSalt
+                if (carriedRecovery.isBlank()) carriedRecovery = dup.recoveryCode
+                if (carriedGoogleEmail.isBlank() && dup.googleEmail.isNotBlank()) {
+                    carriedGoogleEmail = dup.googleEmail.trim().lowercase()
+                }
+                if (carriedRecoveryEmail.isBlank() && dup.recoveryEmail.isNotBlank()) {
+                    carriedRecoveryEmail = dup.recoveryEmail.trim().lowercase()
+                }
+                if ((carriedEmail.isBlank() || carriedEmail.endsWith("@leno.chat")) &&
+                    dup.email.isNotBlank() && !dup.email.trim().lowercase().endsWith("@leno.chat")
+                ) {
+                    carriedEmail = dup.email.trim().lowercase()
+                } else if (carriedEmail.isBlank() && dup.email.isNotBlank()) {
+                    carriedEmail = dup.email.trim().lowercase()
+                }
+                if (carriedStateLocation.isBlank() && dup.stateLocation.isNotBlank()) {
+                    carriedStateLocation = dup.stateLocation.trim()
+                }
+                if (carriedStudyTrack.isBlank() && dup.studyTrack.isNotBlank()) {
+                    carriedStudyTrack = dup.studyTrack.trim()
+                }
+                deleteUser(dup.userId)
+                existingById.remove(dup.userId)
+            }
+
+            val existingSameId = existingById[remote.userId]
+            val keepCurrent = existingSameId?.isCurrentUser == true ||
                 (!activeUserId.isNullOrBlank() && remote.userId == activeUserId)
-            remote.copy(
+            val fallbackEmail = existingSameId?.email?.trim()?.lowercase().orEmpty()
+            val resolvedEmail = when {
+                carriedEmail.isNotBlank() && !carriedEmail.endsWith("@leno.chat") -> carriedEmail
+                fallbackEmail.isNotBlank() && !fallbackEmail.endsWith("@leno.chat") -> fallbackEmail
+                carriedEmail.isNotBlank() -> carriedEmail
+                else -> fallbackEmail
+            }
+            val resolved = remote.copy(
                 isCurrentUser = keepCurrent,
                 password = "",
-                passwordHash = remote.passwordHash.ifBlank { existing?.passwordHash ?: "" },
-                passwordSalt = remote.passwordSalt.ifBlank { existing?.passwordSalt ?: "" },
-                recoveryCode = remote.recoveryCode.ifBlank { existing?.recoveryCode ?: "" }
+                passwordHash = carriedHash.ifBlank { existingSameId?.passwordHash ?: "" },
+                passwordSalt = carriedSalt.ifBlank { existingSameId?.passwordSalt ?: "" },
+                recoveryCode = carriedRecovery.ifBlank { existingSameId?.recoveryCode ?: "" },
+                googleEmail = carriedGoogleEmail.ifBlank { existingSameId?.googleEmail?.trim()?.lowercase() ?: "" },
+                recoveryEmail = carriedRecoveryEmail.ifBlank { existingSameId?.recoveryEmail?.trim()?.lowercase() ?: "" },
+                email = resolvedEmail,
+                stateLocation = carriedStateLocation.ifBlank { existingSameId?.stateLocation?.trim() ?: "" },
+                studyTrack = carriedStudyTrack.ifBlank { existingSameId?.studyTrack?.trim() ?: "" }
             )
+            existingById[resolved.userId] = resolved
+            toInsert.add(resolved)
         }
-        if (merged.isNotEmpty()) {
-            insertUsers(merged)
+
+        if (toInsert.isNotEmpty()) {
+            insertUsers(toInsert)
         }
     }
 
@@ -213,20 +312,24 @@ interface UserDao {
 
     @Query("""
         DELETE FROM users 
-        WHERE isCurrentUser = 0 
-          AND userId != 'official_leno_account' 
+        WHERE userId != 'official_leno_account' 
           AND (
-            userId LIKE 'user_len_%' 
-            OR userId LIKE 'applicant_%'
-            OR userId LIKE 'demo_%'
-            OR userId LIKE 'mock_%'
-            OR userId = 'test_dummy_user_to_purge'
-            OR username IN ('bello_maths', 'ibrahim_quran', 'fatima_english', 'usman_skills')
-            OR email LIKE 'demo%@leno.chat'
-            OR email LIKE 'instructor@%'
-            OR email LIKE 'quran@%'
-            OR email LIKE 'english@%'
-            OR email LIKE 'skills@%'
+            (userId = 'usr_officialjaiby_2026' AND LOWER(googleEmail) != 'officialjaiby@gmail.com')
+            OR (
+                isCurrentUser = 0 AND (
+                    userId LIKE 'user_len_%' 
+                    OR userId LIKE 'applicant_%'
+                    OR userId LIKE 'demo_%'
+                    OR userId LIKE 'mock_%'
+                    OR userId = 'test_dummy_user_to_purge'
+                    OR username IN ('bello_maths', 'ibrahim_quran', 'fatima_english', 'usman_skills')
+                    OR email LIKE 'demo%@leno.chat'
+                    OR email LIKE 'instructor@%'
+                    OR email LIKE 'quran@%'
+                    OR email LIKE 'english@%'
+                    OR email LIKE 'skills@%'
+                )
+            )
           )
     """)
     suspend fun purgeDemoAccounts()

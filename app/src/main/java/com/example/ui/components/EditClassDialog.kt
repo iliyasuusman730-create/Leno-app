@@ -9,6 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -65,6 +67,7 @@ import com.example.ui.theme.LenoPrimaryVeryLight
 import java.io.File
 import java.io.FileOutputStream
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EditClassDialog(
     classItem: ClassEntity,
@@ -85,7 +88,7 @@ fun EditClassDialog(
     val context = LocalContext.current
     val levels = listOf("All Levels", "Foundational", "Intermediate", "Advanced", "Exam Prep")
     val lessonTypes = listOf("Text lesson", "Image lesson", "Video lesson")
-    val statusOptions = listOf("PUBLISHED", "DRAFT", "ARCHIVED")
+    val statusOptions = listOf("PUBLISHED", "PRIVATE", "DRAFT", "ARCHIVED")
 
     var title by remember { mutableStateOf(classItem.title) }
     var selectedLevel by remember {
@@ -233,27 +236,12 @@ fun EditClassDialog(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    levels.take(3).forEach { lvl ->
-                        FilterChip(
-                            selected = selectedLevel == lvl,
-                            onClick = { selectedLevel = lvl },
-                            label = { Text(lvl, fontSize = 11.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = LenoPrimary,
-                                selectedLabelColor = Color.White
-                            )
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    levels.drop(3).forEach { lvl ->
+                    levels.forEach { lvl ->
                         FilterChip(
                             selected = selectedLevel == lvl,
                             onClick = { selectedLevel = lvl },
@@ -290,9 +278,10 @@ fun EditClassDialog(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     lessonTypes.forEach { type ->
                         FilterChip(
@@ -368,9 +357,10 @@ fun EditClassDialog(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     statusOptions.forEach { st ->
                         FilterChip(
@@ -413,16 +403,22 @@ fun EditClassDialog(
                             onClick = { imageUrl = "" },
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(6.dp)
-                                .background(Color.Black.copy(alpha = 0.5f), CircleShape)
-                                .size(28.dp)
+                                .padding(4.dp)
+                                .size(48.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = "Remove cover",
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .background(Color.Black.copy(alpha = 0.55f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "Remove cover",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                     Spacer(modifier = Modifier.height(6.dp))

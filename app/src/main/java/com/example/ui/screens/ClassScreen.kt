@@ -32,7 +32,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
@@ -100,6 +99,7 @@ import com.example.ui.components.ContactSupportDialog
 import com.example.ui.components.CourseCertificateDialog
 import com.example.ui.components.CreateClassDialog
 import com.example.ui.components.EditClassDialog
+import com.example.ui.components.EnterClassCodeDialog
 import com.example.ui.components.JoinConfirmationDialog
 import com.example.ui.components.LenoAvatar
 import com.example.ui.components.LenoEmptyState
@@ -115,38 +115,32 @@ import com.example.ui.theme.LenoPrimaryDark
 import com.example.ui.theme.LenoPrimaryLight
 import com.example.ui.theme.LenoPrimaryVeryLight
 import com.example.ui.theme.LocalLenoDarkTheme
-import com.example.util.ContinueLearningTarget
-import com.example.util.CurriculumSectionHelper
 import com.example.util.LessonProgressManager
 import com.example.viewmodel.LenoViewModel
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.LocalFireDepartment
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.style.TextOverflow
-import kotlinx.coroutines.launch
 
 @Composable
 fun ClassScreen(
     viewModel: LenoViewModel,
     onOpenChat: (String) -> Unit,
-    onOpenSupportChat: (String) -> Unit = onOpenChat
+    onOpenSupportChat: (String) -> Unit = onOpenChat,
+    onOpenProfile: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
     var isSearchOpen by remember { mutableStateOf(false) }
     var selectedFilter by remember { mutableStateOf("All") }
-    var selectedMainTab by remember { mutableIntStateOf(0) } // 0 = Explore Classes, 1 = My Learning
 
     val currentUser by viewModel.currentUser.collectAsState()
+    val allUsers by viewModel.allUsers.collectAsState()
+    val usersMap = remember(allUsers) { allUsers.associateBy { it.userId } }
     val publishedClasses by viewModel.publishedClasses.collectAsState()
     val enrolledClasses by viewModel.currentUserEnrolledClasses.collectAsState()
     val userTeacherRole by viewModel.currentUserTeacherRole.collectAsState()
     val lessonSeenByMap by viewModel.lessonSeenByMap.collectAsState()
-    val updateTick by LessonProgressManager.updateTick.collectAsState()
 
     LaunchedEffect(currentUser?.userId) {
         viewModel.syncClassesFromRemote()
@@ -182,59 +176,13 @@ fun ClassScreen(
     var classForEditing by remember { mutableStateOf<ClassEntity?>(null) }
     var joinedClassConfirmation by remember { mutableStateOf<ClassEntity?>(null) }
     var showContactSupportDialog by remember { mutableStateOf(false) }
+    var showEnterClassCodeDialog by remember { mutableStateOf(false) }
 
     val enrolledClassIds = remember(enrolledClasses) {
         enrolledClasses.map { it.classId }.toSet()
     }
 
-    val lessonsByClassId = remember { mutableStateMapOf<String, List<LessonEntity>>() }
-    LaunchedEffect(enrolledClassIds) {
-        enrolledClassIds.forEach { cId ->
-            launch {
-                viewModel.getLessonsForClass(cId).collect { list ->
-                    lessonsByClassId[cId] = list
-                }
-            }
-        }
-    }
-
     val currentUserId = currentUser?.userId ?: ""
-    val studyStreak = remember(currentUserId, updateTick) {
-        if (currentUserId.isNotBlank()) LessonProgressManager.getStudyStreak(context, currentUserId) else 1
-    }
-    val continueLearningTarget = remember(
-        enrolledClasses,
-        lessonsByClassId.toMap(),
-        currentUserId,
-        updateTick,
-        isApprovedTeacher,
-        isAdmin
-    ) {
-        val eligibleEnrolled = enrolledClasses.filter { cls ->
-            val isOwner = cls.instructorUserId == currentUserId
-            !(isApprovedTeacher && !isOwner && !isAdmin)
-        }
-        val lastClassId = if (currentUserId.isNotBlank()) {
-            LessonProgressManager.getLastOpenedClassId(context, currentUserId)
-        } else null
-        val completedMap = eligibleEnrolled.associate { cls ->
-            cls.classId to if (currentUserId.isNotBlank()) {
-                LessonProgressManager.getCompletedLessonIds(context, currentUserId, cls.classId)
-            } else emptySet()
-        }
-        val lastLessonMap = eligibleEnrolled.associate { cls ->
-            cls.classId to if (currentUserId.isNotBlank()) {
-                LessonProgressManager.getLastOpenedLessonId(context, currentUserId, cls.classId)
-            } else null
-        }
-        CurriculumSectionHelper.selectContinueLearningTarget(
-            enrolledClasses = eligibleEnrolled,
-            lastOpenedClassId = lastClassId,
-            lessonsByClassId = lessonsByClassId,
-            completedIdsByClassId = completedMap,
-            lastOpenedLessonByClassId = lastLessonMap
-        )
-    }
 
     // Official subjects of Leno:
     // Maths, Physics, Chemistry, English, Biology, Quran, JAMB, Computer Science, Economics, Skills, Online Skills, Content Creator
@@ -254,8 +202,8 @@ fun ClassScreen(
         "Content Creator"
     )
 
-    // Filtered classes for Explore tab (Only public published classes)
-    val filteredExploreClasses = remember(publishedClasses, searchQuery, selectedFilter) {
+    // Filtered classes for the full Classes tab (Only public published classes unless explicitly searched by code/teacher)
+    val filteredClasses = remember(publishedClasses, searchQuery, selectedFilter) {
         val trimmedQuery = searchQuery.trim()
         val isExplicitSearch = trimmedQuery.length >= 3
 
@@ -282,6 +230,8 @@ fun ClassScreen(
             val matchesFilter = when (selectedFilter) {
                 "All" -> true
                 "JAMB" -> item.subject.equals("JAMB", ignoreCase = true) || item.subject.contains("JAMB", ignoreCase = true)
+                "Maths" -> com.example.data.LenoRepository.subjectsMatch(item.subject, "Maths") ||
+                        item.subject.contains("Math", ignoreCase = true)
                 "Content Creator" -> item.subject.equals("Content Creator", ignoreCase = true) || item.subject.contains("Creator", ignoreCase = true)
                 else -> item.subject.equals(selectedFilter, ignoreCase = true) ||
                         item.subject.contains(selectedFilter, ignoreCase = true)
@@ -293,26 +243,6 @@ fun ClassScreen(
                     item.subject.contains(trimmedQuery, ignoreCase = true) ||
                     item.shortDescription.contains(trimmedQuery, ignoreCase = true) ||
                     item.instructorName.contains(trimmedQuery, ignoreCase = true)
-
-            matchesFilter && matchesSearch
-        }
-    }
-
-    // Filtered classes for My Learning tab
-    val filteredEnrolledClasses = remember(enrolledClasses, searchQuery, selectedFilter) {
-        enrolledClasses.filter { item ->
-            val matchesFilter = when (selectedFilter) {
-                "All" -> true
-                "JAMB" -> item.subject.equals("JAMB", ignoreCase = true) || item.subject.contains("JAMB", ignoreCase = true)
-                "Content Creator" -> item.subject.equals("Content Creator", ignoreCase = true) || item.subject.contains("Creator", ignoreCase = true)
-                else -> item.subject.equals(selectedFilter, ignoreCase = true) ||
-                        item.subject.contains(selectedFilter, ignoreCase = true)
-            }
-            val matchesSearch = searchQuery.isBlank() ||
-                    item.title.contains(searchQuery, ignoreCase = true) ||
-                    item.subject.contains(searchQuery, ignoreCase = true) ||
-                    item.shortDescription.contains(searchQuery, ignoreCase = true) ||
-                    item.instructorName.contains(searchQuery, ignoreCase = true)
 
             matchesFilter && matchesSearch
         }
@@ -337,12 +267,15 @@ fun ClassScreen(
 
             LenoTabHeader(
                 title = "Classes",
-                subtitle = if (selectedMainTab == 1) {
-                    "${enrolledClasses.size} enrolled course${if (enrolledClasses.size == 1) "" else "s"}"
-                } else {
-                    "${filteredExploreClasses.size} published course${if (filteredExploreClasses.size == 1) "" else "s"}"
-                }
+                subtitle = "${filteredClasses.size} published course${if (filteredClasses.size == 1) "" else "s"}"
             ) {
+                LenoHeaderActionButton(
+                    icon = Icons.Default.QrCode,
+                    contentDescription = "Join by Class Code",
+                    isActive = showEnterClassCodeDialog,
+                    onClick = { showEnterClassCodeDialog = true },
+                    modifier = Modifier.testTag("class_code_join_btn")
+                )
                 LenoHeaderActionButton(
                     icon = if (isSearchOpen) Icons.Default.Clear else Icons.Default.Search,
                     contentDescription = if (isSearchOpen) "Close search" else "Search classes",
@@ -366,85 +299,9 @@ fun ClassScreen(
                 inputTestTag = "class_search_input"
             )
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(2.dp))
 
-        // Segmented Pill Switcher: Explore Classes | My Learning
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                val isExploreSelected = selectedMainTab == 0
-                Surface(
-                    onClick = { selectedMainTab = 0 },
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isExploreSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
-                    shadowElevation = if (isExploreSelected) 2.dp else 0.dp,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("tab_explore_classes")
-                ) {
-                    Box(
-                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Explore (${filteredExploreClasses.size})",
-                            fontWeight = if (isExploreSelected) FontWeight.Bold else FontWeight.Medium,
-                            fontSize = 13.sp,
-                            color = if (isExploreSelected) {
-                                if (LocalLenoDarkTheme.current) MaterialTheme.colorScheme.secondary else LenoPrimary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                val isLearningSelected = selectedMainTab == 1
-                Surface(
-                    onClick = { selectedMainTab = 1 },
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isLearningSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
-                    shadowElevation = if (isLearningSelected) 2.dp else 0.dp,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("tab_my_learning")
-                ) {
-                    Box(
-                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "My Learning (${enrolledClasses.size})",
-                            fontWeight = if (isLearningSelected) FontWeight.Bold else FontWeight.Medium,
-                            fontSize = 13.sp,
-                            color = if (isLearningSelected) {
-                                if (LocalLenoDarkTheme.current) MaterialTheme.colorScheme.secondary else LenoPrimary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        val displayClasses = if (selectedMainTab == 0) filteredExploreClasses else filteredEnrolledClasses
-
-        // Class Cards List (subject filter chips scroll smoothly inside)
+        // Full Class Cards List (subject filter chips scroll smoothly inside)
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
@@ -464,7 +321,7 @@ fun ClassScreen(
                     filterOptions.forEach { filterName ->
                         val selected = selectedFilter == filterName
                         val chipIcon = when (filterName) {
-                            "All" -> Icons.Default.AutoAwesome
+                            "All" -> null
                             "Computer Science", "Online Skills" -> Icons.Default.Code
                             "JAMB", "Maths", "Physics", "Chemistry", "Biology", "Economics" -> Icons.Default.School
                             "English", "Quran" -> Icons.Default.MenuBook
@@ -474,12 +331,14 @@ fun ClassScreen(
                         FilterChip(
                             selected = selected,
                             onClick = { selectedFilter = filterName },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = chipIcon,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
+                            leadingIcon = chipIcon?.let { iconVector ->
+                                {
+                                    Icon(
+                                        imageVector = iconVector,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
                             },
                             label = {
                                 Text(
@@ -511,60 +370,30 @@ fun ClassScreen(
                 }
             }
 
-            if (displayClasses.isEmpty()) {
+            if (filteredClasses.isEmpty()) {
                 item(key = "classes_empty_state") {
                     LenoEmptyState(
                         icon = if (searchQuery.isNotEmpty()) Icons.Default.Search else Icons.Default.School,
-                        title = when {
-                            selectedMainTab == 1 -> "No enrolled classes yet"
-                            searchQuery.isNotEmpty() -> "No matching classes"
-                            else -> "No classes in $selectedFilter"
+                        title = if (searchQuery.isNotEmpty()) "No matching classes" else "No classes in $selectedFilter",
+                        subtitle = if (searchQuery.isNotEmpty()) {
+                            "No classes match \"$searchQuery\". Try another keyword or subject."
+                        } else {
+                            "Check back soon or switch to All subjects to discover courses."
                         },
-                        subtitle = when {
-                            selectedMainTab == 1 -> "Explore published classes and tap one to join your classroom."
-                            searchQuery.isNotEmpty() -> "No classes match \"$searchQuery\". Try another keyword or subject."
-                            else -> "Check back soon or switch to All subjects to discover courses."
-                        },
-                        actionLabel = if (selectedMainTab == 1) "Browse Classes" else null,
-                        onAction = if (selectedMainTab == 1) ({ selectedMainTab = 0 }) else null,
+                        actionLabel = if (selectedFilter != "All" || searchQuery.isNotEmpty()) "Show All Classes" else null,
+                        onAction = if (selectedFilter != "All" || searchQuery.isNotEmpty()) {
+                            {
+                                selectedFilter = "All"
+                                searchQuery = ""
+                            }
+                        } else null,
                         modifier = Modifier.fillParentMaxWidth()
                     )
                 }
             } else {
-                if (continueLearningTarget != null && searchQuery.isBlank() && selectedFilter == "All") {
-                    item(key = "continue_learning_hero") {
-                        ContinueLearningHeroCard(
-                            target = continueLearningTarget,
-                            studyStreak = studyStreak,
-                            compact = selectedMainTab == 0,
-                            onResume = {
-                                val targetCls = continueLearningTarget.classItem
-                                val nextLes = continueLearningTarget.nextLesson
-                                if (currentUserId.isNotBlank()) {
-                                    LessonProgressManager.recordLastOpenedClass(
-                                        context = context,
-                                        userId = currentUserId,
-                                        classId = targetCls.classId,
-                                        lessonId = nextLes?.lessonId.orEmpty()
-                                    )
-                                }
-                                if (nextLes != null) {
-                                    selectedLessonForView = Pair(nextLes, targetCls)
-                                } else {
-                                    selectedClassForGroupRoom = targetCls
-                                }
-                            },
-                            onOpenClassroom = {
-                                selectedClassForGroupRoom = continueLearningTarget.classItem
-                            }
-                        )
-                    }
-                }
-
-                items(displayClasses, key = { it.classId }) { classItem ->
+                items(filteredClasses, key = { it.classId }) { classItem ->
                     val isEnrolled = enrolledClassIds.contains(classItem.classId)
                     val isOwnerInstructor = classItem.instructorUserId == (currentUser?.userId ?: "")
-                    val isAnotherTeacher = isApprovedTeacher && !isOwnerInstructor && !isAdmin
 
                     ClassCard(
                         classItem = classItem,
@@ -572,11 +401,8 @@ fun ClassScreen(
                         isAdmin = isAdmin,
                         isCurrentUserTeacher = isApprovedTeacher,
                         currentUserId = currentUser?.userId ?: "",
+                        instructorAvatarUrl = usersMap[classItem.instructorUserId]?.avatarUrl,
                         onJoin = {
-                            if (isAnotherTeacher) {
-                                Toast.makeText(context, "Access Denied: Teachers cannot access or join another teacher's class.", Toast.LENGTH_SHORT).show()
-                                return@ClassCard
-                            }
                             if (classItem.isPaid && !classItem.price.equals("FREE", ignoreCase = true)) {
                                 classForPaymentCheckout = classItem
                             } else {
@@ -591,9 +417,7 @@ fun ClassScreen(
                             }
                         },
                         onViewDetails = {
-                            if (isAnotherTeacher) {
-                                Toast.makeText(context, "Access Denied: Teachers cannot access another teacher's class.", Toast.LENGTH_SHORT).show()
-                            } else if (isOwnerInstructor || isEnrolled || isAdmin) {
+                            if (isOwnerInstructor || isEnrolled || isAdmin) {
                                 selectedClassForGroupRoom = classItem
                             } else {
                                 selectedClassForDetail = classItem
@@ -691,7 +515,7 @@ fun ClassScreen(
     if (showCreateClassDialog && (isApprovedTeacher || isAdmin)) {
         val approvedSubject = currentUser?.effectiveSubject?.ifBlank { null }
             ?: userTeacherRole?.effectiveApprovedSubject?.ifBlank { null }
-            ?: "Mathematics"
+            ?: "Maths"
         CreateClassDialog(
             approvedSubject = approvedSubject,
             onDismiss = { showCreateClassDialog = false },
@@ -724,12 +548,6 @@ fun ClassScreen(
             ?: rawDetailClass
         val isEnrolled = enrolledClassIds.contains(detailClass.classId)
         val isInstructor = currentUser?.userId == detailClass.instructorUserId
-        val isAnotherTeacher = isApprovedTeacher && !isInstructor && !isAdmin
-        if (isAnotherTeacher) {
-            selectedClassForDetail = null
-            Toast.makeText(context, "Access Denied: Teachers cannot access another teacher's class.", Toast.LENGTH_SHORT).show()
-            return@let
-        }
         DisposableEffect(detailClass.classId) {
             viewModel.startClassroomListeners(detailClass.classId)
             onDispose {
@@ -747,24 +565,17 @@ fun ClassScreen(
             isEnrolled = isEnrolled,
             isInstructor = isInstructor,
             isAdmin = isAdmin,
-            isAnotherTeacher = isAnotherTeacher,
+            isAnotherTeacher = false,
             lessons = classLessons,
             currentUserId = currentUser?.userId ?: "",
+            instructorAvatarUrl = usersMap[detailClass.instructorUserId]?.avatarUrl,
             onDismiss = { selectedClassForDetail = null },
             onEnterClassroom = {
-                if (isAnotherTeacher) {
-                    Toast.makeText(context, "Unauthorized: Teachers cannot access another teacher's class.", Toast.LENGTH_SHORT).show()
-                } else {
-                    val currentClass = detailClass
-                    selectedClassForDetail = null
-                    selectedClassForGroupRoom = currentClass
-                }
+                val currentClass = detailClass
+                selectedClassForDetail = null
+                selectedClassForGroupRoom = currentClass
             },
             onJoin = {
-                if (isAnotherTeacher) {
-                    Toast.makeText(context, "Access Denied: Teachers cannot access or join another teacher's class.", Toast.LENGTH_SHORT).show()
-                    return@ClassDetailDialog
-                }
                 val currentClass = detailClass
                 selectedClassForDetail = null
                 if (currentClass.isPaid && !currentClass.price.equals("FREE", ignoreCase = true)) {
@@ -801,6 +612,13 @@ fun ClassScreen(
                 val target = detailClass
                 selectedClassForDetail = null
                 classForEditing = target
+            },
+            onOpenInstructorProfile = {
+                val targetUid = detailClass.instructorUserId
+                if (targetUid.isNotBlank()) {
+                    selectedClassForDetail = null
+                    onOpenProfile(targetUid)
+                }
             }
         )
     }
@@ -817,6 +635,28 @@ fun ClassScreen(
                 val targetId = payClass.instructorUserId
                 classForPaymentCheckout = null
                 if (targetId.isNotBlank()) {
+                    if (targetId != currentUserId) {
+                        val classCode = LessonProgressManager.formatClassCode(payClass.classId)
+                        val studentLinoId = currentUser?.let { it.linoId.ifBlank { it.userId } } ?: currentUserId
+                        val priceLabel = payClass.price.ifBlank { "Paid Course" }
+                        val inquiryMessage = buildString {
+                            append("📚 Enrollment Inquiry: ${payClass.title} ($classCode)\n")
+                            append("Fee: $priceLabel\n")
+                            if (studentLinoId.isNotBlank()) {
+                                append("My Leno ID: $studentLinoId\n")
+                            }
+                            append("Hi ${payClass.instructorName.ifBlank { "Teacher" }}, I would like to enroll in this class. Please confirm seat availability and next steps.")
+                        }
+                        viewModel.sendMessage(
+                            receiverId = targetId,
+                            text = inquiryMessage
+                        )
+                        Toast.makeText(
+                            context,
+                            "Enrollment inquiry sent to ${payClass.instructorName.ifBlank { "instructor" }}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                     onOpenChat(targetId)
                 } else {
                     showContactSupportDialog = true
@@ -835,12 +675,6 @@ fun ClassScreen(
             ?: enrolledClasses.find { it.classId == rawGroupClass.classId }
             ?: rawGroupClass
         val isInstructor = currentUser?.userId == groupClass.instructorUserId
-        val isAnotherTeacher = isApprovedTeacher && !isInstructor && !isAdmin
-        if (isAnotherTeacher) {
-            selectedClassForGroupRoom = null
-            Toast.makeText(context, "Unauthorized: Teachers cannot access another teacher's class.", Toast.LENGTH_SHORT).show()
-            return@let
-        }
         DisposableEffect(groupClass.classId) {
             viewModel.startClassroomListeners(groupClass.classId)
             onDispose {
@@ -928,6 +762,12 @@ fun ClassScreen(
             onDeleteLesson = { targetLesson ->
                 if (groupClass.instructorUserId == (currentUser?.userId ?: "") || isAdmin) {
                     lessonToDelete = Pair(groupClass, targetLesson)
+                }
+            },
+            onOpenProfile = { uid ->
+                if (uid.isNotBlank()) {
+                    selectedClassForGroupRoom = null
+                    onOpenProfile(uid)
                 }
             }
         )
@@ -1133,6 +973,21 @@ fun ClassScreen(
         )
     }
 
+    if (showEnterClassCodeDialog) {
+        EnterClassCodeDialog(
+            allPublishedClasses = publishedClasses,
+            onDismiss = { showEnterClassCodeDialog = false },
+            onJoinClass = { matched ->
+                showEnterClassCodeDialog = false
+                if (enrolledClassIds.contains(matched.classId) || matched.instructorUserId == currentUserId || isAdmin) {
+                    selectedClassForGroupRoom = matched
+                } else {
+                    selectedClassForDetail = matched
+                }
+            }
+        )
+    }
+
     // Official Certificate of Completion Dialog
     selectedClassForCertificate?.let { certClass ->
         val studentName = currentUser?.displayName?.ifBlank { currentUser?.username } ?: "Leno Student"
@@ -1152,6 +1007,7 @@ fun ClassCard(
     isAdmin: Boolean = false,
     isCurrentUserTeacher: Boolean = false,
     currentUserId: String = "",
+    instructorAvatarUrl: String? = null,
     onJoin: () -> Unit,
     onViewDetails: () -> Unit,
     onOpenChat: () -> Unit,
@@ -1162,7 +1018,6 @@ fun ClassCard(
     val isDark = LocalLenoDarkTheme.current
     val updateTick by LessonProgressManager.updateTick.collectAsState()
     val isOwnerInstructor = classItem.instructorUserId == currentUserId
-    val isAnotherTeacher = isCurrentUserTeacher && !isOwnerInstructor && !isAdmin
     val completedCount = remember(classItem.classId, currentUserId, updateTick) {
         if (currentUserId.isNotBlank()) {
             LessonProgressManager.getCompletedCount(context, currentUserId, classItem.classId)
@@ -1209,13 +1064,7 @@ fun ClassCard(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 140.dp)
-            .clickable {
-                if (isAnotherTeacher) {
-                    Toast.makeText(context, "Access Denied: Teachers cannot access another teacher's class.", Toast.LENGTH_SHORT).show()
-                } else {
-                    onViewDetails()
-                }
-            }
+            .clickable { onViewDetails() }
             .testTag("class_card_${classItem.classId}")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -1268,7 +1117,7 @@ fun ClassCard(
 
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = if (isFree) Color(0xFF047857).copy(alpha = 0.9f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+                            color = if (isFree) LenoPrimary.copy(alpha = 0.92f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
                         ) {
                             Text(
                                 text = if (isFree) "Free" else formattedPrice,
@@ -1298,7 +1147,7 @@ fun ClassCard(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(50),
-                                color = if (isDark) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)
+                                color = if (isDark) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
                             ) {
                                 Text(
                                     text = classItem.subject,
@@ -1323,13 +1172,13 @@ fun ClassCard(
                         Surface(
                             shape = RoundedCornerShape(50),
                             color = if (isFree) {
-                                if (isDark) Color(0xFF0D3828) else Color(0xFFE8F7F0)
+                                if (isDark) Color(0xFF0D3828) else Color(0xFFEBF7F2)
                             } else {
                                 if (isDark) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
                             },
                             border = androidx.compose.foundation.BorderStroke(
                                 1.dp,
-                                if (isFree) Color(0xFF10B981).copy(alpha = 0.7f) else LenoPrimary.copy(alpha = 0.45f)
+                                if (isFree) LenoActionGreen.copy(alpha = 0.65f) else LenoPrimary.copy(alpha = 0.45f)
                             )
                         ) {
                             Text(
@@ -1376,10 +1225,11 @@ fun ClassCard(
                         modifier = Modifier.weight(1f)
                     ) {
                         LenoAvatar(
-                            avatarUrl = null,
+                            avatarUrl = instructorAvatarUrl,
                             isOfficial = classItem.instructorIsTeacher,
                             size = 26.dp,
                             username = classItem.instructorName,
+                            userId = classItem.instructorUserId,
                             contentDescription = classItem.instructorName
                         )
 
@@ -1415,14 +1265,7 @@ fun ClassCard(
                         )
                     }
 
-                    if (isAnotherTeacher) {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = "Locked",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    } else if (isCertAwarded) {
+                    if (isCertAwarded) {
                         Surface(
                             shape = RoundedCornerShape(50),
                             color = Color(0xFFD97706).copy(alpha = if (isDark) 0.25f else 0.14f)
@@ -1442,19 +1285,33 @@ fun ClassCard(
                             }
                         }
                     } else if (isOwnerInstructor) {
-                        Text(
-                            text = "Teaching",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = LenoPrimary.copy(alpha = if (isDark) 0.24f else 0.11f),
+                            border = androidx.compose.foundation.BorderStroke(0.75.dp, LenoPrimary.copy(alpha = 0.35f))
+                        ) {
+                            Text(
+                                text = "Teaching",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isDark) Color(0xFF8CE9C6) else LenoPrimaryDark,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
                     } else if (isEnrolled || isAdmin) {
-                        Text(
-                            text = "Enrolled",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = LenoPrimary.copy(alpha = if (isDark) 0.24f else 0.11f),
+                            border = androidx.compose.foundation.BorderStroke(0.75.dp, LenoPrimary.copy(alpha = 0.35f))
+                        ) {
+                            Text(
+                                text = "Enrolled",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isDark) Color(0xFF8CE9C6) else LenoPrimaryDark,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                 }
 
@@ -1477,7 +1334,7 @@ fun ClassCard(
                                 .height(5.dp)
                                 .clip(RoundedCornerShape(50)),
                             color = LenoPrimary,
-                            trackColor = if (isDark) Color(0xFF1B3B2B) else Color(0xFFDCFCE7)
+                            trackColor = if (isDark) Color(0xFF1B3B2B) else LenoPrimaryLight
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
@@ -1493,296 +1350,4 @@ fun ClassCard(
     }
 }
 
-@Composable
-private fun ContinueLearningHeroCard(
-    target: ContinueLearningTarget,
-    studyStreak: Int,
-    compact: Boolean,
-    onResume: () -> Unit,
-    onOpenClassroom: () -> Unit
-) {
-    val isDark = LocalLenoDarkTheme.current
-    val gradientBrush = if (isDark) {
-        Brush.linearGradient(listOf(Color(0xFF0A3628), Color(0xFF0E4D39), Color(0xFF082E22)))
-    } else {
-        Brush.linearGradient(listOf(LenoPrimaryDark, LenoPrimary, LenoActionGreen))
-    }
 
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 4.dp)
-            .clickable(onClick = onResume)
-            .testTag("continue_learning_hero_card")
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(gradientBrush)
-                .padding(horizontal = 16.dp, vertical = if (compact) 12.dp else 16.dp)
-        ) {
-            if (compact) {
-                // Sleek quick-resume strip on Explore tab
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "CONTINUE LEARNING",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White.copy(alpha = 0.85f),
-                                letterSpacing = 0.8.sp
-                            )
-                            Text(
-                                text = "• ${target.progressPercent}%",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = target.classItem.title,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val subtitle = target.nextLesson?.let { "Up next: Lesson ${it.orderIndex} • ${it.title}" }
-                            ?: "${target.completedCount}/${target.totalLessons} lessons completed"
-                        Text(
-                            text = subtitle,
-                            fontSize = 11.sp,
-                            color = Color.White.copy(alpha = 0.85f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.width(10.dp))
-
-                    Button(
-                        onClick = onResume,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = LenoPrimaryDark
-                        ),
-                        shape = RoundedCornerShape(22.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 40.dp)
-                            .testTag("continue_learning_resume_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Resume",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
-                }
-            } else {
-                // Full Hero Card on My Learning tab
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = Color.White.copy(alpha = 0.2f)
-                            ) {
-                                Text(
-                                    text = "CONTINUE LEARNING",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color.White,
-                                    letterSpacing = 0.8.sp,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = Color.White.copy(alpha = 0.14f)
-                            ) {
-                                Text(
-                                    text = target.classItem.subject,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = Color(0xFFFEF3C7).copy(alpha = 0.95f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.LocalFireDepartment,
-                                    contentDescription = "Study Streak",
-                                    tint = Color(0xFFD97706),
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(
-                                    text = "${studyStreak}d streak",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color(0xFF92400E)
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Text(
-                        text = target.classItem.title,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "with ${target.classItem.instructorName}",
-                        fontSize = 12.sp,
-                        color = Color.White.copy(alpha = 0.85f)
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color.Black.copy(alpha = 0.18f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            val nextLessonLabel = if (target.nextLesson != null) {
-                                val mins = CurriculumSectionHelper.estimateReadingMinutes(target.nextLesson)
-                                val prefix = if (target.progressPercent >= 100) "Review" else "Up next"
-                                "$prefix: Lesson ${target.nextLesson.orderIndex} • ${target.nextLesson.title} (~$mins min)"
-                            } else {
-                                "Tap below to enter classroom & review lessons"
-                            }
-                            Text(
-                                text = nextLessonLabel,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                LinearProgressIndicator(
-                                    progress = { (target.progressPercent / 100f).coerceIn(0f, 1f) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(3.dp)),
-                                    color = Color(0xFFA7F3D0),
-                                    trackColor = Color.White.copy(alpha = 0.25f)
-                                )
-                                Text(
-                                    text = "${target.completedCount}/${target.totalLessons} • ${target.progressPercent}%",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Button(
-                            onClick = onResume,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color.White,
-                                contentColor = LenoPrimaryDark
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("continue_learning_resume_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (target.nextLesson != null) "Resume Lesson" else "Open Classroom",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-
-                        OutlinedButton(
-                            onClick = onOpenClassroom,
-                            shape = RoundedCornerShape(12.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.6f)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("continue_learning_classroom_btn")
-                        ) {
-                            Text(
-                                text = "Classroom",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}

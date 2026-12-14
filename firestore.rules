@@ -15,17 +15,30 @@ service cloud.firestore {
         'email_verified' in request.auth.token &&
         request.auth.token.email_verified == true &&
         'email' in request.auth.token &&
-        request.auth.token.email == "iliyasuusman730@gmail.com";
+        request.auth.token.email == "officialjaiby@gmail.com";
     }
 
     function isAdmin() {
       return isAuthenticated() && (
         ('admin' in request.auth.token && request.auth.token.admin == true) ||
-        ('owner' in request.auth.token && request.auth.token.owner == true) ||
         isBootstrapOwnerEmail() ||
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ["ADMIN", "OWNER"])
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "ADMIN") ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "OWNER" &&
+         'email_verified' in request.auth.token &&
+         request.auth.token.email_verified == true &&
+         'email' in request.auth.token &&
+         request.auth.token.email == "officialjaiby@gmail.com")
       );
+    }
+
+    function isReservedOwnerIdentity(data) {
+      return ('username' in data && data.username is string && data.username.lower() == "officialjaiby") ||
+        ('username_lowercase' in data && data.username_lowercase is string && data.username_lowercase.lower() == "officialjaiby") ||
+        ('linoId' in data && data.linoId is string && data.linoId.upper() == "LEN-50638964") ||
+        ('lenId' in data && data.lenId is string && data.lenId.upper() == "LEN-50638964") ||
+        ('lenId_lowercase' in data && data.lenId_lowercase is string && data.lenId_lowercase.lower() == "len-50638964");
     }
 
     function isApprovedTeacher() {
@@ -53,7 +66,9 @@ service cloud.firestore {
         data.username is string && data.username.size() >= 1 && data.username.size() <= 64 &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
         (!('role' in data) || data.role in ["USER", "STUDENT", "TEACHER", "ADMIN", "OWNER", "OFFICIAL"]) &&
-        (!('teacherStatus' in data) || data.teacherStatus in ["NONE", "NOT_APPLIED", "PENDING", "APPROVED", "REJECTED", ""]);
+        (!('teacherStatus' in data) || data.teacherStatus in ["NONE", "NOT_APPLIED", "PENDING", "APPROVED", "REJECTED", ""]) &&
+        (!('stateLocation' in data) || (data.stateLocation is string && data.stateLocation.size() <= 60)) &&
+        (!('studyTrack' in data) || (data.studyTrack is string && data.studyTrack.size() <= 60));
     }
 
     function isValidMessage(data) {
@@ -96,6 +111,160 @@ service cloud.firestore {
         data.title is string && data.title.size() >= 1 && data.title.size() <= 240;
     }
 
+    function hasNoPublicPii(data) {
+      return !('email' in data) &&
+        !('phoneNumber' in data) &&
+        !('googleEmail' in data) &&
+        !('passwordHash' in data) &&
+        !('recoveryCode' in data);
+    }
+
+    function isValidCommunityPost(data) {
+      return hasNoPublicPii(data) &&
+        data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+        data.authorUsername is string && data.authorUsername.size() >= 1 && data.authorUsername.size() <= 64 &&
+        data.text is string && data.text.size() <= 4000 &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 450000)) &&
+        (data.text.size() >= 1 || ('imageUrl' in data && data.imageUrl is string && data.imageUrl.size() > 0)) &&
+        (!('hashtags' in data) || (data.hashtags is list && data.hashtags.size() <= 15)) &&
+        (!('mentionUids' in data) || (data.mentionUids is list && data.mentionUids.size() <= 15)) &&
+        (!('mentionUsernames' in data) || (data.mentionUsernames is list && data.mentionUsernames.size() <= 15)) &&
+        (!('postType' in data) || data.postType in ["POST", "HELP"]) &&
+        (!('helpTopic' in data) || (data.helpTopic is string && data.helpTopic.size() <= 40)) &&
+        (!('helpStatus' in data) || data.helpStatus in ["OPEN", "SOLVED"]) &&
+        (!('acceptedCommentId' in data) || (data.acceptedCommentId is string && data.acceptedCommentId.size() <= 128)) &&
+        (!('acceptedSolverId' in data) || (data.acceptedSolverId is string && data.acceptedSolverId.size() <= 128)) &&
+        (!('acceptedSolverName' in data) || (data.acceptedSolverName is string && data.acceptedSolverName.size() <= 100)) &&
+        (!('acceptedSolverUsername' in data) || (data.acceptedSolverUsername is string && data.acceptedSolverUsername.size() <= 64)) &&
+        (!('solvedAt' in data) || (data.solvedAt is int && data.solvedAt >= 0)) &&
+        data.likeCount is int && data.likeCount >= 0 &&
+        data.commentCount is int && data.commentCount >= 0 &&
+        (!('repostCount' in data) || (data.repostCount is int && data.repostCount >= 0)) &&
+        (!('viewCount' in data) || (data.viewCount is int && data.viewCount >= 0)) &&
+        data.reportCount is int && data.reportCount >= 0 &&
+        data.createdAt is int && data.updatedAt is int;
+    }
+
+    function isValidCommunityComment(data) {
+      return hasNoPublicPii(data) &&
+        data.postId is string && data.postId.size() >= 1 && data.postId.size() <= 128 &&
+        data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+        data.authorUsername is string && data.authorUsername.size() >= 1 && data.authorUsername.size() <= 64 &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
+        (!('hashtags' in data) || (data.hashtags is list && data.hashtags.size() <= 10)) &&
+        (!('mentionUids' in data) || (data.mentionUids is list && data.mentionUids.size() <= 10)) &&
+        (!('mentionUsernames' in data) || (data.mentionUsernames is list && data.mentionUsernames.size() <= 10)) &&
+        (!('replyToCommentId' in data) || data.replyToCommentId == null || (data.replyToCommentId is string && data.replyToCommentId.size() <= 128)) &&
+        data.createdAt is int && data.updatedAt is int;
+    }
+
+    function isValidCommunityHashtag(tagLower, data) {
+      return tagLower.matches('^[a-z0-9_]{1,40}$') &&
+        data.tagLower is string && data.tagLower == tagLower &&
+        data.displayTag is string && data.displayTag.size() >= 1 && data.displayTag.size() <= 40 &&
+        data.postCount is int && data.postCount >= 0 &&
+        data.lastUsedAt is int && data.updatedAt is int;
+    }
+
+    function isCommunityPostAuthor(postId) {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/community_posts/$(postId)) &&
+        get(/databases/$(database)/documents/community_posts/$(postId)).data.authorId == request.auth.uid;
+    }
+
+    function isValidUserFollow(followId, data) {
+      return hasNoPublicPii(data) &&
+        !('id' in data) &&
+        data.followerId is string && data.followerId == request.auth.uid && data.followerId.size() <= 128 &&
+        data.followedId is string && data.followedId.size() >= 1 && data.followedId.size() <= 128 &&
+        data.followedId != request.auth.uid &&
+        followId == (request.auth.uid + '_' + data.followedId) &&
+        data.followerName is string && data.followerName.size() >= 1 && data.followerName.size() <= 100 &&
+        data.followerUsername is string && data.followerUsername.size() >= 1 && data.followerUsername.size() <= 64 &&
+        data.followedName is string && data.followedName.size() >= 1 && data.followedName.size() <= 100 &&
+        data.followedUsername is string && data.followedUsername.size() >= 1 && data.followedUsername.size() <= 64 &&
+        (!('followerAvatarUrl' in data) || (data.followerAvatarUrl is string && data.followerAvatarUrl.size() <= 1000)) &&
+        (!('followedAvatarUrl' in data) || (data.followedAvatarUrl is string && data.followedAvatarUrl.size() <= 1000)) &&
+        data.createdAt is int;
+    }
+
+    function isSchoolOwner(schoolId) {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/schools/$(schoolId)) &&
+        get(/databases/$(database)/documents/schools/$(schoolId)).data.ownerId == request.auth.uid;
+    }
+
+    function isSchoolStaff(schoolId) {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/schools/$(schoolId)) && (
+          get(/databases/$(database)/documents/schools/$(schoolId)).data.ownerId == request.auth.uid ||
+          ('teacherIds' in get(/databases/$(database)/documents/schools/$(schoolId)).data &&
+           request.auth.uid in get(/databases/$(database)/documents/schools/$(schoolId)).data.teacherIds)
+        );
+    }
+
+    function isValidSchool(data) {
+      return hasNoPublicPii(data) &&
+        !('id' in data) &&
+        data.schoolId is string && data.schoolId.size() >= 1 && data.schoolId.size() <= 128 &&
+        data.schoolCode is string && data.schoolCode.size() >= 1 && data.schoolCode.size() <= 20 &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 1000)) &&
+        (!('category' in data) || (data.category is string && data.category.size() <= 60)) &&
+        (!('stateLocation' in data) || (data.stateLocation is string && data.stateLocation.size() <= 60)) &&
+        (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 450000)) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 100 &&
+        data.ownerUsername is string && data.ownerUsername.size() >= 1 && data.ownerUsername.size() <= 64 &&
+        (!('teacherIds' in data) || (data.teacherIds is list && data.teacherIds.size() <= 50)) &&
+        (!('pinnedNotice' in data) || (data.pinnedNotice is string && data.pinnedNotice.size() <= 500)) &&
+        data.followerCount is int && data.followerCount >= 0 &&
+        data.postCount is int && data.postCount >= 0 &&
+        data.createdAt is int && data.updatedAt is int;
+    }
+
+    function isValidSchoolPost(data) {
+      return hasNoPublicPii(data) &&
+        !('id' in data) &&
+        data.schoolId is string && data.schoolId.size() >= 1 && data.schoolId.size() <= 128 &&
+        data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+        data.authorUsername is string && data.authorUsername.size() >= 1 && data.authorUsername.size() <= 64 &&
+        data.text is string && data.text.size() <= 4000 &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 450000)) &&
+        (data.text.size() >= 1 || ('imageUrl' in data && data.imageUrl is string && data.imageUrl.size() > 0)) &&
+        data.likeCount is int && data.likeCount >= 0 &&
+        data.commentCount is int && data.commentCount >= 0 &&
+        data.createdAt is int && data.updatedAt is int;
+    }
+
+    function isValidSchoolComment(data) {
+      return hasNoPublicPii(data) &&
+        !('id' in data) &&
+        data.schoolId is string && data.schoolId.size() >= 1 && data.schoolId.size() <= 128 &&
+        data.postId is string && data.postId.size() >= 1 && data.postId.size() <= 128 &&
+        data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+        data.authorUsername is string && data.authorUsername.size() >= 1 && data.authorUsername.size() <= 64 &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
+        data.createdAt is int && data.updatedAt is int;
+    }
+
+    function isValidSchoolFollow(followId, data) {
+      return hasNoPublicPii(data) &&
+        !('id' in data) &&
+        data.userId is string && data.userId == request.auth.uid && data.userId.size() <= 128 &&
+        data.schoolId is string && data.schoolId.size() >= 1 && data.schoolId.size() <= 128 &&
+        followId == (request.auth.uid + '_' + data.schoolId) &&
+        data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 120 &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 100 &&
+        data.userUsername is string && data.userUsername.size() >= 1 && data.userUsername.size() <= 64 &&
+        data.createdAt is int;
+    }
+
     // Users Collection: Authenticated users can discover profiles; writes are strictly owner-scoped without privilege escalation
     match /users/{userId} {
       allow read: if isAuthenticated();
@@ -104,6 +273,7 @@ service cloud.firestore {
         isValidUser(request.resource.data) && (
           isAdmin() ||
           (isOwner(userId) &&
+           !isReservedOwnerIdentity(request.resource.data) &&
            (!('role' in request.resource.data) || !(request.resource.data.role in ["ADMIN", "OWNER", "TEACHER", "OFFICIAL"])) &&
            (!('isOfficial' in request.resource.data) || request.resource.data.isOfficial == false) &&
            (!('isVerified' in request.resource.data) || request.resource.data.isVerified == false) &&
@@ -114,13 +284,29 @@ service cloud.firestore {
         isValidUser(request.resource.data) && (
           isAdmin() ||
           (isOwner(userId) &&
-           request.resource.data.role == resource.data.role &&
-           (!('isOfficial' in request.resource.data) || request.resource.data.isOfficial == resource.data.isOfficial) &&
-           (!('isVerified' in request.resource.data) || request.resource.data.isVerified == resource.data.isVerified) &&
-           (!('isRestricted' in request.resource.data) || request.resource.data.isRestricted == resource.data.isRestricted) &&
+           !isReservedOwnerIdentity(request.resource.data) &&
+           (!('role' in request.resource.data) || request.resource.data.role != "OWNER") &&
+           (
+             (!('role' in resource.data) && (!('role' in request.resource.data) || request.resource.data.role in ["USER", "STUDENT"])) ||
+             ('role' in resource.data && (
+               request.resource.data.role == resource.data.role ||
+               (resource.data.role in ["USER", "STUDENT"] && request.resource.data.role in ["USER", "STUDENT"])
+             ))
+           ) &&
+           (!('isOfficial' in request.resource.data) ||
+             (request.resource.data.isOfficial == false && !('isOfficial' in resource.data)) ||
+             ('isOfficial' in resource.data && request.resource.data.isOfficial == resource.data.isOfficial)) &&
+           (!('isVerified' in request.resource.data) ||
+             (request.resource.data.isVerified == false && !('isVerified' in resource.data)) ||
+             ('isVerified' in resource.data && request.resource.data.isVerified == resource.data.isVerified)) &&
+           (!('isRestricted' in request.resource.data) ||
+             (request.resource.data.isRestricted == false && !('isRestricted' in resource.data)) ||
+             ('isRestricted' in resource.data && request.resource.data.isRestricted == resource.data.isRestricted)) &&
            (!('teacherStatus' in request.resource.data) ||
-             request.resource.data.teacherStatus == resource.data.teacherStatus ||
-             request.resource.data.teacherStatus == "PENDING"))
+             request.resource.data.teacherStatus == "PENDING" ||
+             ('teacherStatus' in resource.data && request.resource.data.teacherStatus == resource.data.teacherStatus) ||
+             ((!('teacherStatus' in resource.data) || resource.data.teacherStatus in ["NONE", "NOT_APPLIED", ""]) &&
+              request.resource.data.teacherStatus in ["NONE", "NOT_APPLIED", ""])))
         );
 
       allow delete: if isOwner(userId) || isAdmin();
@@ -183,6 +369,7 @@ service cloud.firestore {
     match /usernames/{username} {
       allow read: if isAuthenticated();
       allow create, update: if isAuthenticated() &&
+        (username.lower() != "officialjaiby" || isBootstrapOwnerEmail()) &&
         (request.resource.data.uid == request.auth.uid || request.resource.data.ownerUid == request.auth.uid || isAdmin());
       allow delete: if isAuthenticated() &&
         (resource.data.uid == request.auth.uid || resource.data.ownerUid == request.auth.uid || isAdmin());
@@ -191,6 +378,7 @@ service cloud.firestore {
     match /leno_ids/{lenoId} {
       allow read: if isAuthenticated();
       allow create, update: if isAuthenticated() &&
+        (lenoId.upper() != "LEN-50638964" || isBootstrapOwnerEmail()) &&
         (request.resource.data.uid == request.auth.uid || request.resource.data.ownerUid == request.auth.uid || isAdmin());
       allow delete: if isAuthenticated() &&
         (resource.data.uid == request.auth.uid || resource.data.ownerUid == request.auth.uid || isAdmin());
@@ -198,16 +386,6 @@ service cloud.firestore {
 
     // Teacher Applications & Roles
     match /teacherApplications/{applicationId} {
-      allow read: if isOwner(applicationId) || isAdmin();
-      allow create: if isOwner(applicationId) &&
-        request.resource.data.userId == request.auth.uid &&
-        request.resource.data.status == "PENDING";
-      allow update: if isAdmin() ||
-        (isOwner(applicationId) && resource.data.status == "PENDING" && request.resource.data.status == "PENDING");
-      allow delete: if isOwner(applicationId) || isAdmin();
-    }
-
-    match /teacher_applications/{applicationId} {
       allow read: if isOwner(applicationId) || isAdmin();
       allow create: if isOwner(applicationId) &&
         request.resource.data.userId == request.auth.uid &&
@@ -312,7 +490,7 @@ service cloud.firestore {
          isAdmin());
     }
 
-    // Chats & Conversations: Restricted strictly to participants or admin
+    // Direct Chats: Restricted strictly to participants or admin
     match /chats/{chatId} {
       allow read: if isAuthenticated() &&
         (request.auth.uid in resource.data.participants || isAdmin());
@@ -336,57 +514,6 @@ service cloud.firestore {
       }
     }
 
-    match /conversations/{conversationId} {
-      allow read: if isAuthenticated() &&
-        (request.auth.uid in resource.data.participants || isAdmin());
-      allow create, update: if isAuthenticated() &&
-        (request.auth.uid in request.resource.data.participants || isAdmin() ||
-         (resource != null && request.auth.uid in resource.data.participants));
-      allow delete: if isAdmin();
-
-      match /messages/{messageId} {
-        allow read: if isAuthenticated() &&
-          (resource.data.senderId == request.auth.uid ||
-           resource.data.receiverId == request.auth.uid ||
-           isAdmin());
-        allow create: if isAuthenticated() &&
-          isValidMessage(request.resource.data) &&
-          (request.resource.data.senderId == request.auth.uid || isAdmin());
-        allow update: if isAuthenticated() &&
-          isValidMessageUpdate(request.resource.data, resource.data);
-        allow delete: if isAuthenticated() &&
-          (resource.data.senderId == request.auth.uid || isAdmin());
-      }
-    }
-
-    match /messages/{messageId} {
-      allow read: if isAuthenticated() &&
-        (resource.data.senderId == request.auth.uid ||
-         resource.data.receiverId == request.auth.uid ||
-         isAdmin());
-      allow create: if isAuthenticated() &&
-        isValidMessage(request.resource.data) &&
-        (request.resource.data.senderId == request.auth.uid || isAdmin());
-      allow update: if isAuthenticated() &&
-        isValidMessageUpdate(request.resource.data, resource.data);
-      allow delete: if isAuthenticated() &&
-        (resource.data.senderId == request.auth.uid || isAdmin());
-    }
-
-    match /calls/{callId} {
-      allow read: if isAuthenticated() &&
-        (resource.data.callerId == request.auth.uid ||
-         resource.data.receiverId == request.auth.uid ||
-         isAdmin());
-      allow create: if isAuthenticated() &&
-        request.resource.data.callerId == request.auth.uid;
-      allow update: if isAuthenticated() &&
-        (resource.data.callerId == request.auth.uid ||
-         resource.data.receiverId == request.auth.uid ||
-         isAdmin());
-      allow delete: if isAdmin();
-    }
-
     match /support_chats/{chatId} {
       allow read: if isAuthenticated() &&
         (resource.data.userId == request.auth.uid || isAdmin());
@@ -401,6 +528,257 @@ service cloud.firestore {
           (get(/databases/$(database)/documents/support_chats/$(chatId)).data.userId == request.auth.uid || isAdmin());
         allow delete: if isAdmin();
       }
+    }
+
+    // Leno Community: Public authenticated feed with strict ownership, counter bounds, and PII protection
+    match /community_posts/{postId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated() &&
+        isValidCommunityPost(request.resource.data) &&
+        (request.resource.data.authorId == request.auth.uid ||
+         (isAdmin() && request.resource.data.authorId == "official_leno_account")) &&
+        (!('helpStatus' in request.resource.data) || request.resource.data.helpStatus == "OPEN") &&
+        (!('acceptedCommentId' in request.resource.data) || request.resource.data.acceptedCommentId == "") &&
+        (!('acceptedSolverId' in request.resource.data) || request.resource.data.acceptedSolverId == "") &&
+        request.resource.data.likeCount == 0 &&
+        request.resource.data.commentCount == 0 &&
+        (!('repostCount' in request.resource.data) || request.resource.data.repostCount == 0) &&
+        (!('viewCount' in request.resource.data) || request.resource.data.viewCount == 0) &&
+        request.resource.data.reportCount == 0;
+
+      allow update: if isAuthenticated() && (
+        isAdmin() ||
+        (resource.data.authorId == request.auth.uid &&
+         isValidCommunityPost(request.resource.data) &&
+         request.resource.data.authorId == resource.data.authorId &&
+         request.resource.data.createdAt == resource.data.createdAt &&
+         (!('acceptedSolverId' in request.resource.data) ||
+          request.resource.data.acceptedSolverId == "" ||
+          request.resource.data.acceptedSolverId != resource.data.authorId)) ||
+        (request.resource.data.authorId == resource.data.authorId &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount', 'commentCount', 'repostCount', 'viewCount', 'reportCount', 'updatedAt']) &&
+         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['likeCount']) ||
+          (request.resource.data.likeCount is int &&
+           request.resource.data.likeCount >= 0 &&
+           (request.resource.data.likeCount == resource.data.likeCount + 1 ||
+            request.resource.data.likeCount == resource.data.likeCount - 1))) &&
+         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['commentCount']) ||
+          (request.resource.data.commentCount is int &&
+           request.resource.data.commentCount >= 0 &&
+           (request.resource.data.commentCount == resource.data.commentCount + 1 ||
+            request.resource.data.commentCount == resource.data.commentCount - 1))) &&
+         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['repostCount']) ||
+          (request.resource.data.repostCount is int &&
+           request.resource.data.repostCount >= 0 &&
+           (request.resource.data.repostCount == (resource.data.get('repostCount', 0) + 1) ||
+            request.resource.data.repostCount == (resource.data.get('repostCount', 0) - 1)))) &&
+         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['viewCount']) ||
+          (request.resource.data.viewCount is int &&
+           request.resource.data.viewCount >= 0 &&
+           request.resource.data.viewCount == (resource.data.get('viewCount', 0) + 1))) &&
+         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['reportCount']) ||
+          (request.resource.data.reportCount is int &&
+           request.resource.data.reportCount >= 0 &&
+           request.resource.data.reportCount == resource.data.reportCount + 1)))
+      );
+
+      allow delete: if isAuthenticated() &&
+        (resource.data.authorId == request.auth.uid || isAdmin());
+
+      match /likes/{userId} {
+        allow read: if isAuthenticated();
+        allow create: if isOwner(userId) &&
+          request.resource.data.userId == request.auth.uid &&
+          request.resource.data.createdAt is int;
+        allow delete: if isOwner(userId) || isAdmin();
+      }
+
+      match /views/{userId} {
+        allow read: if isAuthenticated();
+        allow create: if isOwner(userId) &&
+          request.resource.data.userId == request.auth.uid &&
+          request.resource.data.createdAt is int;
+        allow update, delete: if false;
+      }
+
+      match /comments/{commentId} {
+        allow read: if isAuthenticated();
+        allow create: if isAuthenticated() &&
+          isValidCommunityComment(request.resource.data) &&
+          request.resource.data.postId == postId &&
+          request.resource.data.authorId == request.auth.uid;
+        allow update: if isAuthenticated() &&
+          (resource.data.authorId == request.auth.uid || isAdmin()) &&
+          isValidCommunityComment(request.resource.data) &&
+          request.resource.data.authorId == resource.data.authorId;
+        allow delete: if isAuthenticated() &&
+          (resource.data.authorId == request.auth.uid || isCommunityPostAuthor(postId) || isAdmin());
+      }
+    }
+
+    match /community_reposts/{repostId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+        hasNoPublicPii(request.resource.data) &&
+        !('id' in request.resource.data) &&
+        request.resource.data.reposterId == request.auth.uid &&
+        request.resource.data.postId is string && request.resource.data.postId.size() >= 1 && request.resource.data.postId.size() <= 128 &&
+        repostId == (request.auth.uid + '_' + request.resource.data.postId) &&
+        request.resource.data.reposterName is string && request.resource.data.reposterName.size() >= 1 && request.resource.data.reposterName.size() <= 100 &&
+        request.resource.data.reposterUsername is string && request.resource.data.reposterUsername.size() >= 1 && request.resource.data.reposterUsername.size() <= 64 &&
+        request.resource.data.originalAuthorId is string && request.resource.data.originalAuthorId.size() >= 1 && request.resource.data.originalAuthorId.size() <= 128 &&
+        request.resource.data.createdAt is int;
+      allow update: if false;
+      allow delete: if isAuthenticated() &&
+        (resource.data.reposterId == request.auth.uid || isAdmin());
+    }
+
+    match /community_hashtags/{tagLower} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+        isValidCommunityHashtag(tagLower, request.resource.data) &&
+        request.resource.data.postCount >= 1;
+      allow update: if isAuthenticated() &&
+        isValidCommunityHashtag(tagLower, request.resource.data) && (
+          isAdmin() ||
+          request.resource.data.postCount == resource.data.postCount + 1 ||
+          request.resource.data.postCount == resource.data.postCount - 1 ||
+          request.resource.data.postCount == resource.data.postCount
+        );
+      allow delete: if isAdmin();
+    }
+
+    match /community_reports/{reportId} {
+      allow read: if isAuthenticated() &&
+        (resource.data.reporterId == request.auth.uid || isAdmin());
+      allow create: if isAuthenticated() &&
+        request.resource.data.reporterId == request.auth.uid &&
+        request.resource.data.postId is string && request.resource.data.postId.size() >= 1 &&
+        request.resource.data.reason is string && request.resource.data.reason.size() >= 2 && request.resource.data.reason.size() <= 500 &&
+        request.resource.data.status == "OPEN" &&
+        request.resource.data.createdAt is int;
+      allow update, delete: if isAdmin();
+    }
+
+    match /user_follows/{followId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+        isValidUserFollow(followId, request.resource.data);
+      allow update: if false;
+      allow delete: if isAuthenticated() &&
+        (resource.data.followerId == request.auth.uid ||
+         resource.data.followedId == request.auth.uid ||
+         isAdmin());
+    }
+
+    // Schools: User-created school hubs with staff-posted updates & follower subscriptions
+    match /schools/{schoolId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated() &&
+        isValidSchool(request.resource.data) &&
+        request.resource.data.schoolId == schoolId &&
+        request.resource.data.ownerId == request.auth.uid &&
+        request.resource.data.followerCount == 0 &&
+        request.resource.data.postCount == 0 &&
+        (isAdmin() || !('isVerified' in request.resource.data) || request.resource.data.isVerified == false);
+
+      allow update: if isAuthenticated() && (
+        isAdmin() ||
+        (resource.data.ownerId == request.auth.uid &&
+         isValidSchool(request.resource.data) &&
+         request.resource.data.schoolId == resource.data.schoolId &&
+         request.resource.data.ownerId == resource.data.ownerId &&
+         request.resource.data.createdAt == resource.data.createdAt &&
+         (!('isVerified' in request.resource.data) ||
+           (request.resource.data.isVerified == false && !('isVerified' in resource.data)) ||
+           ('isVerified' in resource.data && request.resource.data.isVerified == resource.data.isVerified))) ||
+        (request.resource.data.ownerId == resource.data.ownerId &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['followerCount', 'updatedAt']) &&
+         request.resource.data.followerCount is int &&
+         request.resource.data.followerCount >= 0 &&
+         (request.resource.data.followerCount == resource.data.followerCount + 1 ||
+          request.resource.data.followerCount == resource.data.followerCount - 1)) ||
+        (isSchoolStaff(schoolId) &&
+         request.resource.data.ownerId == resource.data.ownerId &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['postCount', 'updatedAt']) &&
+         request.resource.data.postCount is int &&
+         request.resource.data.postCount >= 0 &&
+         (request.resource.data.postCount == resource.data.postCount + 1 ||
+          request.resource.data.postCount == resource.data.postCount - 1))
+      );
+
+      allow delete: if isAuthenticated() &&
+        (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      match /posts/{postId} {
+        allow read: if isAuthenticated();
+
+        allow create: if isAuthenticated() &&
+          isValidSchoolPost(request.resource.data) &&
+          request.resource.data.schoolId == schoolId &&
+          request.resource.data.authorId == request.auth.uid &&
+          (isSchoolStaff(schoolId) || isAdmin()) &&
+          request.resource.data.likeCount == 0 &&
+          request.resource.data.commentCount == 0;
+
+        allow update: if isAuthenticated() && (
+          isAdmin() ||
+          (resource.data.authorId == request.auth.uid &&
+           isValidSchoolPost(request.resource.data) &&
+           request.resource.data.schoolId == resource.data.schoolId &&
+           request.resource.data.authorId == resource.data.authorId &&
+           request.resource.data.createdAt == resource.data.createdAt) ||
+          (request.resource.data.authorId == resource.data.authorId &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount', 'commentCount', 'updatedAt']) &&
+           (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['likeCount']) ||
+            (request.resource.data.likeCount is int &&
+             request.resource.data.likeCount >= 0 &&
+             (request.resource.data.likeCount == resource.data.likeCount + 1 ||
+              request.resource.data.likeCount == resource.data.likeCount - 1))) &&
+           (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['commentCount']) ||
+            (request.resource.data.commentCount is int &&
+             request.resource.data.commentCount >= 0 &&
+             (request.resource.data.commentCount == resource.data.commentCount + 1 ||
+              request.resource.data.commentCount == resource.data.commentCount - 1))))
+        );
+
+        allow delete: if isAuthenticated() &&
+          (resource.data.authorId == request.auth.uid || isSchoolOwner(schoolId) || isAdmin());
+
+        match /likes/{userId} {
+          allow read: if isAuthenticated();
+          allow create: if isOwner(userId) &&
+            request.resource.data.userId == request.auth.uid &&
+            request.resource.data.createdAt is int;
+          allow delete: if isOwner(userId) || isAdmin();
+        }
+
+        match /comments/{commentId} {
+          allow read: if isAuthenticated();
+          allow create: if isAuthenticated() &&
+            isValidSchoolComment(request.resource.data) &&
+            request.resource.data.schoolId == schoolId &&
+            request.resource.data.postId == postId &&
+            request.resource.data.authorId == request.auth.uid;
+          allow update: if isAuthenticated() &&
+            (resource.data.authorId == request.auth.uid || isAdmin()) &&
+            isValidSchoolComment(request.resource.data) &&
+            request.resource.data.authorId == resource.data.authorId;
+          allow delete: if isAuthenticated() &&
+            (resource.data.authorId == request.auth.uid || isSchoolOwner(schoolId) || isAdmin());
+        }
+      }
+    }
+
+    match /school_follows/{followId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+        isValidSchoolFollow(followId, request.resource.data);
+      allow update: if false;
+      allow delete: if isAuthenticated() &&
+        (resource.data.userId == request.auth.uid || isAdmin());
     }
   }
 }

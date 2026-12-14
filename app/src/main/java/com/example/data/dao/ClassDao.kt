@@ -49,6 +49,9 @@ interface ClassDao {
     @Query("UPDATE classes SET lessonCount = :count WHERE classId = :classId")
     suspend fun updateLessonCount(classId: String, count: Int)
 
+    @Query("UPDATE classes SET pinnedAnnouncement = :announcement, pinnedAnnouncementAt = :updatedAt WHERE classId = :classId")
+    suspend fun updatePinnedAnnouncement(classId: String, announcement: String, updatedAt: Long)
+
     @Query("DELETE FROM classes WHERE classId = :classId")
     suspend fun deleteClassById(classId: String)
 

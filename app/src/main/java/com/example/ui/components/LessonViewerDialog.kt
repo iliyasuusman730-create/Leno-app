@@ -64,12 +64,14 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -177,21 +179,21 @@ fun LessonViewerDialog(
         scrollState.scrollTo(0)
     }
 
-    LaunchedEffect(scrollState.value) {
-        val current = scrollState.value
-        val delta = current - lastScrollValue
-        if (current < 60 || (scrollState.maxValue > 0 && scrollState.maxValue - current < 100)) {
-            isChromeVisible = true
-        } else if (delta > 28 && current > 80) {
-            isChromeVisible = false
-        } else if (delta < -20) {
-            isChromeVisible = true
+    LaunchedEffect(scrollState) {
+        snapshotFlow { scrollState.value }.collect { current ->
+            val delta = current - lastScrollValue
+            if (current < 60 || (scrollState.maxValue > 0 && scrollState.maxValue - current < 100)) {
+                isChromeVisible = true
+            } else if (delta > 28 && current > 80) {
+                isChromeVisible = false
+            } else if (delta < -20) {
+                isChromeVisible = true
+            }
+            lastScrollValue = current
         }
-        lastScrollValue = current
     }
 
     val parsedBlocks = remember(lesson.lessonId, lesson.content) { parseLessonContentToBlocks(lesson.content) }
-    val hasEmbeddedQuiz = remember(parsedBlocks) { parsedBlocks.any { it is LessonBlock.QuizBlock } }
     val estimatedMins = remember(lesson.lessonId, lesson.content) {
         CurriculumSectionHelper.estimateReadingMinutes(lesson)
     }
@@ -228,10 +230,14 @@ fun LessonViewerDialog(
     val quizText = if (isDark || readerThemeMode == 2) Color(0xFFFDE68A) else Color(0xFFB45309)
     val quizIconTint = if (isDark || readerThemeMode == 2) Color(0xFFFBBF24) else Color(0xFFD97706)
 
-    val scrollProgress = if (scrollState.maxValue > 0) {
-        (scrollState.value.toFloat() / scrollState.maxValue.toFloat()).coerceIn(0f, 1f)
-    } else {
-        ((currentIdx + 1).toFloat() / orderedLessons.size.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+    val scrollProgress by remember(currentIdx, orderedLessons.size) {
+        derivedStateOf {
+            if (scrollState.maxValue > 0) {
+                (scrollState.value.toFloat() / scrollState.maxValue.toFloat()).coerceIn(0f, 1f)
+            } else {
+                ((currentIdx + 1).toFloat() / orderedLessons.size.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+            }
+        }
     }
 
     Dialog(
@@ -493,93 +499,6 @@ fun LessonViewerDialog(
                             }
                         }
                     )
-
-                    // Fallback practice self-check quiz when teacher did not embed one
-                    if (!hasEmbeddedQuiz) {
-                        Spacer(modifier = Modifier.height(16.dp))
-                        val defaultQuestion = remember(parentClass.subject, lesson.title) {
-                            when {
-                                parentClass.subject.contains("Math", ignoreCase = true) -> {
-                                    Triple(
-                                        "Maths Drill: When evaluating algebraic expressions and equations, which order of operations applies?",
-                                        listOf("BODMAS / PEMDAS (Brackets & Powers first)", "Evaluate random terms first", "Addition always precedes parentheses", "Left-to-right ignoring signs"),
-                                        0
-                                    )
-                                }
-                                parentClass.subject.contains("Physic", ignoreCase = true) -> {
-                                    Triple(
-                                        "Physics Concept Check: According to Newton's Second Law, how is net force related to mass and acceleration?",
-                                        listOf("F = m × a (Net force equals mass times acceleration)", "Force is independent of acceleration", "Force decreases as mass increases for constant acceleration", "Acceleration is zero whenever force is applied"),
-                                        0
-                                    )
-                                }
-                                parentClass.subject.contains("Chem", ignoreCase = true) -> {
-                                    Triple(
-                                        "Chemistry Check: In balanced chemical equations, which fundamental law requires atom count to be conserved on both sides?",
-                                        listOf("Law of Conservation of Mass", "Law of Multiple Proportions", "Avogadro's hypothesis only", "Graham's Law of Diffusion"),
-                                        0
-                                    )
-                                }
-                                parentClass.subject.contains("English", ignoreCase = true) || parentClass.subject.contains("Grammar", ignoreCase = true) || parentClass.subject.contains("Literature", ignoreCase = true) -> {
-                                    Triple(
-                                        "English Drill: In sentence structure and syntax, which grammatical rule ensures proper agreement between subject and verb?",
-                                        listOf("Subject-Verb Concord (singular subject takes singular verb)", "Random capitalization of nouns", "Hyperbolic figurative language", "Inverting tense midway through a paragraph"),
-                                        0
-                                    )
-                                }
-                                parentClass.subject.contains("Bio", ignoreCase = true) -> {
-                                    Triple(
-                                        "Biology Check: In cellular biology, which organelle is known as the powerhouse of the cell for generating ATP?",
-                                        listOf("Mitochondria", "Ribosome", "Endoplasmic Reticulum", "Centrosome"),
-                                        0
-                                    )
-                                }
-                                parentClass.subject.contains("Quran", ignoreCase = true) || parentClass.subject.contains("Islam", ignoreCase = true) -> {
-                                    Triple(
-                                        "Comprehension Check: What is the primary objective of studying the rules and verses covered in this lesson?",
-                                        listOf("Reciting with precise Tajweed pronunciation and deep reflection", "Reciting as fast as possible without pauses", "Skipping elongation and stop signs", "Memorizing without understanding"),
-                                        0
-                                    )
-                                }
-                                parentClass.subject.contains("JAMB", ignoreCase = true) -> {
-                                    Triple(
-                                        "JAMB Exam Drill: In examination preparation for this topic, what approach gives the highest score?",
-                                        listOf("Active recall, solving past questions, and unit verification", "Guessing without eliminating wrong options", "Spending 25 minutes on a single question", "Skipping all practice drills"),
-                                        0
-                                    )
-                                }
-                                parentClass.subject.contains("Computer", ignoreCase = true) || parentClass.subject.contains("Online", ignoreCase = true) || parentClass.subject.contains("Skill", ignoreCase = true) -> {
-                                    Triple(
-                                        "Practical Check: In technology and digital skills, what ensures project reliability and success?",
-                                        listOf("Clean structure, descriptive naming, and iterative testing", "Shipping code without testing", "Hardcoding temporary values permanently", "Ignoring system errors"),
-                                        0
-                                    )
-                                }
-                                else -> {
-                                    Triple(
-                                        "Self-Check: Based on Lesson ${lesson.orderIndex} (${lesson.title}), what is most critical for mastery?",
-                                        listOf("Understanding core concepts and actively applying the steps", "Memorizing text without understanding principles", "Ignoring diagrams and notes", "Never reviewing past lessons"),
-                                        0
-                                    )
-                                }
-                            }
-                        }
-
-                        QuizBlockView(
-                            question = defaultQuestion.first,
-                            options = defaultQuestion.second,
-                            correctIndex = defaultQuestion.third,
-                            isInteractive = true,
-                            onAnswerChecked = { isCorrect ->
-                                if (isCorrect) {
-                                    quizScore = "1/1"
-                                    if (currentUserId.isNotBlank()) {
-                                        LessonProgressManager.saveQuizScore(context, currentUserId, parentClass.classId, lesson.lessonId, 1, 1)
-                                    }
-                                }
-                            }
-                        )
-                    }
 
                     Spacer(modifier = Modifier.height(16.dp))
 
