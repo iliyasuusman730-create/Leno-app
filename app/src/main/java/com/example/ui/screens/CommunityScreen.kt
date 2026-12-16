@@ -388,6 +388,7 @@ fun CommunityScreen(
         helpStatusFilter,
         helpTopicFilter,
         followedIds,
+        followedSchoolIds,
         blockedIds,
         currentUser?.userId,
         usersMap,
@@ -430,7 +431,9 @@ fun CommunityScreen(
             }
             feedFilter == "Following" -> {
                 val authored = posts.filter { post ->
-                    post.authorId in followedIds || (myUid != null && post.authorId == myUid)
+                    post.authorId in followedIds ||
+                        (myUid != null && post.authorId == myUid) ||
+                        (post.schoolId.isNotBlank() && post.schoolId in followedSchoolIds)
                 }.map { post ->
                     CommunityFeedEntry(
                         key = "post_${post.id}",
@@ -1445,7 +1448,8 @@ fun CommunityScreen(
                                 onReportClick = { postToReport = post },
                                 onBlockUserClick = if (!isSelfPost && post.authorId.isNotBlank() && post.authorId != com.example.data.LenoRepository.OFFICIAL_LENO_ID) {
                                     { postToBlockAuthor = post }
-                                } else null
+                                } else null,
+                                onSchoolClick = { sId -> viewModel.openSchoolDetail(sId) }
                             )
                         }
 

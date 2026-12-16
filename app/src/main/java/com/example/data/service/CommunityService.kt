@@ -401,7 +401,9 @@ open class CommunityService(
         helpTopic: String = "",
         postAsOfficial: Boolean = false,
         videoUrl: String = "",
-        videoDurationSec: Int = 0
+        videoDurationSec: Int = 0,
+        schoolId: String = "",
+        schoolName: String = ""
     ): Result<CommunityPost> = withContext(Dispatchers.IO) {
         val authUid = getAuthUid()
             ?: return@withContext Result.failure(Exception(cloudAuthRequiredMessage(author.googleEmail, "post in Community")))
@@ -492,6 +494,14 @@ open class CommunityService(
                 "createdAt" to now,
                 "updatedAt" to now
             )
+            val cleanSchoolId = schoolId.trim().take(128)
+            val cleanSchoolName = schoolName.trim().take(120)
+            if (cleanSchoolId.isNotBlank()) {
+                postMap["schoolId"] = cleanSchoolId
+            }
+            if (cleanSchoolName.isNotBlank()) {
+                postMap["schoolName"] = cleanSchoolName
+            }
 
             db.collection(COLLECTION_POSTS).document(postId).set(postMap).await()
 
@@ -522,6 +532,8 @@ open class CommunityService(
                 acceptedSolverName = "",
                 acceptedSolverUsername = "",
                 solvedAt = 0L,
+                schoolId = cleanSchoolId,
+                schoolName = cleanSchoolName,
                 likeCount = 0L,
                 commentCount = 0L,
                 reportCount = 0L,

@@ -33,6 +33,8 @@ data class CommunityPost(
     val acceptedSolverName: String = "",
     val acceptedSolverUsername: String = "",
     val solvedAt: Long = 0L,
+    val schoolId: String = "",
+    val schoolName: String = "",
     val likeCount: Long = 0L,
     val commentCount: Long = 0L,
     val repostCount: Long = 0L,

@@ -159,6 +159,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import coil.compose.AsyncImage
 import com.example.data.LenoRepository
 import com.example.data.entity.MessageEntity
@@ -421,20 +423,26 @@ fun ChatDetailScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            try {
-                val file = File(context.cacheDir, "gallery_photo_${System.currentTimeMillis()}.jpg")
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(file).use { output ->
-                        input.copyTo(output)
+            coroutineScope.launch(Dispatchers.IO) {
+                try {
+                    val file = File(context.cacheDir, "gallery_photo_${System.currentTimeMillis()}.jpg")
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(file).use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                    withContext(Dispatchers.Main) {
+                        selectedPhotoFile = file
+                        photoErrorMessage = null
+                        showPhotoPickerModal = false
+                        showImagePreviewDialog = true
+                    }
+                } catch (e: Exception) {
+                    Log.e("ChatDetailScreen", "Error reading gallery image: ${e.message}")
+                    withContext(Dispatchers.Main) {
+                        photoErrorMessage = "Unable to read selected gallery image."
                     }
                 }
-                selectedPhotoFile = file
-                photoErrorMessage = null
-                showPhotoPickerModal = false
-                showImagePreviewDialog = true
-            } catch (e: Exception) {
-                Log.e("ChatDetailScreen", "Error reading gallery image: ${e.message}")
-                photoErrorMessage = "Unable to read selected gallery image."
             }
         }
     }
@@ -443,21 +451,27 @@ fun ChatDetailScreen(
         contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap: Bitmap? ->
         if (bitmap != null) {
-            try {
-                val photoFile = File(context.cacheDir, "camera_photo_${System.currentTimeMillis()}.jpg")
-                FileOutputStream(photoFile).use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
-                }
-                selectedPhotoFile = photoFile
-                photoErrorMessage = null
-                showPhotoPickerModal = false
-                showImagePreviewDialog = true
-            } catch (e: Exception) {
-                Log.e("ChatDetailScreen", "Error saving camera photo: ${e.message}")
-                val msg = "Failed to save camera photo."
-                photoErrorMessage = msg
-                if (!showPhotoPickerModal) {
-                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            coroutineScope.launch(Dispatchers.IO) {
+                try {
+                    val photoFile = File(context.cacheDir, "camera_photo_${System.currentTimeMillis()}.jpg")
+                    FileOutputStream(photoFile).use { out ->
+                        bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                    }
+                    withContext(Dispatchers.Main) {
+                        selectedPhotoFile = photoFile
+                        photoErrorMessage = null
+                        showPhotoPickerModal = false
+                        showImagePreviewDialog = true
+                    }
+                } catch (e: Exception) {
+                    Log.e("ChatDetailScreen", "Error saving camera photo: ${e.message}")
+                    val msg = "Failed to save camera photo."
+                    withContext(Dispatchers.Main) {
+                        photoErrorMessage = msg
+                        if (!showPhotoPickerModal) {
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 }
             }
         } else {
@@ -1795,8 +1809,10 @@ fun ChatDetailScreen(
                         if (file != null && !isUploadingPhoto) {
                             isUploadingPhoto = true
                             coroutineScope.launch {
-                                val storageUrl = viewModel.uploadChatImageFile(file, chatId = partnerId)
-                                    ?: convertFileToBase64DataUrl(file)
+                                val storageUrl = withContext(Dispatchers.IO) {
+                                    viewModel.uploadChatImageFile(file, chatId = partnerId)
+                                        ?: convertFileToBase64DataUrl(file)
+                                }
                                 if (isOfficialAccount && isAuthorizedOfficialPoster) {
                                     viewModel.broadcastOfficialAnnouncement(
                                         title = "Official Announcement",

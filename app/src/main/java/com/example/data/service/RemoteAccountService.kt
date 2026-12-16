@@ -22,12 +22,15 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -40,6 +43,8 @@ import java.util.UUID
  * All operations are bounded by timeouts to guarantee the UI is snappy and never hangs.
  */
 open class RemoteAccountService {
+
+    private val accountServiceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val _lessonSeenByMap = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
     val lessonSeenByMap: StateFlow<Map<String, Set<String>>> = _lessonSeenByMap.asStateFlow()
@@ -4174,17 +4179,22 @@ open class RemoteAccountService {
                         Log.w(TAG, "listenToAllUsers error: ${error.message}")
                         return@addSnapshotListener
                     }
-                    val pairs = snapshot?.documents
-                        ?.mapNotNull { doc -> docToUser(doc.data, doc.id)?.let { doc.id to it } }
-                        .orEmpty()
-                    val canonicalList = deduplicateCanonicalUsers(pairs)
-                    val activeUserIds = canonicalList.map { it.userId }.toSet()
-                    val removedIds = snapshot?.documentChanges
-                        ?.filter { it.type == DocumentChange.Type.REMOVED }
-                        ?.map { it.document.id }
-                        ?.filter { it.isNotBlank() && it !in activeUserIds }
-                        .orEmpty()
-                    onUpdate(canonicalList, removedIds)
+                    if (snapshot == null) return@addSnapshotListener
+                    accountServiceScope.launch {
+                        try {
+                            val pairs = snapshot.documents
+                                .mapNotNull { doc -> docToUser(doc.data, doc.id)?.let { doc.id to it } }
+                            val canonicalList = deduplicateCanonicalUsers(pairs)
+                            val activeUserIds = canonicalList.map { it.userId }.toSet()
+                            val removedIds = snapshot.documentChanges
+                                .filter { it.type == DocumentChange.Type.REMOVED }
+                                .map { it.document.id }
+                                .filter { it.isNotBlank() && it !in activeUserIds }
+                            onUpdate(canonicalList, removedIds)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "listenToAllUsers background process error: ${e.message}")
+                        }
+                    }
                 }
         } catch (e: Exception) {
             if (isDatabaseNotProvisioned(e)) markDatabaseNotProvisioned()

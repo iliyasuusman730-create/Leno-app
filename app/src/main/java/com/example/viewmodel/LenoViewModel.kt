@@ -4360,6 +4360,7 @@ class LenoViewModel @JvmOverloads constructor(
         school: School,
         text: String,
         imageUri: Uri?,
+        shareToCommunity: Boolean = true,
         context: android.content.Context,
         onResult: (Boolean, String) -> Unit
     ) {
@@ -4401,7 +4402,30 @@ class LenoViewModel @JvmOverloads constructor(
                             if (item.schoolId == school.schoolId) item.copy(postCount = item.postCount + 1L) else item
                         }
                     }
-                    onResult(true, "School update posted")
+
+                    if (shareToCommunity) {
+                        try {
+                            val knownUsers = (allUsers.value + chatPartners.value + listOf(author)).distinctBy { it.userId }
+                            val commRes = repository.communityService.createPost(
+                                author = author,
+                                text = text,
+                                imageUrl = uploadedUrl,
+                                cachedUsers = knownUsers,
+                                postType = CommunityPost.POST_TYPE_STANDARD,
+                                schoolId = school.schoolId,
+                                schoolName = school.name
+                            )
+                            if (commRes.isSuccess) {
+                                commRes.getOrNull()?.let { commPost ->
+                                    _communityPosts.value = (listOf(commPost) + _communityPosts.value).distinctBy { it.id }
+                                }
+                            }
+                        } catch (e: Exception) {
+                            Log.w("LenoViewModel", "Community mirror of school update notice: ${e.message}")
+                        }
+                    }
+
+                    onResult(true, if (shareToCommunity) "School update posted & shared to Community timeline!" else "School update posted")
                 } else {
                     onResult(false, res.exceptionOrNull()?.message ?: "Could not post school update.")
                 }

@@ -59,6 +59,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -752,8 +754,8 @@ fun SchoolDetailDialog(
         SchoolPostComposerDialog(
             schoolName = school.name,
             onDismiss = { showPostComposer = false },
-            onPublish = { text, imageUri, onDone ->
-                viewModel.createSchoolPost(school, text, imageUri, context) { ok, msg ->
+            onPublish = { text, imageUri, shareToCommunity, onDone ->
+                viewModel.createSchoolPost(school, text, imageUri, shareToCommunity, context) { ok, msg ->
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     onDone(ok, msg)
                 }
@@ -1246,11 +1248,12 @@ private fun SchoolPostCard(
 private fun SchoolPostComposerDialog(
     schoolName: String,
     onDismiss: () -> Unit,
-    onPublish: (text: String, imageUri: Uri?, onDone: (Boolean, String) -> Unit) -> Unit
+    onPublish: (text: String, imageUri: Uri?, shareToCommunity: Boolean, onDone: (Boolean, String) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
     var text by remember { mutableStateOf("") }
     var imageUri by remember { mutableStateOf<Uri?>(null) }
+    var shareToCommunity by remember { mutableStateOf(true) }
     var isPosting by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(
@@ -1312,13 +1315,44 @@ private fun SchoolPostComposerDialog(
                         Text("Attach Photo", fontSize = 12.5.sp)
                     }
                 }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { shareToCommunity = !shareToCommunity }
+                        .padding(vertical = 4.dp, horizontal = 2.dp)
+                        .testTag("school_post_share_to_community_toggle")
+                ) {
+                    Checkbox(
+                        checked = shareToCommunity,
+                        onCheckedChange = { shareToCommunity = it },
+                        colors = CheckboxDefaults.colors(checkedColor = LenoPrimary),
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "Share to Community timeline",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Also show this update to members and followers on their feed",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
                     isPosting = true
-                    onPublish(text, imageUri) { ok, _ ->
+                    onPublish(text, imageUri, shareToCommunity) { ok, _ ->
                         isPosting = false
                         if (ok) onDismiss()
                     }

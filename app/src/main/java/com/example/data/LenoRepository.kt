@@ -4759,7 +4759,7 @@ class LenoRepository(
 
     fun listenToAllUsers(): ListenerRegistration? =
         remoteAccountService.listenToAllUsers(1500) { remoteUsers, removedIds ->
-            repositoryScope.launch {
+            repositoryScope.launch(Dispatchers.IO) {
                 val activeUid = sessionManager?.getActiveUserId().orEmpty()
                 val validRemote = remoteUsers.filter { u ->
                     u.userId != activeUid &&

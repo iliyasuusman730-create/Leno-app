@@ -142,6 +142,8 @@ service cloud.firestore {
         (!('acceptedSolverName' in data) || (data.acceptedSolverName is string && data.acceptedSolverName.size() <= 100)) &&
         (!('acceptedSolverUsername' in data) || (data.acceptedSolverUsername is string && data.acceptedSolverUsername.size() <= 64)) &&
         (!('solvedAt' in data) || (data.solvedAt is int && data.solvedAt >= 0)) &&
+        (!('schoolId' in data) || (data.schoolId is string && data.schoolId.size() <= 128)) &&
+        (!('schoolName' in data) || (data.schoolName is string && data.schoolName.size() <= 120)) &&
         data.likeCount is int && data.likeCount >= 0 &&
         data.commentCount is int && data.commentCount >= 0 &&
         (!('repostCount' in data) || (data.repostCount is int && data.repostCount >= 0)) &&

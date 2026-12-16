@@ -1676,19 +1676,31 @@ fun TypingIndicatorBubble(
 
 internal fun convertFileToBase64DataUrl(file: File): String {
     return try {
-        val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return file.absolutePath
+        val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, boundsOptions)
         val maxDimension = 800
+        var sampleSize = 1
+        while ((boundsOptions.outWidth / (sampleSize * 2)) >= maxDimension ||
+            (boundsOptions.outHeight / (sampleSize * 2)) >= maxDimension
+        ) {
+            sampleSize *= 2
+        }
+        val decodeOptions = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        val bitmap = BitmapFactory.decodeFile(file.absolutePath, decodeOptions) ?: return file.absolutePath
         val width = bitmap.width
         val height = bitmap.height
         val scaledBitmap = if (width > maxDimension || height > maxDimension) {
             val ratio = width.toFloat() / height.toFloat()
             val (newWidth, newHeight) = if (width > height) {
-                maxDimension to (maxDimension / ratio).toInt()
+                maxDimension to (maxDimension / ratio).toInt().coerceAtLeast(1)
             } else {
-                (maxDimension * ratio).toInt() to maxDimension
+                (maxDimension * ratio).toInt().coerceAtLeast(1) to maxDimension
             }
             val scaled = Bitmap.createScaledBitmap(bitmap, newWidth, newHeight, true)
-            bitmap.recycle()
+            if (scaled != bitmap) bitmap.recycle()
             scaled
         } else {
             bitmap

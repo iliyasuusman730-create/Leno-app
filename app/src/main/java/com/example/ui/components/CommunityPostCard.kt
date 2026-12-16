@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.BookmarkBorder
@@ -73,6 +74,7 @@ import com.example.data.model.CommunityPost
 import com.example.ui.theme.LenoPostLikeActive
 import com.example.ui.theme.LenoPrimary
 import com.example.ui.theme.LenoPrimaryDark
+import com.example.ui.theme.LenoPrimaryLight
 import com.example.ui.theme.LenoPrimaryVeryLight
 import com.example.ui.theme.LocalLenoDarkTheme
 import com.example.util.TimeUtils
@@ -142,6 +144,7 @@ fun CommunityPostCard(
     onDeleteClick: () -> Unit,
     onReportClick: () -> Unit,
     onBlockUserClick: (() -> Unit)? = null,
+    onSchoolClick: ((String) -> Unit)? = null,
     showBottomDivider: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -532,6 +535,42 @@ fun CommunityPostCard(
                                     color = if (isDark) Color(0xFF8CE9C6) else LenoPrimaryDark,
                                     maxLines = 1,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (post.schoolName.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = LenoPrimary.copy(alpha = if (isDark) 0.22f else 0.12f),
+                            border = BorderStroke(1.dp, LenoPrimary.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .padding(end = 8.dp, bottom = 6.dp)
+                                .clip(RoundedCornerShape(50))
+                                .clickable(enabled = onSchoolClick != null && post.schoolId.isNotBlank()) {
+                                    onSchoolClick?.invoke(post.schoolId)
+                                }
+                                .testTag("community_post_school_badge_${post.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Default.School,
+                                    contentDescription = null,
+                                    tint = if (isDark) LenoPrimaryLight else LenoPrimaryDark,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "${post.schoolName} · School Update",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isDark) LenoPrimaryLight else LenoPrimaryDark,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
