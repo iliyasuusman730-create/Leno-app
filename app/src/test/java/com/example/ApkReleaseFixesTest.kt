@@ -19,7 +19,7 @@ class ApkReleaseFixesTest {
 
     @Test
     fun googleAuthHelper_verifiesRegisteredSha1AndGeneratesActionableDiagnostic() {
-        val registeredSha1 = "D6:19:C4:2C:3C:AD:17:CE:FB:34:4E:81:94:FA:43:A0:06:BE:B6:2F"
+        val registeredSha1 = "00:33:0C:F7:55:2F:31:03:2A:98:C2:03:AC:C8:16:82:18:76:93:11"
         val unknownSha1 = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD"
 
         assertTrue(GoogleAuthHelper.isRegisteredSigningSha1(registeredSha1))

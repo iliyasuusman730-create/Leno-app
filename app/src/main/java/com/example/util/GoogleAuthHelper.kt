@@ -37,7 +37,7 @@ import java.security.MessageDigest
 
 object GoogleAuthHelper {
     private const val TAG = "Auth"
-    internal const val KNOWN_REGISTERED_SHA1 = "D619C42C3CAD17CEFB344E8194FA43A006BEB62F"
+    internal const val KNOWN_REGISTERED_SHA1 = "00330CF7552F31032A98C203ACC8168218769311"
 
     private tailrec fun Context.findActivity(): Activity? = when (this) {
         is Activity -> this
