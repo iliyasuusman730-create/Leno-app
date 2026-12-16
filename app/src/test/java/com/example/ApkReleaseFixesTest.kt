@@ -4,7 +4,6 @@ import com.example.data.dao.UserDao
 import com.example.data.entity.LessonEntity
 import com.example.data.entity.UserEntity
 import com.example.util.CurriculumSectionHelper
-import com.example.util.GoogleAuthHelper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -17,30 +16,7 @@ import org.junit.Test
 
 class ApkReleaseFixesTest {
 
-    @Test
-    fun googleAuthHelper_verifiesRegisteredSha1AndGeneratesActionableDiagnostic() {
-        val registeredSha1 = "00:33:0C:F7:55:2F:31:03:2A:98:C2:03:AC:C8:16:82:18:76:93:11"
-        val unknownSha1 = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD"
 
-        assertTrue(GoogleAuthHelper.isRegisteredSigningSha1(registeredSha1))
-        assertFalse(GoogleAuthHelper.isRegisteredSigningSha1(unknownSha1))
-
-        val diagnosticForUnregistered = GoogleAuthHelper.buildCancellationDiagnosticMessage(
-            rawMessage = "User cancelled",
-            signingSha1 = unknownSha1
-        )
-        assertNotNull(diagnosticForUnregistered)
-        assertTrue(diagnosticForUnregistered!!.contains("signing SHA-1"))
-        assertTrue(diagnosticForUnregistered.contains(unknownSha1))
-        assertTrue(diagnosticForUnregistered.contains("Firebase Console"))
-
-        val diagnosticForCooldown = GoogleAuthHelper.buildCancellationDiagnosticMessage(
-            rawMessage = "Too many attempts or blocked cooldown",
-            signingSha1 = registeredSha1
-        )
-        assertNotNull(diagnosticForCooldown)
-        assertTrue(diagnosticForCooldown!!.contains("Google Play Services"))
-    }
 
     @Test
     fun userDao_upsertRemoteUsersSafely_neverOverwritesNewerLocalProfileEdits() = runBlocking {

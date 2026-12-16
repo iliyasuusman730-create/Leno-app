@@ -59,52 +59,6 @@ object GoogleAuthHelper {
         }
     }
 
-    @Suppress("DEPRECATION")
-    fun getAppSigningSha1(context: Context): String? {
-        return try {
-            val pm = context.packageManager
-            val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val info = pm.getPackageInfo(
-                    context.packageName,
-                    PackageManager.GET_SIGNING_CERTIFICATES
-                )
-                val signingInfo = info.signingInfo ?: return null
-                if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners else signingInfo.signingCertificateHistory
-            } else {
-                val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
-                info.signatures
-            }
-            val certBytes = signatures?.firstOrNull()?.toByteArray() ?: return null
-            val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
-            digest.joinToString(":") { b -> "%02X".format(b) }
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    internal fun isRegisteredSigningSha1(sha1: String?): Boolean {
-        if (sha1.isNullOrBlank()) return true
-        val normalized = sha1.replace(":", "").trim().uppercase()
-        return normalized == KNOWN_REGISTERED_SHA1
-    }
-
-    internal fun buildCancellationDiagnosticMessage(
-        rawMessage: String?,
-        signingSha1: String?
-    ): String? {
-        if (!signingSha1.isNullOrBlank() && !isRegisteredSigningSha1(signingSha1)) {
-            return "Google Sign-In cannot verify this APK because its signing SHA-1 ($signingSha1) is not added in Firebase Console -> Project Settings -> Android App."
-        }
-        val lower = rawMessage?.lowercase().orEmpty()
-        return when {
-            "blocked" in lower || "cooldown" in lower || "too many" in lower ->
-                "Google Sign-In is temporarily paused by Google Play Services. Please wait a moment and try again."
-            "developer" in lower || "10:" in lower || "28444" in lower || "reauth" in lower ->
-                "Google Sign-In could not verify the app configuration (${rawMessage ?: "developer error"})."
-            else -> null
-        }
-    }
-
     fun resolveFirebaseUserEmail(user: FirebaseUser?): String? {
         if (user == null) return null
         val direct = user.email?.trim()?.lowercase()?.takeIf { it.contains("@") }
@@ -306,14 +260,8 @@ object GoogleAuthHelper {
                 }
             } catch (e: GetCredentialCancellationException) {
                 if (transitionStarted) onSignInAborted()
-                val sha1 = getAppSigningSha1(activity)
-                val diagnostic = buildCancellationDiagnosticMessage(e.message, sha1)
-                Log.w(TAG, "Google Sign-In flow cancelled (sha1=$sha1): ${e.message}", e)
-                if (diagnostic != null) {
-                    onAuthError(diagnostic)
-                } else {
-                    onAuthCancelled()
-                }
+                Log.w(TAG, "Google Sign-In flow cancelled: ${e.message}", e)
+                onAuthCancelled()
             } catch (e: NoCredentialException) {
                 if (transitionStarted) onSignInAborted()
                 Log.w(TAG, "No Google credential available on device: ${e.message}", e)
@@ -323,14 +271,8 @@ object GoogleAuthHelper {
                 throw e
             } catch (e: Exception) {
                 if (transitionStarted) onSignInAborted()
-                val sha1 = getAppSigningSha1(activity)
-                Log.e(TAG, "Google Sign-In failed (sha1=$sha1)", e)
-                val diagnostic = if (!sha1.isNullOrBlank() && !isRegisteredSigningSha1(sha1)) {
-                    "Google Sign-In failed (${e.localizedMessage ?: "error"}). Check that this APK's SHA-1 ($sha1) is registered in Firebase Console."
-                } else {
-                    e.localizedMessage ?: "Google Sign-In failed. Please try again."
-                }
-                onAuthError(diagnostic)
+                Log.e(TAG, "Google Sign-In failed", e)
+                onAuthError(e.localizedMessage ?: "Google Sign-In failed. Please try again.")
             }
         }
     }
