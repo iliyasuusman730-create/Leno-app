@@ -1,0 +1,100 @@
+{
+  "project_info": {
+    "project_number": "92383670612",
+    "project_id": "leno-9235f",
+    "storage_bucket": "leno-9235f.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:92383670612:android:23fc556e98ea1440a498c1",
+        "android_client_info": {
+          "package_name": "Com.leno.chat"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "92383670612-3bas9sv181cv614bfij4u3lrbr564dbf.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "Com.leno.chat",
+            "certificate_hash": "d619c42c3cad17cefb344e8194fa43a006beb62f"
+          }
+        },
+        {
+          "client_id": "92383670612-7npekk6okekep8k9nbvn24b4pafq7nib.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB9oI7Amr9C8WqUBgpettT6UA23d89qMao"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "92383670612-7npekk6okekep8k9nbvn24b4pafq7nib.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:92383670612:android:1dca9a08724bb1d5a498c1",
+        "android_client_info": {
+          "package_name": "com.aistudio.lenochat.xkdfzq"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "92383670612-3pomor8d6p3htutjn9mt8h1tv3kbtgts.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.lenochat.xkdfzq",
+            "certificate_hash": "00330cf7552f31032a98c203acc8168218769311"
+          }
+        },
+        {
+          "client_id": "92383670612-gpr30m6dnhq07gn08dop135mgnalag6l.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.lenochat.xkdfzq",
+            "certificate_hash": "f4951f2c19a4fbacaee1f7f37cd70910d5101d2b"
+          }
+        },
+        {
+          "client_id": "92383670612-tt3cjc6tt30hcojnh6jmch3ps66rfumq.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.lenochat.xkdfzq",
+            "certificate_hash": "d619c42c3cad17cefb344e8194fa43a006beb62f"
+          }
+        },
+        {
+          "client_id": "92383670612-7npekk6okekep8k9nbvn24b4pafq7nib.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB9oI7Amr9C8WqUBgpettT6UA23d89qMao"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "92383670612-7npekk6okekep8k9nbvn24b4pafq7nib.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
