@@ -17,10 +17,6 @@ class AccountBackupStore(context: Context) {
     @Volatile
     private var cachedAccounts: List<UserEntity>? = null
 
-    init {
-        purgeDemoAccounts()
-    }
-
     fun purgeDemoAccounts() {
         try {
             val accountsJson = prefs.getString(KEY_ACCOUNTS, "[]") ?: "[]"

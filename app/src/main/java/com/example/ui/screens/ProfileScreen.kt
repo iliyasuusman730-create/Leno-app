@@ -60,7 +60,6 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material.icons.filled.Verified
@@ -150,7 +149,6 @@ import com.example.ui.theme.LenoPrimary
 import com.example.ui.theme.LenoPrimaryDark
 import com.example.ui.theme.LenoPrimaryVeryLight
 import com.example.ui.theme.LocalLenoDarkTheme
-import com.example.ui.theme.OnlineGreen
 import com.example.util.CurriculumSectionHelper
 import com.example.util.LessonProgressManager
 import com.example.viewmodel.LenoViewModel
@@ -210,6 +208,7 @@ fun ProfileScreen(
     val pendingTeacherApplications by viewModel.pendingTeacherApplications.collectAsState()
     val teacherApplications by viewModel.teacherApplications.collectAsState()
     val lessonSeenByMap by viewModel.lessonSeenByMap.collectAsState()
+    val lessonCountsByClass by viewModel.lessonCountsByClass.collectAsState()
     val updateTick by LessonProgressManager.updateTick.collectAsState()
     val myFollowers by viewModel.myFollowers.collectAsState()
     val myFollowing by viewModel.myFollowing.collectAsState()
@@ -331,10 +330,15 @@ fun ProfileScreen(
             try {
                 val inputStream = context.contentResolver.openInputStream(uri)
                 val photoFile = File(context.filesDir, "profile_avatar_${System.currentTimeMillis()}.jpg")
-                photoFile.outputStream().use { out ->
-                    inputStream?.copyTo(out)
+                val copiedBytes = inputStream?.use { stream ->
+                    photoFile.outputStream().use { out -> stream.copyTo(out) }
+                } ?: 0L
+                val newAvatarUrl = if (copiedBytes > 0L && photoFile.exists() && photoFile.length() > 0L) {
+                    photoFile.absolutePath
+                } else {
+                    try { photoFile.delete() } catch (_: Exception) {}
+                    uri.toString()
                 }
-                val newAvatarUrl = photoFile.absolutePath
                 viewModel.updateProfile(
                     displayName = user.displayName,
                     username = user.username,
@@ -602,14 +606,6 @@ fun ProfileScreen(
                             username = user?.username
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(if (user?.isOnline == true) OnlineGreen else MaterialTheme.colorScheme.outline)
-                            .border(2.5.dp, MaterialTheme.colorScheme.background, CircleShape)
-                            .align(Alignment.BottomStart)
-                    )
                     if (user != null && user.userId != LenoRepository.OFFICIAL_LENO_ID) {
                         FilledIconButton(
                             onClick = { showAvatarOptionsDialog = true },
@@ -697,15 +693,14 @@ fun ProfileScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    // Show verified role badges only for teachers/trusted/creators (no clutter pill for regular learners)
+                    // Show verified role badges only for teachers/trusted educators (no clutter pill for regular learners)
                     val existingAppForHeader = teacherApplications.firstOrNull { it.userId == currentUser?.userId }
                     val isExplicitStudentHeader = user?.role.equals("STUDENT", ignoreCase = true) || (user?.role.equals("USER", ignoreCase = true) && !user?.teacherStatus.equals("APPROVED", ignoreCase = true) && existingAppForHeader?.isApproved != true)
                     val isTeacher = !isExplicitStudentHeader && (user?.isTeacher == true || userTeacherRole?.isTeacher == true || userTeacherRole?.isApprovedTeacher == true || userTeacherRole?.status == "Teacher" || userTeacherRole?.status == "Trusted Teacher" || userTeacherRole?.status == "APPROVED" || existingAppForHeader?.isApproved == true)
                     val isTrusted = !isExplicitStudentHeader && userTeacherRole?.isTrustedTeacher == true
-                    val isCreator = userTeacherRole?.isContentCreator == true
                     val approvedSubject = user?.effectiveSubject?.ifBlank { userTeacherRole?.effectiveApprovedSubject ?: "" } ?: (userTeacherRole?.effectiveApprovedSubject ?: "")
 
-                    if (isTeacher || isTrusted || isCreator) {
+                    if (isTeacher || isTrusted) {
                         Spacer(modifier = Modifier.height(10.dp))
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -755,31 +750,6 @@ fun ProfileScreen(
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
                                             text = "Trusted ✓",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
-                            }
-                            if (isCreator) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Color(0xFF7B1FA2),
-                                    contentColor = Color.White
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Star,
-                                            contentDescription = "Content Creator",
-                                            modifier = Modifier.size(13.dp),
-                                            tint = Color.White
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = "Content Creator",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -1065,110 +1035,6 @@ fun ProfileScreen(
         }
 
         Text(
-            text = "ACCOUNT & VISIBILITY",
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp
-            ),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 4.dp, bottom = 8.dp)
-        )
-
-        LenoSectionCard {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Online Visibility",
-                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.5.sp),
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = if (user?.isOnline == true) "Friends can see you're active" else "You appear offline",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                Switch(
-                    checked = user?.isOnline == true,
-                    onCheckedChange = { viewModel.toggleOnlineStatus(it) },
-                    modifier = Modifier.testTag("profile_online_switch"),
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = OnlineGreen
-                    )
-                )
-            }
-
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                thickness = 0.5.dp,
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(if (isDark) Color(0xFF3B1D5E) else Color(0xFFEDE7F6)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Star,
-                            contentDescription = "Content Creator",
-                            tint = if (isDark) Color(0xFFD8B4FE) else Color(0xFF7B1FA2),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = "Content Creator Role",
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.5.sp),
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = if (userTeacherRole?.isContentCreator == true) "Creator badge active on your profile" else "Publish specialized tutorials and media",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                Switch(
-                    checked = userTeacherRole?.isContentCreator == true,
-                    onCheckedChange = { viewModel.toggleContentCreator(it) },
-                    modifier = Modifier.testTag("profile_creator_switch"),
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = Color(0xFF7B1FA2)
-                    )
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        Text(
             text = "TEACHING & LEARNING",
             style = MaterialTheme.typography.labelSmall.copy(
                 fontWeight = FontWeight.Bold,
@@ -1451,6 +1317,8 @@ fun ProfileScreen(
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
+                                                val liveCount = lessonCountsByClass[cls.classId]
+                                                val effectiveLessonCount = (if (liveCount != null && liveCount > 0) liveCount else cls.lessonCount).coerceAtLeast(0)
                                                 Text(
                                                     text = cls.title,
                                                     fontSize = 13.sp,
@@ -1458,7 +1326,7 @@ fun ProfileScreen(
                                                     color = MaterialTheme.colorScheme.onSurface
                                                 )
                                                 Text(
-                                                    text = "${cls.subject} • ${cls.level} • ${cls.enrolledStudentsCount} students",
+                                                    text = "${cls.subject} • ${cls.level} • $effectiveLessonCount lesson${if (effectiveLessonCount == 1) "" else "s"} • ${cls.enrolledStudentsCount} students",
                                                     fontSize = 11.sp,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
@@ -1671,6 +1539,7 @@ fun ProfileScreen(
             currentUserId = currentLearningUserId,
             continueLearningTarget = continueLearningTarget,
             studyStreak = learningStudyStreak,
+            lessonCountsByClass = lessonCountsByClass,
             onResumeTarget = { target ->
                 val targetCls = target.classItem
                 val nextLes = target.nextLesson
@@ -2414,10 +2283,15 @@ fun ProfileScreen(
                 try {
                     val inputStream = context.contentResolver.openInputStream(uri)
                     val photoFile = File(context.filesDir, "profile_avatar_${System.currentTimeMillis()}.jpg")
-                    photoFile.outputStream().use { out ->
-                        inputStream?.copyTo(out)
+                    val copiedBytes = inputStream?.use { stream ->
+                        photoFile.outputStream().use { out -> stream.copyTo(out) }
+                    } ?: 0L
+                    editAvatarUrl = if (copiedBytes > 0L && photoFile.exists() && photoFile.length() > 0L) {
+                        photoFile.absolutePath
+                    } else {
+                        try { photoFile.delete() } catch (_: Exception) {}
+                        uri.toString()
                     }
-                    editAvatarUrl = photoFile.absolutePath
                 } catch (e: Exception) {
                     editAvatarUrl = uri.toString()
                 }
@@ -3287,6 +3161,7 @@ fun ProfileScreen(
             knownUsernames = knownUsernames,
             usersMap = usersMap,
             helpfulSolutionsCounts = helpfulSolutionsCounts,
+            myFollowerIds = remember(myFollowers) { myFollowers.map { it.followerId }.toSet() },
             isLiked = likedPostIds.contains(activeProfilePost.id),
             isReposted = repostedPostIds.contains(activeProfilePost.id),
             repostedByLabel = activeRepostLabel,
@@ -3360,7 +3235,7 @@ fun ProfileScreen(
             registeredUsers = registeredUsers,
             editingPost = editing,
             onDismiss = { communityPostToEdit = null },
-            onPublish = { text, _, postType, helpTopic, _, onDone ->
+            onPublish = { text, _, postType, helpTopic, _, _, _, onDone ->
                 viewModel.editCommunityPost(editing, text, postType, helpTopic) { ok, msg ->
                     if (ok) communityPostToEdit = null
                     onDone(ok, msg)

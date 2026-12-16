@@ -96,33 +96,31 @@ fun CollapsibleCurriculumSectionCard(
     val updateTick by LessonProgressManager.updateTick.collectAsState()
     var expanded by remember(section.sectionIndex, section.title) { mutableStateOf(initiallyExpanded) }
 
-    val completedCount = remember(section.lessons, currentUserId, updateTick) {
+    val readCount = remember(section.lessons, currentUserId, updateTick, seenLessonIds, isLocked) {
         if (currentUserId.isBlank() || isLocked) 0
-        else section.lessons.count {
-            LessonProgressManager.isLessonCompleted(context, currentUserId, classId, it.lessonId)
+        else section.lessons.count { lesson ->
+            seenLessonIds.contains(lesson.lessonId) ||
+                LessonProgressManager.isLessonSeen(context, currentUserId, classId, lesson.lessonId) ||
+                LessonProgressManager.isLessonCompleted(context, currentUserId, classId, lesson.lessonId)
         }
     }
-    val allDone = section.lessons.isNotEmpty() && completedCount >= section.lessons.size && !isLocked
+    val allRead = section.lessons.isNotEmpty() && readCount >= section.lessons.size && !isLocked
     val totalMinutes = remember(section.lessons) {
         section.lessons.sumOf { CurriculumSectionHelper.estimateReadingMinutes(it) }
     }
     val sectionProgress = if (section.lessons.isNotEmpty()) {
-        (completedCount.toFloat() / section.lessons.size.toFloat()).coerceIn(0f, 1f)
+        (readCount.toFloat() / section.lessons.size.toFloat()).coerceIn(0f, 1f)
     } else 0f
 
-    val doneContainerColor = if (isDark) Color(0xFF103324) else Color(0xFFDCFCE7)
-    val doneTextColor = if (isDark) Color(0xFF6EE7B7) else Color(0xFF15803D)
-    val doneBorderColor = if (isDark) Color(0xFF10B981).copy(alpha = 0.5f) else Color(0xFF86EFAC)
-
-    val moduleBadgeBg = when {
-        allDone -> doneContainerColor
-        isDark -> MaterialTheme.colorScheme.primaryContainer
-        else -> LenoPrimaryVeryLight
+    val moduleBadgeBg = if (isDark) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        LenoPrimaryVeryLight
     }
-    val moduleBadgeContent = when {
-        allDone -> doneTextColor
-        isDark -> MaterialTheme.colorScheme.onPrimaryContainer
-        else -> LenoPrimaryDark
+    val moduleBadgeContent = if (isDark) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        LenoPrimaryDark
     }
 
     Card(
@@ -132,7 +130,7 @@ fun CollapsibleCurriculumSectionCard(
         ),
         border = BorderStroke(
             width = 1.dp,
-            color = if (allDone) doneBorderColor else MaterialTheme.colorScheme.outlineVariant
+            color = if (allRead) LenoPrimary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = if (isDark) 0.dp else 1.dp),
         modifier = Modifier
@@ -161,21 +159,12 @@ fun CollapsibleCurriculumSectionCard(
                         modifier = Modifier.size(36.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            if (allDone) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = "Section Completed",
-                                    tint = moduleBadgeContent,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            } else {
-                                Text(
-                                    text = "M${section.sectionIndex}",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
+                            Text(
+                                text = "M${section.sectionIndex}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = moduleBadgeContent
+                            )
                         }
                     }
 
@@ -200,7 +189,7 @@ fun CollapsibleCurriculumSectionCard(
                                 text = if (isLocked || currentUserId.isBlank()) {
                                     "${section.lessons.size} $lessonWord • ~$totalMinutes min"
                                 } else {
-                                    "$completedCount/${section.lessons.size} done • ~$totalMinutes min"
+                                    "$readCount/${section.lessons.size} read • ~$totalMinutes min"
                                 },
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -225,7 +214,7 @@ fun CollapsibleCurriculumSectionCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(3.dp),
-                    color = if (allDone) Color(0xFF22C55E) else LenoPrimary,
+                    color = LenoPrimary,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant
                 )
             }
@@ -316,8 +305,6 @@ private fun CurriculumLessonRow(
         CurriculumSectionHelper.estimateReadingMinutes(lesson)
     }
 
-    val doneCircleBg = if (isDark) Color(0xFF103324) else Color(0xFFDCFCE7)
-    val doneTint = if (isDark) Color(0xFF6EE7B7) else Color(0xFF15803D)
     val seenCircleBg = if (isDark) Color(0xFF1B2B25) else Color(0xFFECFDF5)
     val activeCircleBg = if (isDark) MaterialTheme.colorScheme.primaryContainer else LenoPrimaryVeryLight
     val activeTint = if (isDark) MaterialTheme.colorScheme.onPrimaryContainer else LenoPrimaryDark
@@ -343,27 +330,21 @@ private fun CurriculumLessonRow(
                     .background(
                         when {
                             isLocked -> MaterialTheme.colorScheme.surfaceVariant
-                            isDone -> doneCircleBg
                             isSeen -> seenCircleBg
                             else -> activeCircleBg
                         }
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                when {
-                    isLocked -> Icon(
+                if (isLocked) {
+                    Icon(
                         imageVector = Icons.Default.Lock,
                         contentDescription = "Locked Lesson",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(16.dp)
                     )
-                    isDone -> Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = "Completed Lesson",
-                        tint = doneTint,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    else -> Text(
+                } else {
+                    Text(
                         text = "${lesson.orderIndex}",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
@@ -523,21 +504,6 @@ private fun CurriculumLessonRow(
                         )
                     }
                 }
-                isDone -> {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = doneCircleBg,
-                        border = BorderStroke(1.dp, doneBorderColor(isDark))
-                    ) {
-                        Text(
-                            text = "Done ✓",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
                 isSeen -> {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
@@ -556,7 +522,7 @@ private fun CurriculumLessonRow(
                             )
                             Spacer(modifier = Modifier.width(3.dp))
                             Text(
-                                text = "Seen",
+                                text = "Read",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -640,6 +606,3 @@ private fun CurriculumLessonRow(
         }
     }
 }
-
-private fun doneBorderColor(isDark: Boolean): Color =
-    if (isDark) Color(0xFF10B981).copy(alpha = 0.5f) else Color(0xFF22C55E)

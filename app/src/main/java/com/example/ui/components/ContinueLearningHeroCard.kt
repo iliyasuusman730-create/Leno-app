@@ -72,6 +72,7 @@ fun ProfileMyLearningSection(
     currentUserId: String,
     continueLearningTarget: ContinueLearningTarget?,
     studyStreak: Int,
+    lessonCountsByClass: Map<String, Int> = emptyMap(),
     onResumeTarget: (ContinueLearningTarget) -> Unit,
     onOpenClassroom: (ClassEntity) -> Unit,
     onOpenClassDetails: (ClassEntity) -> Unit,
@@ -215,7 +216,9 @@ fun ProfileMyLearningSection(
                                 LessonProgressManager.isCertificateAwarded(context, cls.classId, currentUserId)
                             } else false
                         }
-                        val totalLessons = maxOf(cls.lessonCount, 1)
+                        val liveCount = lessonCountsByClass[cls.classId]
+                        val effectiveLessonCount = if (liveCount != null && liveCount > 0) liveCount else cls.lessonCount
+                        val totalLessons = maxOf(effectiveLessonCount, 1)
                         val progressFraction = (completedCount.toFloat() / totalLessons.toFloat()).coerceIn(0f, 1f)
                         val progressPercent = (progressFraction * 100).toInt()
                         val classCode = LessonProgressManager.formatClassCode(cls.classId)
@@ -312,7 +315,7 @@ fun ProfileMyLearningSection(
                                         )
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
-                                            text = "with ${cls.instructorName} • ${cls.lessonCount} lesson${if (cls.lessonCount == 1) "" else "s"}",
+                                            text = "with ${cls.instructorName} • $effectiveLessonCount lesson${if (effectiveLessonCount == 1) "" else "s"}",
                                             fontSize = 11.5.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,

@@ -220,6 +220,112 @@ class FirebaseStorageService(
     }
 
     /**
+     * Validates and uploads a short Community educational video (30s–1m, MP4/MOV/WebM, max 25 MB)
+     * to Firebase Cloud Storage so it streams reliably across all devices.
+     * Never saves device-local paths into Firestore.
+     */
+    suspend fun uploadCommunityPostVideo(
+        uri: Uri,
+        context: Context,
+        postId: String = ""
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val maxVideoBytes = 25L * 1024L * 1024L
+        var tempVideoFile: File? = null
+        try {
+            val mime = context.contentResolver.getType(uri)?.lowercase()?.trim().orEmpty()
+            val supportedMimes = setOf(
+                "video/mp4",
+                "video/quicktime",
+                "video/webm",
+                "video/3gpp",
+                "video/x-m4v"
+            )
+            if (mime.isNotBlank() && !mime.startsWith("video/")) {
+                return@withContext Result.failure(Exception("Unsupported file type. Please select an MP4, MOV, or WebM video."))
+            }
+            if (mime.isNotBlank() && mime !in supportedMimes && !mime.startsWith("video/")) {
+                return@withContext Result.failure(Exception("Unsupported video format ($mime). Please use MP4, MOV, or WebM."))
+            }
+
+            val declaredSize = try {
+                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+            } catch (_: Exception) {
+                -1L
+            }
+            if (declaredSize > maxVideoBytes) {
+                val mb = String.format(java.util.Locale.US, "%.1f", declaredSize / (1024.0 * 1024.0))
+                return@withContext Result.failure(Exception("Video is $mb MB. Maximum allowed size is 25 MB."))
+            }
+
+            val ext = when (mime) {
+                "video/quicktime" -> "mov"
+                "video/webm" -> "webm"
+                "video/3gpp" -> "3gp"
+                else -> "mp4"
+            }
+            val safeMime = if (mime in supportedMimes) mime else "video/mp4"
+            val safeId = postId.ifBlank { UUID.randomUUID().toString() }
+            val videoDir = File(context.cacheDir, "community_videos_tmp").apply { mkdirs() }
+            val localFile = File(videoDir, "video_${safeId}_${System.currentTimeMillis()}.$ext")
+            tempVideoFile = localFile
+
+            val stream: InputStream? = context.contentResolver.openInputStream(uri)
+            if (stream == null) {
+                return@withContext Result.failure(Exception("Cannot read selected video file."))
+            }
+
+            var totalCopied = 0L
+            stream.use { input ->
+                localFile.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        totalCopied += read
+                        if (totalCopied > maxVideoBytes) {
+                            return@withContext Result.failure(Exception("Video exceeds the 25 MB upload limit. Please select or trim a smaller clip."))
+                        }
+                        output.write(buffer, 0, read)
+                    }
+                }
+            }
+
+            if (totalCopied <= 0L) {
+                return@withContext Result.failure(Exception("Selected video file is empty."))
+            }
+
+            val activeStorage = storage ?: try {
+                FirebaseStorage.getInstance()
+            } catch (e: Throwable) {
+                logW("Firebase Storage unavailable for video upload: ${e.message}")
+                null
+            } ?: return@withContext Result.failure(
+                Exception("Cloud Storage is not configured yet. Please check Firebase Storage setup before uploading videos.")
+            )
+
+            val path = "community_posts/$safeId/video_${System.currentTimeMillis()}.$ext"
+            val metadata = StorageMetadata.Builder()
+                .setContentType(safeMime)
+                .build()
+            val uploadTask = activeStorage.reference.child(path)
+                .putFile(Uri.fromFile(localFile), metadata)
+                .await()
+            val downloadUrl = uploadTask.storage.downloadUrl.await().toString()
+            isStorageProvisioned = true
+            Result.success(downloadUrl)
+        } catch (e: Exception) {
+            logE("Failed to upload community post video: ${e.message}", e)
+            Result.failure(
+                Exception("Could not upload video to cloud storage. Check your internet connection or Firebase Storage permissions and try again.")
+            )
+        } finally {
+            try {
+                tempVideoFile?.delete()
+            } catch (_: Exception) {}
+        }
+    }
+
+    /**
      * Uploads a compressed class cover File so students on all devices can view it.
      */
     suspend fun uploadClassCoverFile(

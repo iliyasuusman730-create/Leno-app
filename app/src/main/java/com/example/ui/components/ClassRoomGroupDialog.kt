@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -55,11 +57,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRowDefaults
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -167,7 +165,6 @@ fun ClassRoomGroupDialog(
 ) {
     val context = LocalContext.current
     val isDark = LocalLenoDarkTheme.current
-    var selectedTab by remember(classItem.classId) { mutableIntStateOf(initialTab) }
     var studentForCertificateAward by remember { mutableStateOf<Pair<String, String>?>(null) }
     var studentToRemove by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showAddStudentDialog by remember { mutableStateOf(false) }
@@ -176,7 +173,14 @@ fun ClassRoomGroupDialog(
         mutableStateOf(classItem.pinnedAnnouncement)
     }
     val allUsers by (viewModel?.allUsers?.collectAsState() ?: remember { mutableStateOf(emptyList<UserEntity>()) })
-    val tabs = listOf("Lessons (${lessons.size})", "Q&A (${questions.size})", "Members", "About")
+    val tabs = listOf("Lessons (${lessons.size})", "Q&A (${questions.size})", "Members", "About", "Live Lesson")
+    val tabWeights = listOf(1.20f, 0.95f, 1.00f, 0.80f, 1.15f)
+    val pagerScope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(
+        initialPage = initialTab.coerceIn(0, tabs.lastIndex),
+        pageCount = { tabs.size }
+    )
+    val activeTab = pagerState.currentPage
 
     val currentUserName = currentUser?.displayName?.ifBlank { currentUser.username } ?: "You"
     val currentUserLinoId = currentUser?.linoId?.ifBlank {
@@ -352,46 +356,72 @@ fun ClassRoomGroupDialog(
                     }
                 }
 
-                // Tabs Navigation
-                ScrollableTabRow(
-                    selectedTabIndex = selectedTab,
-                    edgePadding = 6.dp,
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    contentColor = LenoPrimary,
-                    indicator = { tabPositions ->
-                        if (selectedTab < tabPositions.size) {
-                            TabRowDefaults.SecondaryIndicator(
-                                modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
-                                height = 3.dp,
-                                color = LenoPrimary
-                            )
-                        }
-                    }
+                // Compact Full-Width Tabs Navigation (all 5 tabs visible side-by-side)
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    tabs.forEachIndexed { index, title ->
-                        Tab(
-                            selected = selectedTab == index,
-                            onClick = { selectedTab = index },
-                            selectedContentColor = LenoPrimary,
-                            unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            text = {
-                                Text(
-                                    text = title,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Medium
-                                )
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            tabs.forEachIndexed { index, title ->
+                                val isSelected = activeTab == index
+                                Box(
+                                    modifier = Modifier
+                                        .weight(tabWeights.getOrElse(index) { 1f })
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .clickable {
+                                            pagerScope.launch {
+                                                pagerState.animateScrollToPage(index)
+                                            }
+                                        }
+                                        .testTag("classroom_tab_$index"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = title,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) LenoPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 2.dp)
+                                    )
+                                    if (isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .fillMaxWidth(0.84f)
+                                                .height(3.dp)
+                                                .clip(RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp))
+                                                .background(LenoPrimary)
+                                        )
+                                    }
+                                }
                             }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                         )
                     }
                 }
 
-                // Tab Content
-                Box(
+                // Swipeable Tab Content
+                HorizontalPager(
+                    state = pagerState,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                ) {
-                    when (selectedTab) {
+                ) { page ->
+                    when (page) {
                         0 -> ClassLessonsTab(
                             classItem = classItem,
                             lessons = lessons,
@@ -445,6 +475,8 @@ fun ClassRoomGroupDialog(
                             canEdit = isOwnerInstructor || isAdmin,
                             onEditClass = onEditClass
                         )
+
+                        4 -> ClassLiveLessonTab()
                     }
                 }
             }

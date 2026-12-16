@@ -65,10 +65,9 @@ object NotificationHelper {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            val smallIconRes = context.applicationInfo.icon
-
             val builder = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
-                .setSmallIcon(if (smallIconRes != 0) smallIconRes else android.R.drawable.stat_notify_chat)
+                .setSmallIcon(com.example.R.drawable.ic_notification_leno)
+                .setColor(0xFF009B5A.toInt())
                 .setContentTitle(title)
                 .setContentText(body)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)

@@ -159,11 +159,19 @@ fun AuthScreen(
         }
         isLoading = true
         errorMessage = null
+        viewModel.setInteractiveGoogleAuthActive(active = true, inAuthTransition = false)
         com.example.util.GoogleAuthHelper.launchGoogleSignIn(
             context = context,
             scope = coroutineScope,
+            onBeforeFirebaseSignIn = {
+                viewModel.setInteractiveGoogleAuthActive(active = true, inAuthTransition = true)
+            },
+            onSignInAborted = {
+                viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
+            },
             onAuthSuccess = { firebaseUser ->
                 viewModel.completeGoogleSignInWithStatus(firebaseUser) { result, isNewAccount ->
+                    viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
                     isLoading = false
                     if (result.isSuccess) {
                         val user = result.getOrNull()
@@ -202,10 +210,12 @@ fun AuthScreen(
                 }
             },
             onAuthError = { errMsg ->
+                viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
                 isLoading = false
                 errorMessage = errMsg
             },
             onAuthCancelled = {
+                viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
                 isLoading = false
             }
         )

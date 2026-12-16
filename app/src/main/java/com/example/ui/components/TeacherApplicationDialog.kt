@@ -106,7 +106,6 @@ fun TeacherApplicationDialog(
         "Economics",
         "Skills",
         "Online Skills",
-        "Content Creator",
         "Other / Custom Subject"
     )
 

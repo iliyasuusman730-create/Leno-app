@@ -20,10 +20,6 @@ class MessageBackupStore(context: Context) {
     @Volatile
     private var cachedPartners: List<UserEntity>? = null
 
-    init {
-        purgeMockPartners()
-    }
-
     companion object {
         private const val TAG = "MessageBackupStore"
         private const val PREF_NAME = "leno_message_backup_store"

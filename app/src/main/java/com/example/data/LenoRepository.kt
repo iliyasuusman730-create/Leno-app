@@ -609,6 +609,7 @@ class LenoRepository(
 
                 userDao.purgeDemoAccounts()
                 accountBackupStore?.purgeDemoAccounts()
+                messageBackupStore?.purgeMockPartners()
                 ensureOfficialLenoAccountCreated()
 
                 val currentLocalUser = if (isAuthTransitionInProgress) null else userDao.getCurrentUserSync()
@@ -3804,7 +3805,7 @@ class LenoRepository(
             remoteAccountService.updateFirebaseEmail(newEmail, userId)
         }
 
-        val now = System.currentTimeMillis()
+        val now = maxOf(System.currentTimeMillis(), existing.updatedAt + 1L)
         val finalDisplayName = displayName.trim().ifBlank { existing.displayName.ifBlank { cleanUsername } }
         val normPhone = PhoneUtils.normalizePhoneNumber(phoneNumber)
         val finalStateLocation = stateLocation?.trim()?.take(60) ?: existing.stateLocation
@@ -4406,6 +4407,10 @@ class LenoRepository(
 
     val allClasses: Flow<List<ClassEntity>> = classDao.getAllClasses()
     val publishedClasses: Flow<List<ClassEntity>> = classDao.getPublishedClasses()
+    val lessonCountsByClass: Flow<Map<String, Int>> =
+        lessonDao.getLessonCountsByClass().map { rows ->
+            rows.associate { it.classId to it.lessonCount }
+        }
 
     fun getClassesBySubject(subject: String): Flow<List<ClassEntity>> =
         if (subject.equals("All", ignoreCase = true)) classDao.getPublishedClasses()
@@ -4440,9 +4445,13 @@ class LenoRepository(
             return Result.failure(Exception("Unauthorized: Teacher can only create classes under approved subject: $approvedSub"))
         }
 
-        classDao.insertClass(classEntity)
+        val localLessonCount = runCatching { lessonDao.getLessonCountForClass(classEntity.classId) }.getOrDefault(0)
+        val normalizedClass = classEntity.copy(
+            lessonCount = maxOf(classEntity.lessonCount, localLessonCount).coerceAtLeast(0)
+        )
+        classDao.insertClass(normalizedClass)
         try {
-            remoteAccountService.saveClassToRemote(classEntity)
+            remoteAccountService.saveClassToRemote(normalizedClass)
         } catch (e: Exception) {
             Log.w("LenoRepository", "Firestore class sync notice: ${e.message}")
         }
@@ -4495,6 +4504,8 @@ class LenoRepository(
             "Free"
         }
 
+        val localCount = runCatching { lessonDao.getLessonCountForClass(classId) }.getOrDefault(0)
+        val exactLessonCount = maxOf(existingClass.lessonCount, localCount)
         val updatedClass = existingClass.copy(
             title = title.trim(),
             shortDescription = shortDescription.trim(),
@@ -4504,6 +4515,7 @@ class LenoRepository(
             schedule = schedule.trim().ifBlank { existingClass.schedule },
             lessonType = lessonType.trim().ifBlank { existingClass.lessonType },
             status = status.trim().ifBlank { existingClass.status },
+            lessonCount = exactLessonCount,
             imageUrl = if (imageUrl.isNotBlank()) imageUrl.trim() else existingClass.imageUrl,
             videoUrl = if (videoUrl.isNotBlank()) videoUrl.trim() else existingClass.videoUrl,
             hasVideo = videoUrl.isNotBlank() || (if (videoUrl.isBlank() && imageUrl.isNotBlank()) false else existingClass.hasVideo)
@@ -4604,7 +4616,11 @@ class LenoRepository(
             purgeAllDemoClasses()
             val remoteClasses = remoteAccountService.fetchClassesFromRemote()
             if (remoteClasses.isNotEmpty()) {
-                classDao.insertClasses(remoteClasses)
+                val mergedClasses = remoteClasses.map { cls ->
+                    val localCount = runCatching { lessonDao.getLessonCountForClass(cls.classId) }.getOrDefault(0)
+                    if (localCount > 0) cls.copy(lessonCount = localCount) else cls
+                }
+                classDao.insertClasses(mergedClasses)
             }
         } catch (e: Exception) {
             Log.w("LenoRepository", "syncClassesFromRemote notice: ${e.message}")
@@ -4620,7 +4636,11 @@ class LenoRepository(
                     lessonDao.deleteLessonsForClass(removedClassId)
                 }
                 if (list.isNotEmpty()) {
-                    classDao.insertClasses(list)
+                    val mergedClasses = list.map { cls ->
+                        val localCount = runCatching { lessonDao.getLessonCountForClass(cls.classId) }.getOrDefault(0)
+                        if (localCount > 0) cls.copy(lessonCount = localCount) else cls
+                    }
+                    classDao.insertClasses(mergedClasses)
                 }
             }
             onClasses(list)
@@ -4742,6 +4762,7 @@ class LenoRepository(
             repositoryScope.launch {
                 val activeUid = sessionManager?.getActiveUserId().orEmpty()
                 val validRemote = remoteUsers.filter { u ->
+                    u.userId != activeUid &&
                     !u.userId.endsWith("_teacher") &&
                     u.userId != "user_len_50638964" &&
                     u.userId != "test_dummy_user_to_purge"
@@ -4830,6 +4851,8 @@ class LenoRepository(
                 val remote = remoteAccountService.fetchLessonsForClassFromRemote(classId)
                 if (remote.isNotEmpty()) {
                     lessonDao.insertLessons(remote)
+                    val totalCount = runCatching { lessonDao.getLessonCountForClass(classId) }.getOrDefault(remote.size)
+                    classDao.updateLessonCount(classId, totalCount)
                 }
             } catch (_: Exception) {}
         }
@@ -4845,7 +4868,8 @@ class LenoRepository(
                 } else if (removedIds.isNotEmpty()) {
                     lessonDao.deleteLessonsForClass(classId)
                 }
-                classDao.updateLessonCount(classId, list.size)
+                val totalCount = runCatching { lessonDao.getLessonCountForClass(classId) }.getOrDefault(list.size)
+                classDao.updateLessonCount(classId, totalCount)
             }
             onLessons(list)
         }
@@ -4894,9 +4918,10 @@ class LenoRepository(
         }
 
         lessonDao.insertLesson(lesson)
-        val count = lessonDao.getLessonCountForClass(lesson.classId)
+        val count = runCatching { lessonDao.getLessonCountForClass(lesson.classId) }.getOrDefault(1)
         classDao.updateLessonCount(lesson.classId, count)
         remoteAccountService.saveLessonToRemote(lesson)
+        remoteAccountService.updateClassLessonCountInRemote(lesson.classId, count)
         return Result.success(Unit)
     }
 
@@ -4932,9 +4957,10 @@ class LenoRepository(
             }
         }
         lessonDao.deleteLesson(lessonId)
-        val count = lessonDao.getLessonCountForClass(classId)
+        val count = runCatching { lessonDao.getLessonCountForClass(classId) }.getOrDefault(0)
         classDao.updateLessonCount(classId, count)
         remoteAccountService.deleteLessonFromRemote(classId, lessonId)
+        remoteAccountService.updateClassLessonCountInRemote(classId, count)
         return Result.success(Unit)
     }
 
@@ -5215,34 +5241,35 @@ class LenoRepository(
             .trim().split(",").firstOrNull()?.trim().orEmpty()
 
         if (currentLocal != null) {
+            val remoteIsNewerOrEqual = remoteUser.updatedAt >= currentLocal.updatedAt
             val updatedUser = currentLocal.copy(
                 role = if (isTeacher) "TEACHER" else remoteUser.role,
                 assignedSubject = if (isTeacher) cleanSubject else "",
                 teacherStatus = remoteUser.teacherStatus,
                 teacherSubject = remoteUser.teacherSubject.ifBlank { cleanSubject },
                 creatorStatus = remoteUser.creatorStatus,
-                updatedAt = remoteUser.updatedAt,
-                displayName = remoteUser.displayName.ifBlank { currentLocal.displayName },
-                bio = remoteUser.bio.ifBlank { currentLocal.bio },
-                avatarUrl = remoteUser.avatarUrl.ifBlank { currentLocal.avatarUrl },
+                updatedAt = maxOf(remoteUser.updatedAt, currentLocal.updatedAt),
+                displayName = if (remoteIsNewerOrEqual) remoteUser.displayName.ifBlank { currentLocal.displayName } else currentLocal.displayName,
+                bio = if (remoteIsNewerOrEqual) remoteUser.bio.ifBlank { currentLocal.bio } else currentLocal.bio,
+                avatarUrl = if (remoteIsNewerOrEqual) remoteUser.avatarUrl.ifBlank { currentLocal.avatarUrl } else currentLocal.avatarUrl,
                 linoId = remoteUser.linoId.ifBlank { currentLocal.linoId },
                 googleEmail = remoteUser.googleEmail.trim().lowercase().ifBlank { currentLocal.googleEmail },
                 recoveryEmail = remoteUser.recoveryEmail.trim().lowercase().ifBlank { currentLocal.recoveryEmail },
-                statusMessage = remoteUser.statusMessage.ifBlank { currentLocal.statusMessage },
+                statusMessage = if (remoteIsNewerOrEqual) remoteUser.statusMessage.ifBlank { currentLocal.statusMessage } else currentLocal.statusMessage,
                 isOnline = remoteUser.isOnline,
                 lastSeen = maxOf(remoteUser.lastSeen, currentLocal.lastSeen),
                 isRestricted = remoteUser.isRestricted,
                 isVerified = remoteUser.isVerified || currentLocal.isVerified,
                 isOfficial = remoteUser.isOfficial || currentLocal.isOfficial,
-                stateLocation = if (remoteUser.updatedAt >= currentLocal.updatedAt && remoteUser.stateLocation.isNotBlank()) remoteUser.stateLocation else currentLocal.stateLocation,
-                studyTrack = if (remoteUser.updatedAt >= currentLocal.updatedAt && remoteUser.studyTrack.isNotBlank()) remoteUser.studyTrack else currentLocal.studyTrack
+                stateLocation = if (remoteIsNewerOrEqual && remoteUser.stateLocation.isNotBlank()) remoteUser.stateLocation else currentLocal.stateLocation,
+                studyTrack = if (remoteIsNewerOrEqual && remoteUser.studyTrack.isNotBlank()) remoteUser.studyTrack else currentLocal.studyTrack
             )
             userDao.insertUser(updatedUser)
             if (updatedUser.isCurrentUser) {
                 recordDeviceOwnedAccount(updatedUser)
             }
             if (isTeacher) {
-                userDao.approveUserAsTeacher(remoteUser.userId, cleanSubject, remoteUser.updatedAt)
+                userDao.approveUserAsTeacher(remoteUser.userId, cleanSubject, maxOf(remoteUser.updatedAt, currentLocal.updatedAt))
             }
         } else {
             userDao.insertUser(remoteUser.copy(
@@ -5253,8 +5280,8 @@ class LenoRepository(
             ))
         }
 
+        val existingRole = teacherRoleDao.getTeacherRoleSync(remoteUser.userId)
         if (isTeacher) {
-            val existingRole = teacherRoleDao.getTeacherRoleSync(remoteUser.userId)
             val updatedRole = (existingRole ?: TeacherRoleEntity(
                 userId = remoteUser.userId,
                 agreedToGuidelines = true,
@@ -5266,7 +5293,7 @@ class LenoRepository(
                 reviewedAt = System.currentTimeMillis()
             )
             teacherRoleDao.insertOrUpdate(updatedRole)
-        } else {
+        } else if (existingRole == null || existingRole.isApprovedTeacher) {
             teacherRoleDao.updateStatus(remoteUser.userId, "NORMAL")
         }
     }

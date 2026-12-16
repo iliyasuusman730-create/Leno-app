@@ -302,27 +302,26 @@ fun ClassDetailDialog(
                             .fillMaxWidth()
                             .background(heroBrush)
                     ) {
-                        if (classItem.imageUrl.isNotBlank()) {
-                            AsyncImage(
-                                model = classItem.imageUrl,
-                                contentDescription = classItem.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.matchParentSize()
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .matchParentSize()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(
-                                                Color.Black.copy(alpha = 0.55f),
-                                                Color.Black.copy(alpha = 0.35f),
-                                                Color.Black.copy(alpha = 0.82f)
-                                            )
+                    val effectiveImageUrl: Any = if (classItem.imageUrl.isNotBlank()) classItem.imageUrl else com.example.R.drawable.img_leno_learning_cover
+                    AsyncImage(
+                        model = effectiveImageUrl,
+                        contentDescription = classItem.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.matchParentSize()
+                    )
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.Black.copy(alpha = 0.55f),
+                                            Color.Black.copy(alpha = 0.35f),
+                                            Color.Black.copy(alpha = 0.82f)
                                         )
                                     )
-                            )
-                        }
+                                )
+                        )
 
                         Column(
                             modifier = Modifier
@@ -416,7 +415,7 @@ fun ClassDetailDialog(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        val totalLessonDisplay = maxOf(lessons.size, classItem.lessonCount)
+                        val totalLessonDisplay = if (lessons.isNotEmpty()) lessons.size else classItem.lessonCount
                         CourseMetricTile(
                             icon = Icons.Default.MenuBook,
                             value = "$totalLessonDisplay",

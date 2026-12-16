@@ -273,6 +273,7 @@ interface UserDao {
             val existingSameId = existingById[remote.userId]
             val keepCurrent = existingSameId?.isCurrentUser == true ||
                 (!activeUserId.isNullOrBlank() && remote.userId == activeUserId)
+            val localIsNewer = existingSameId != null && existingSameId.updatedAt > remote.updatedAt
             val fallbackEmail = existingSameId?.email?.trim()?.lowercase().orEmpty()
             val resolvedEmail = when {
                 carriedEmail.isNotBlank() && !carriedEmail.endsWith("@leno.chat") -> carriedEmail
@@ -280,18 +281,40 @@ interface UserDao {
                 carriedEmail.isNotBlank() -> carriedEmail
                 else -> fallbackEmail
             }
-            val resolved = remote.copy(
-                isCurrentUser = keepCurrent,
-                password = "",
-                passwordHash = carriedHash.ifBlank { existingSameId?.passwordHash ?: "" },
-                passwordSalt = carriedSalt.ifBlank { existingSameId?.passwordSalt ?: "" },
-                recoveryCode = carriedRecovery.ifBlank { existingSameId?.recoveryCode ?: "" },
-                googleEmail = carriedGoogleEmail.ifBlank { existingSameId?.googleEmail?.trim()?.lowercase() ?: "" },
-                recoveryEmail = carriedRecoveryEmail.ifBlank { existingSameId?.recoveryEmail?.trim()?.lowercase() ?: "" },
-                email = resolvedEmail,
-                stateLocation = carriedStateLocation.ifBlank { existingSameId?.stateLocation?.trim() ?: "" },
-                studyTrack = carriedStudyTrack.ifBlank { existingSameId?.studyTrack?.trim() ?: "" }
-            )
+            val resolved = if (localIsNewer && existingSameId != null) {
+                existingSameId.copy(
+                    isCurrentUser = keepCurrent,
+                    password = "",
+                    passwordHash = existingSameId.passwordHash.ifBlank { carriedHash },
+                    passwordSalt = existingSameId.passwordSalt.ifBlank { carriedSalt },
+                    recoveryCode = existingSameId.recoveryCode.ifBlank { carriedRecovery },
+                    googleEmail = existingSameId.googleEmail.trim().lowercase().ifBlank { carriedGoogleEmail },
+                    recoveryEmail = existingSameId.recoveryEmail.trim().lowercase().ifBlank { carriedRecoveryEmail },
+                    email = if (existingSameId.email.isNotBlank() && !existingSameId.email.endsWith("@leno.chat")) {
+                        existingSameId.email.trim().lowercase()
+                    } else {
+                        resolvedEmail
+                    },
+                    isOnline = remote.isOnline,
+                    lastSeen = maxOf(remote.lastSeen, existingSameId.lastSeen),
+                    isVerified = remote.isVerified || existingSameId.isVerified,
+                    isOfficial = remote.isOfficial || existingSameId.isOfficial,
+                    isRestricted = remote.isRestricted
+                )
+            } else {
+                remote.copy(
+                    isCurrentUser = keepCurrent,
+                    password = "",
+                    passwordHash = carriedHash.ifBlank { existingSameId?.passwordHash ?: "" },
+                    passwordSalt = carriedSalt.ifBlank { existingSameId?.passwordSalt ?: "" },
+                    recoveryCode = carriedRecovery.ifBlank { existingSameId?.recoveryCode ?: "" },
+                    googleEmail = carriedGoogleEmail.ifBlank { existingSameId?.googleEmail?.trim()?.lowercase() ?: "" },
+                    recoveryEmail = carriedRecoveryEmail.ifBlank { existingSameId?.recoveryEmail?.trim()?.lowercase() ?: "" },
+                    email = resolvedEmail,
+                    stateLocation = carriedStateLocation.ifBlank { existingSameId?.stateLocation?.trim() ?: "" },
+                    studyTrack = carriedStudyTrack.ifBlank { existingSameId?.studyTrack?.trim() ?: "" }
+                )
+            }
             existingById[resolved.userId] = resolved
             toInsert.add(resolved)
         }

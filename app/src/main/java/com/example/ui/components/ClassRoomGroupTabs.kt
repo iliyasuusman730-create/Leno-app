@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -114,7 +115,8 @@ internal fun ClassLessonsTab(
         when (lessonFilter) {
             1 -> sortedLessons.filter { lesson ->
                 currentUserId.isBlank() ||
-                    !LessonProgressManager.isLessonCompleted(context, currentUserId, classItem.classId, lesson.lessonId)
+                    (!LessonProgressManager.isLessonSeen(context, currentUserId, classItem.classId, lesson.lessonId) &&
+                        !LessonProgressManager.isLessonCompleted(context, currentUserId, classItem.classId, lesson.lessonId))
             }
             2 -> sortedLessons.filter { lesson ->
                 lesson.content.contains("[quiz:", ignoreCase = true)
@@ -277,8 +279,8 @@ internal fun ClassLessonsTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (completedCount >= sortedLessons.size) {
-                                "ALL LESSONS COMPLETED"
+                            text = if (completedCount >= sortedLessons.size || seenLessonIds.size >= sortedLessons.size) {
+                                "ALL LESSONS READ"
                             } else if (hasSeenNext) {
                                 "CONTINUE LESSON"
                             } else {
@@ -289,8 +291,9 @@ internal fun ClassLessonsTab(
                             color = MaterialTheme.colorScheme.onSurface,
                             letterSpacing = 0.8.sp
                         )
+                        val readCount = maxOf(completedCount, seenLessonIds.size)
                         Text(
-                            text = "$completedCount/${sortedLessons.size} done",
+                            text = "$readCount/${sortedLessons.size} read",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -379,7 +382,7 @@ internal fun ClassLessonsTab(
         if (sortedLessons.isNotEmpty()) {
             val filterItems = listOf(
                 0 to "All (${sortedLessons.size})",
-                1 to "Unfinished",
+                1 to "Unread",
                 2 to "Quizzes"
             )
             Row(
@@ -1162,3 +1165,67 @@ internal fun ClassAboutTab(
         }
     }
 }
+
+// ----------------------------------------------------
+// TAB 4: LIVE LESSON (COMING SOON)
+// ----------------------------------------------------
+@Composable
+internal fun ClassLiveLessonTab() {
+    val isDark = LocalLenoDarkTheme.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp)
+            .testTag("classroom_live_lesson_tab_content"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = if (isDark) LenoPrimary.copy(alpha = 0.2f) else LenoPrimaryVeryLight,
+                modifier = Modifier.size(68.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Videocam,
+                        contentDescription = "Live Lesson",
+                        tint = if (isDark) Color(0xFF8CE9C6) else LenoPrimary,
+                        modifier = Modifier.size(34.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = LenoPrimary
+            ) {
+                Text(
+                    text = "COMING SOON",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White,
+                    letterSpacing = 0.8.sp,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "Live Lesson is Coming Soon",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Interactive live lessons for this class will arrive in an upcoming update.",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+        }
+    }
+}
+

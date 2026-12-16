@@ -113,9 +113,7 @@ import com.example.ui.theme.LenoPrimary
 import com.example.ui.theme.LenoPrimaryDark
 import com.example.ui.theme.LenoPrimaryVeryLight
 import com.example.ui.theme.LocalLenoDarkTheme
-import com.example.ui.theme.OnlineGreen
 import com.example.util.MaxContentWidth
-import com.example.util.TimeUtils
 import com.example.viewmodel.LenoViewModel
 import androidx.compose.material.icons.filled.Forum
 
@@ -422,16 +420,6 @@ fun UserProfileScreen(
                                     userId = userId
                                 )
                             }
-                            if (user.isOnline && !isOfficialChannel) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .clip(CircleShape)
-                                        .background(OnlineGreen)
-                                        .border(3.dp, MaterialTheme.colorScheme.background, CircleShape)
-                                        .align(Alignment.BottomEnd)
-                                )
-                            }
                         }
                     }
 
@@ -543,31 +531,15 @@ fun UserProfileScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Online / Last Seen status or Verified Badge Title
+                    // Official Verified Channel label
                     if (userId == LenoRepository.OFFICIAL_LENO_ID) {
+                        Spacer(modifier = Modifier.height(10.dp))
                         Text(
                             text = "Official Platform Channel • Verified",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onBackground,
                             fontWeight = FontWeight.SemiBold
                         )
-                    } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(if (user.isOnline) OnlineGreen else MaterialTheme.colorScheme.outline)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (user.isOnline) "Online Now" else TimeUtils.formatLastSeen(false, user.lastSeen),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (user.isOnline) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                     }
 
                     if (user.stateLocation.isNotBlank() || user.studyTrack.isNotBlank()) {
@@ -1341,6 +1313,7 @@ fun UserProfileScreen(
             knownUsernames = knownUsernames,
             usersMap = usersMap,
             helpfulSolutionsCounts = helpfulSolutionsCounts,
+            myFollowerIds = myFollowerIds,
             isLiked = likedPostIds.contains(activePost.id),
             isReposted = repostedPostIds.contains(activePost.id),
             repostedByLabel = activeRepostLabel,
@@ -1414,7 +1387,7 @@ fun UserProfileScreen(
             registeredUsers = registeredUsers,
             editingPost = editing,
             onDismiss = { postToEdit = null },
-            onPublish = { text, _, postType, helpTopic, _, onDone ->
+            onPublish = { text, _, postType, helpTopic, _, _, _, onDone ->
                 viewModel.editCommunityPost(editing, text, postType, helpTopic) { ok, msg ->
                     if (ok) postToEdit = null
                     onDone(ok, msg)

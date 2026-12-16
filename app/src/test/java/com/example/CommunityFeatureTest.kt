@@ -512,5 +512,68 @@ class CommunityFeatureTest {
         assertEquals("LEN-12345678", result.lenoId)
         assertEquals("zainab_m", result.applicantUsername)
     }
+
+    @Test
+    fun `discoverUnconnectedPopularPeople excludes self following and followers and ranks popular users first`() {
+        val currentUser = studentUser
+        val followingUser = UserEntity(userId = "usr_following", username = "followed_peer", displayName = "Followed Peer")
+        val followerUser = UserEntity(userId = "usr_follower", username = "my_follower", displayName = "Follower Peer")
+        val popularStudent = UserEntity(
+            userId = "usr_pop_student",
+            username = "popular_learner",
+            displayName = "Popular Learner",
+            bio = "Top contributor"
+        )
+        val quietStudent = UserEntity(
+            userId = "usr_quiet_student",
+            username = "quiet_learner",
+            displayName = "Quiet Learner"
+        )
+        val extraPeers = (1..10).map { idx ->
+            UserEntity(userId = "usr_extra_$idx", username = "peer_$idx", displayName = "Peer $idx")
+        }
+
+        val posts = listOf(
+            com.example.data.model.CommunityPost(
+                id = "p_pop",
+                authorId = popularStudent.userId,
+                likeCount = 120L,
+                commentCount = 25L,
+                repostCount = 10L,
+                viewCount = 900L
+            )
+        )
+
+        val result = CommunityParser.discoverUnconnectedPopularPeople(
+            registeredUsers = listOf(
+                currentUser,
+                followingUser,
+                followerUser,
+                quietStudent,
+                popularStudent,
+                teacherUser,
+                officialLenoUser
+            ) + extraPeers,
+            excludeUserId = currentUser.userId,
+            alreadyFollowingIds = setOf(followingUser.userId),
+            followerIds = setOf(followerUser.userId),
+            posts = posts,
+            helpfulSolutionsCounts = mapOf(popularStudent.userId to 12),
+            publishedClassCounts = mapOf(teacherUser.userId to 3)
+        )
+
+        val resultIds = result.map { it.userId }
+        assertFalse(resultIds.contains(currentUser.userId))
+        assertFalse(resultIds.contains(followingUser.userId))
+        assertFalse(resultIds.contains(followerUser.userId))
+
+        // Full list returned without artificial 6-item cap
+        assertEquals(14, result.size)
+
+        // Most popular / verified / official appear at the top ahead of quiet peers
+        assertEquals(officialLenoUser.userId, result[0].userId)
+        assertEquals(teacherUser.userId, result[1].userId)
+        assertEquals(popularStudent.userId, result[2].userId)
+    }
 }
 

@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tag
@@ -90,6 +91,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -98,6 +100,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.data.entity.UserEntity
 import com.example.data.model.CommunityHashtag
 import com.example.data.model.CommunityParser
@@ -170,6 +173,8 @@ fun CommunityScreen(
     val followedSchoolIds by viewModel.followedSchoolIds.collectAsState()
     val isLoadingSchools by viewModel.isLoadingSchools.collectAsState()
     val activeSchoolId by viewModel.activeSchoolId.collectAsState()
+    val publishedClasses by viewModel.publishedClasses.collectAsState()
+    val blockedUsers by viewModel.blockedUsers.collectAsState()
 
     val registeredUsers = remember(allUsers, chatPartners, currentUser) {
         (allUsers + chatPartners + listOfNotNull(currentUser))
@@ -188,6 +193,9 @@ fun CommunityScreen(
     val followedIds = remember(myFollowing) {
         myFollowing.map { it.followedId }.toSet()
     }
+    val blockedIds = remember(blockedUsers) {
+        blockedUsers.map { it.targetId }.toSet()
+    }
 
     var searchQuery by remember { mutableStateOf("") }
     var isSearchOpen by remember { mutableStateOf(false) }
@@ -201,6 +209,7 @@ fun CommunityScreen(
     var showHashtagExplorer by remember { mutableStateOf(false) }
     var postToDelete by remember { mutableStateOf<CommunityPost?>(null) }
     var postToReport by remember { mutableStateOf<CommunityPost?>(null) }
+    var postToBlockAuthor by remember { mutableStateOf<CommunityPost?>(null) }
     var imageToPreview by remember { mutableStateOf<Pair<String, String>?>(null) }
     var isLinkingGoogle by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -245,6 +254,23 @@ fun CommunityScreen(
                     }
                 }
                 return Offset.Zero
+            }
+        }
+    }
+
+    var lastAutoLoadLimit by remember { mutableStateOf(0L) }
+    LaunchedEffect(listState, selectedHashtag, feedFilter, searchQuery, posts.size, feedLimit) {
+        if (selectedHashtag == null && feedFilter == "All" && searchQuery.isBlank() && posts.size >= feedLimit.toInt()) {
+            snapshotFlow {
+                val layoutInfo = listState.layoutInfo
+                val totalItems = layoutInfo.totalItemsCount
+                val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                totalItems > 0 && lastVisibleIndex >= totalItems - 3
+            }.collect { nearBottom ->
+                if (nearBottom && lastAutoLoadLimit < feedLimit) {
+                    lastAutoLoadLimit = feedLimit
+                    viewModel.loadMoreCommunityPosts()
+                }
             }
         }
     }
@@ -362,6 +388,7 @@ fun CommunityScreen(
         helpStatusFilter,
         helpTopicFilter,
         followedIds,
+        blockedIds,
         currentUser?.userId,
         usersMap,
         savedPostIds
@@ -470,12 +497,15 @@ fun CommunityScreen(
             }
         }
 
+        val unblockedEntries = rawEntries.filter { entry ->
+            !blockedIds.contains(entry.post.authorId)
+        }
         val q = searchQuery.trim()
         if (q.isBlank()) {
-            rawEntries
+            unblockedEntries
         } else {
             val cleanToken = q.removePrefix("#").removePrefix("@")
-            rawEntries.filter { entry ->
+            unblockedEntries.filter { entry ->
                 val post = entry.post
                 val author = usersMap[post.authorId]
                 val displayName = author?.displayName?.ifBlank { null } ?: post.authorName
@@ -515,6 +545,36 @@ fun CommunityScreen(
             excludeUserId = currentUser?.userId,
             alreadyFollowingIds = followedIds,
             limit = 6
+        )
+    }
+
+    val publishedClassCounts = remember(publishedClasses) {
+        publishedClasses
+            .filter { it.instructorUserId.isNotBlank() }
+            .groupingBy { it.instructorUserId }
+            .eachCount()
+    }
+
+    val discoverPeopleDirectory = remember(
+        registeredUsers,
+        currentUser?.userId,
+        followedIds,
+        myFollowerIds,
+        blockedIds,
+        posts,
+        helpfulSolutionsCounts,
+        publishedClassCounts,
+        searchQuery
+    ) {
+        CommunityParser.discoverUnconnectedPopularPeople(
+            registeredUsers = registeredUsers.filter { !blockedIds.contains(it.userId) },
+            excludeUserId = currentUser?.userId,
+            alreadyFollowingIds = followedIds,
+            followerIds = myFollowerIds,
+            posts = posts,
+            helpfulSolutionsCounts = helpfulSolutionsCounts,
+            publishedClassCounts = publishedClassCounts,
+            query = searchQuery
         )
     }
 
@@ -610,10 +670,10 @@ fun CommunityScreen(
                     visible = isSearchOpen || searchQuery.isNotEmpty(),
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
-                    placeholder = if (feedFilter == "Schools") {
-                        "Search schools by name, state, or code..."
-                    } else {
-                        "Search posts, #tags, or people..."
+                    placeholder = when (feedFilter) {
+                        "Schools" -> "Search schools by name, state, or code..."
+                        "People" -> "Search people by name, @username, or Leno ID..."
+                        else -> "Search posts, #tags, or people..."
                     },
                     onCloseOrClear = {
                         if (searchQuery.isNotEmpty()) searchQuery = "" else isSearchOpen = false
@@ -624,7 +684,7 @@ fun CommunityScreen(
 
                 // X-style smart auto-hide filter pills:
                 // collapses on scroll down to free screen space and immediately reveals on scroll up
-                val shouldShowFilterBar = showFilterPills || isSearchOpen || searchQuery.isNotEmpty() || feedFilter == "Schools" || feedFilter == "Ask & Solve" || filteredFeedEntries.isEmpty()
+                val shouldShowFilterBar = showFilterPills || isSearchOpen || searchQuery.isNotEmpty() || feedFilter == "People" || feedFilter == "Schools" || feedFilter == "Ask & Solve" || filteredFeedEntries.isEmpty()
                 AnimatedVisibility(
                     visible = shouldShowFilterBar,
                     enter = expandVertically(animationSpec = tween(200)) + fadeIn(animationSpec = tween(180)),
@@ -641,9 +701,10 @@ fun CommunityScreen(
                                 .horizontalScroll(rememberScrollState())
                                 .padding(horizontal = 16.dp, vertical = 2.dp)
                         ) {
-                            listOf("All", "Ask & Solve", "Following", "Schools", "Saved").forEach { tab ->
+                            listOf("All", "People", "Ask & Solve", "Following", "Schools", "Saved").forEach { tab ->
                                 val isSelected = feedFilter == tab
                                 val tabLabel = when {
+                                    tab == "People" -> "People"
                                     tab == "Ask & Solve" && openHelpCount > 0 -> "Ask & Solve ($openHelpCount)"
                                     tab == "Saved" && savedPostIds.isNotEmpty() -> {
                                         val savedVisibleCount = posts.count { savedPostIds.contains(it.id) }
@@ -833,12 +894,20 @@ fun CommunityScreen(
                                     return@Button
                                 }
                                 isLinkingGoogle = true
+                                viewModel.setInteractiveGoogleAuthActive(active = true, inAuthTransition = false)
                                 GoogleAuthHelper.launchGoogleSignIn(
                                     context = context,
                                     scope = coroutineScope,
+                                    onBeforeFirebaseSignIn = {
+                                        viewModel.setInteractiveGoogleAuthActive(active = true, inAuthTransition = true)
+                                    },
+                                    onSignInAborted = {
+                                        viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
+                                    },
                                     onAuthSuccess = { fbUser ->
                                         if (hasLinkedEmail) {
                                             viewModel.resumeGoogleSessionForCurrentUser(fbUser) { res ->
+                                                viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
                                                 isLinkingGoogle = false
                                                 if (res.isFailure) {
                                                     Toast.makeText(
@@ -850,6 +919,7 @@ fun CommunityScreen(
                                             }
                                         } else {
                                             viewModel.linkVerifiedGoogleAccount(fbUser) { res ->
+                                                viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
                                                 isLinkingGoogle = false
                                                 if (res.isFailure) {
                                                     Toast.makeText(
@@ -862,10 +932,14 @@ fun CommunityScreen(
                                         }
                                     },
                                     onAuthError = { err ->
+                                        viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
                                         isLinkingGoogle = false
                                         Toast.makeText(context, err, Toast.LENGTH_LONG).show()
                                     },
-                                    onAuthCancelled = { isLinkingGoogle = false }
+                                    onAuthCancelled = {
+                                        viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
+                                        isLinkingGoogle = false
+                                    }
                                 )
                             },
                             enabled = !isLinkingGoogle,
@@ -1014,6 +1088,59 @@ fun CommunityScreen(
                             }
                         }
                     }
+                } else if (feedFilter == "People" && selectedHashtag == null) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("community_people_directory_list"),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        if (discoverPeopleDirectory.isEmpty()) {
+                            item(key = "people_empty_state") {
+                                LenoEmptyState(
+                                    icon = Icons.Default.People,
+                                    title = if (searchQuery.isNotBlank()) "No matching people" else "No new people to discover",
+                                    subtitle = if (searchQuery.isNotBlank()) {
+                                        "Try searching by display name, @username, or Leno ID."
+                                    } else {
+                                        "New people you haven't connected with yet will appear here. Check your Profile for Followers and Following."
+                                    },
+                                    actionLabel = if (searchQuery.isNotBlank()) "Clear Search" else null,
+                                    onAction = if (searchQuery.isNotBlank()) {
+                                        { searchQuery = "" }
+                                    } else null,
+                                    actionTestTag = "people_empty_action_btn"
+                                )
+                            }
+                        } else {
+                            item(key = "people_discover_header") {
+                                Text(
+                                    text = "DISCOVER PEOPLE",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 2.dp)
+                                )
+                            }
+                            items(discoverPeopleDirectory, key = { "pub_person_${it.userId}" }) { person ->
+                                CommunityPersonDiscoveryCard(
+                                    person = person,
+                                    isFollowing = false,
+                                    followsYou = false,
+                                    onOpenProfile = { onOpenProfile(person.userId) },
+                                    onToggleFollow = {
+                                        viewModel.toggleFollowUser(person) { _, msg ->
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                )
+                            }
+                            item(key = "people_bottom_spacer") {
+                                Spacer(modifier = Modifier.height(76.dp))
+                            }
+                        }
+                    }
                 } else if (isLoading && posts.isEmpty()) {
                     LenoPostSkeletonList(modifier = Modifier.fillMaxSize())
                 } else if (filteredFeedEntries.isEmpty() && matchingPeople.isEmpty()) {
@@ -1061,10 +1188,57 @@ fun CommunityScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp),
+                                .padding(horizontal = 16.dp, vertical = 16.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            LenoEmptyState(
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                if (searchQuery.isBlank() && selectedHashtag == null && feedFilter == "All") {
+                                    Surface(
+                                        shape = RoundedCornerShape(20.dp),
+                                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(140.dp)
+                                            .clip(RoundedCornerShape(20.dp))
+                                    ) {
+                                        Box(modifier = Modifier.fillMaxSize()) {
+                                            AsyncImage(
+                                                model = com.example.R.drawable.img_leno_community_study,
+                                                contentDescription = "Leno Community Hub",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(
+                                                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                            listOf(
+                                                                Color.Black.copy(alpha = 0.1f),
+                                                                Color.Black.copy(alpha = 0.55f)
+                                                            )
+                                                        )
+                                                    )
+                                            )
+                                            Text(
+                                                text = "Leno Study Community",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomStart)
+                                                    .padding(14.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                }
+
+                                LenoEmptyState(
                                 icon = when {
                                     searchQuery.isNotBlank() -> Icons.Default.Search
                                     selectedHashtag != null -> Icons.Default.Tag
@@ -1112,7 +1286,8 @@ fun CommunityScreen(
                                     }
                                 },
                                 actionTestTag = "community_empty_create_btn"
-                            )
+                                )
+                            }
                         }
                     }
                 } else {
@@ -1267,7 +1442,10 @@ fun CommunityScreen(
                                     showComposer = true
                                 },
                                 onDeleteClick = { postToDelete = post },
-                                onReportClick = { postToReport = post }
+                                onReportClick = { postToReport = post },
+                                onBlockUserClick = if (!isSelfPost && post.authorId.isNotBlank() && post.authorId != com.example.data.LenoRepository.OFFICIAL_LENO_ID) {
+                                    { postToBlockAuthor = post }
+                                } else null
                             )
                         }
 
@@ -1364,12 +1542,33 @@ fun CommunityScreen(
                 postToEdit = null
                 composerInitialPostType = CommunityPost.POST_TYPE_STANDARD
             },
-            onPublish = { text, imageUri, postType, helpTopic, postAsOfficial, onDone ->
+            onPublish = { text, imageUri, postType, helpTopic, postAsOfficial, videoUri, videoDurationSec, onDone ->
                 val editing = postToEdit
                 if (editing != null) {
                     viewModel.editCommunityPost(editing, text, postType, helpTopic, onDone)
                 } else {
-                    viewModel.createCommunityPost(text, imageUri, context, postType, helpTopic, postAsOfficial, onDone)
+                    viewModel.createCommunityPost(
+                        text = text,
+                        imageUri = imageUri,
+                        context = context,
+                        postType = postType,
+                        helpTopic = helpTopic,
+                        postAsOfficial = postAsOfficial,
+                        videoUri = videoUri,
+                        videoDurationSec = videoDurationSec
+                    ) { ok, msg ->
+                        onDone(ok, msg)
+                        if (ok) {
+                            if (feedFilter == "Saved" || (postAsOfficial && feedFilter == "Following")) {
+                                feedFilter = "All"
+                            }
+                            showFilterPills = true
+                            scrollAccumulatedDy = 0f
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(0)
+                            }
+                        }
+                    }
                 }
             }
         )
@@ -1390,6 +1589,7 @@ fun CommunityScreen(
             knownUsernames = knownUsernames,
             usersMap = usersMap,
             helpfulSolutionsCounts = helpfulSolutionsCounts,
+            myFollowerIds = myFollowerIds,
             isLiked = likedPostIds.contains(activePost.id),
             isReposted = repostedPostIds.contains(activePost.id),
             repostedByLabel = activeRepostLabel,
@@ -1675,6 +1875,40 @@ fun CommunityScreen(
                 postToReport = null
                 viewModel.reportCommunityPost(reporting, reason) { _, msg ->
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
+
+    // Block Author Confirmation Dialog
+    postToBlockAuthor?.let { target ->
+        val authorLabel = usersMap[target.authorId]?.displayName?.ifBlank { null }
+            ?: target.authorName.ifBlank { "this user" }
+        AlertDialog(
+            onDismissRequest = { postToBlockAuthor = null },
+            title = { Text("Block $authorLabel?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Their posts and updates will be hidden from your Community feed, and they won't be able to message you. You can unblock them anytime in Settings."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val blocking = target
+                        postToBlockAuthor = null
+                        viewModel.blockUser(blocking.authorId, "Blocked from Community post")
+                        Toast.makeText(context, "Blocked $authorLabel", Toast.LENGTH_SHORT).show()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("community_confirm_block_btn")
+                ) {
+                    Text("Block User", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { postToBlockAuthor = null }) {
+                    Text("Cancel")
                 }
             }
         )

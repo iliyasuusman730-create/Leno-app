@@ -908,8 +908,7 @@ fun AdminTeacherApplicationsDialog(
             "Computer Science",
             "Economics",
             "Skills",
-            "Online Skills",
-            "Content Creator"
+            "Online Skills"
         )
         var selectedSubject by remember(target.userId) {
             mutableStateOf(target.assignedSubject.ifBlank { "Maths" })

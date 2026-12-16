@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -29,6 +31,8 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -137,6 +141,7 @@ fun CommunityPostCard(
     onEditClick: () -> Unit = {},
     onDeleteClick: () -> Unit,
     onReportClick: () -> Unit,
+    onBlockUserClick: (() -> Unit)? = null,
     showBottomDivider: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -446,66 +451,28 @@ fun CommunityPostCard(
                                     },
                                     modifier = Modifier.testTag("community_post_report_item_${post.id}")
                                 )
-                            }
-                        }
-                    }
-
-                    if (post.isHelpRequest) {
-                        val topicLabel = CommunityParser.normalizeHelpTopic(post.helpTopic)
-                        val isSolved = post.isSolvedHelp
-                        val solverHandle = post.acceptedSolverUsername.ifBlank { post.acceptedSolverName }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(end = 8.dp, bottom = 6.dp)
-                                .testTag("community_post_help_strip_${post.id}")
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = if (isSolved) LenoPrimary else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.55f else 0.8f),
-                                border = if (!isSolved) {
-                                    BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                                } else null
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = if (isSolved) Icons.Default.CheckCircle else Icons.Default.HelpOutline,
-                                        contentDescription = null,
-                                        tint = if (isSolved) Color.White else MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = if (isSolved) {
-                                            if (solverHandle.isNotBlank()) "Solved ✓ · @$solverHandle" else "Solved ✓"
-                                        } else {
-                                            "Needs Help"
+                                if (onBlockUserClick != null && !isOfficialChannel) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = if (displayAuthorUsername.isNotBlank()) "Block @$displayAuthorUsername" else "Block user",
+                                                color = MaterialTheme.colorScheme.error
+                                            )
                                         },
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isSolved) Color.White else MaterialTheme.colorScheme.onSecondaryContainer,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.Block,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        },
+                                        onClick = {
+                                            showMenu = false
+                                            onBlockUserClick()
+                                        },
+                                        modifier = Modifier.testTag("community_post_block_item_${post.id}")
                                     )
                                 }
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = if (isDark) LenoPrimary.copy(alpha = 0.18f) else LenoPrimaryVeryLight
-                            ) {
-                                Text(
-                                    text = topicLabel,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isDark) Color(0xFF8CE9C6) else LenoPrimaryDark,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
                             }
                         }
                     }
@@ -638,6 +605,89 @@ fun CommunityPostCard(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 160.dp, max = 300.dp)
+                            )
+                        }
+                    }
+
+                    // Optional Short Video
+                    if (post.videoUrl.isNotBlank()) {
+                        var showPostVideoPlayer by remember { mutableStateOf(false) }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(
+                                width = 0.5.dp,
+                                color = LenoPrimary.copy(alpha = 0.45f)
+                            ),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(end = 8.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { showPostVideoPlayer = true }
+                                .testTag("community_post_video_${post.id}")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 160.dp, max = 240.dp)
+                                    .background(if (isDark) Color(0xFF0F172A) else Color(0xFF1E293B)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = LenoPrimary,
+                                        modifier = Modifier.size(50.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.PlayArrow,
+                                                contentDescription = "Play Short Video",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(30.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Videocam,
+                                            contentDescription = null,
+                                            tint = Color(0xFF6EE7B7),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "Short Video",
+                                            color = Color.White,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        if (post.videoDurationSec > 0) {
+                                            Text(
+                                                text = "• %d:%02d".format(post.videoDurationSec / 60, post.videoDurationSec % 60),
+                                                color = Color(0xFF6EE7B7),
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (showPostVideoPlayer) {
+                            CommunityVideoPlayerDialog(
+                                videoUrl = post.videoUrl,
+                                videoDurationSec = post.videoDurationSec,
+                                authorName = displayAuthorName,
+                                onDismiss = { showPostVideoPlayer = false }
                             )
                         }
                     }

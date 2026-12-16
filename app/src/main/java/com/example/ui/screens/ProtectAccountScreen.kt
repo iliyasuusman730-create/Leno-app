@@ -149,6 +149,7 @@ fun ProtectAccountScreen(
     var emailInput by remember { mutableStateOf("") }
     var isProcessing by remember { mutableStateOf(false) }
     var dialogError by remember { mutableStateOf<String?>(null) }
+    var googleAuthError by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
         topBar = {
@@ -449,34 +450,68 @@ fun ProtectAccountScreen(
 
                     Spacer(modifier = Modifier.height(16.dp))
 
+                    if (!googleAuthError.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp)
+                                .testTag("protect_google_error_banner")
+                        ) {
+                            Text(
+                                text = googleAuthError.orEmpty(),
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                lineHeight = 16.sp,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+
                     if (!isGoogleConnected) {
                         Button(
                             onClick = {
                                 if (isProcessing) return@Button
+                                if (!com.example.util.NetworkUtils.isNetworkAvailable(context)) {
+                                    googleAuthError = "No internet connection. Please connect to Wi-Fi or mobile data first."
+                                    return@Button
+                                }
                                 isProcessing = true
                                 dialogError = null
+                                googleAuthError = null
+                                viewModel.setInteractiveGoogleAuthActive(active = true, inAuthTransition = false)
                                 com.example.util.GoogleAuthHelper.launchGoogleSignIn(
                                     context = context,
                                     scope = coroutineScope,
+                                    onBeforeFirebaseSignIn = {
+                                        viewModel.setInteractiveGoogleAuthActive(active = true, inAuthTransition = true)
+                                    },
+                                    onSignInAborted = {
+                                        viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
+                                    },
                                     onAuthSuccess = { firebaseUser ->
                                         viewModel.linkVerifiedGoogleAccount(firebaseUser) { res ->
+                                            viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
                                             isProcessing = false
                                             if (res.isSuccess) {
+                                                googleAuthError = null
                                                 Toast.makeText(context, "Verified Google account connected ✓", Toast.LENGTH_SHORT).show()
                                             } else {
-                                                Toast.makeText(
-                                                    context,
-                                                    res.exceptionOrNull()?.message ?: "Failed to connect Google account",
-                                                    Toast.LENGTH_LONG
-                                                ).show()
+                                                val errText = res.exceptionOrNull()?.message ?: "Failed to connect Google account"
+                                                googleAuthError = errText
+                                                Toast.makeText(context, errText, Toast.LENGTH_LONG).show()
                                             }
                                         }
                                     },
                                     onAuthError = { errMsg ->
+                                        viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
                                         isProcessing = false
+                                        googleAuthError = errMsg
                                         Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
                                     },
                                     onAuthCancelled = {
+                                        viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
                                         isProcessing = false
                                     }
                                 )
@@ -532,29 +567,46 @@ fun ProtectAccountScreen(
                                     TextButton(
                                         onClick = {
                                             if (isProcessing) return@TextButton
+                                            if (!com.example.util.NetworkUtils.isNetworkAvailable(context)) {
+                                                googleAuthError = "No internet connection. Please connect to Wi-Fi or mobile data first."
+                                                return@TextButton
+                                            }
                                             isProcessing = true
+                                            googleAuthError = null
+                                            viewModel.setInteractiveGoogleAuthActive(active = true, inAuthTransition = false)
                                             com.example.util.GoogleAuthHelper.launchGoogleSignIn(
                                                 context = context,
                                                 scope = coroutineScope,
+                                                onBeforeFirebaseSignIn = {
+                                                    viewModel.setInteractiveGoogleAuthActive(active = true, inAuthTransition = true)
+                                                },
+                                                onSignInAborted = {
+                                                    viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
+                                                },
                                                 onAuthSuccess = { firebaseUser ->
                                                     viewModel.resumeGoogleSessionForCurrentUser(firebaseUser) { res ->
+                                                        viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
                                                         isProcessing = false
                                                         if (res.isSuccess) {
+                                                            googleAuthError = null
                                                             Toast.makeText(context, "Google cloud sync resumed ✓", Toast.LENGTH_SHORT).show()
                                                         } else {
-                                                            Toast.makeText(
-                                                                context,
-                                                                res.exceptionOrNull()?.message ?: "Could not verify Google session",
-                                                                Toast.LENGTH_LONG
-                                                            ).show()
+                                                            val errText = res.exceptionOrNull()?.message ?: "Could not verify Google session"
+                                                            googleAuthError = errText
+                                                            Toast.makeText(context, errText, Toast.LENGTH_LONG).show()
                                                         }
                                                     }
                                                 },
                                                 onAuthError = { errMsg ->
+                                                    viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
                                                     isProcessing = false
+                                                    googleAuthError = errMsg
                                                     Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
                                                 },
-                                                onAuthCancelled = { isProcessing = false }
+                                                onAuthCancelled = {
+                                                    viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
+                                                    isProcessing = false
+                                                }
                                             )
                                         },
                                         enabled = !isProcessing,

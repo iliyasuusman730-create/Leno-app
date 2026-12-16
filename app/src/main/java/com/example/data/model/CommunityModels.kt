@@ -20,6 +20,8 @@ data class CommunityPost(
     val authorIsOfficial: Boolean = false,
     val text: String = "",
     val imageUrl: String = "",
+    val videoUrl: String = "",
+    val videoDurationSec: Int = 0,
     val hashtags: List<String> = emptyList(),
     val mentionUids: List<String> = emptyList(),
     val mentionUsernames: List<String> = emptyList(),
@@ -422,6 +424,77 @@ object CommunityParser {
                     .thenBy { it.displayName.ifBlank { it.username }.lowercase() }
             )
             .take(limit)
+            .toList()
+    }
+
+    /**
+     * Builds the pure-discovery People tab list:
+     * excludes the current user, anyone they already follow, AND anyone who already follows them,
+     * then ranks the most popular & active Leno accounts first with full scrollable results.
+     */
+    fun discoverUnconnectedPopularPeople(
+        registeredUsers: List<UserEntity>,
+        excludeUserId: String? = null,
+        alreadyFollowingIds: Set<String> = emptySet(),
+        followerIds: Set<String> = emptySet(),
+        posts: List<CommunityPost> = emptyList(),
+        helpfulSolutionsCounts: Map<String, Int> = emptyMap(),
+        publishedClassCounts: Map<String, Int> = emptyMap(),
+        query: String = ""
+    ): List<UserEntity> {
+        val raw = query.trim()
+        val clean = raw.removePrefix("@").removePrefix("#").lowercase()
+        val cleanIdDigits = clean.removePrefix("len-").removePrefix("len").replace("-", "").trim()
+
+        val postEngagementByAuthor = HashMap<String, Long>()
+        for (post in posts) {
+            if (post.authorId.isBlank()) continue
+            val engagement = (post.likeCount * 3L) +
+                (post.commentCount * 4L) +
+                (post.repostCount * 5L) +
+                post.viewCount.coerceAtLeast(0L)
+            postEngagementByAuthor[post.authorId] = (postEngagementByAuthor[post.authorId] ?: 0L) + engagement
+        }
+
+        fun popularityScore(user: UserEntity): Long {
+            val tierScore = when {
+                user.hasGoldBadge -> 1_000_000L
+                user.hasVerifiedBadge -> 250_000L
+                else -> 0L
+            }
+            val engagementScore = postEngagementByAuthor[user.userId] ?: 0L
+            val helpfulScore = (helpfulSolutionsCounts[user.userId] ?: 0) * 25L
+            val classScore = (publishedClassCounts[user.userId] ?: 0) * 50L
+            val profileScore = (if (user.bio.isNotBlank()) 10L else 0L) + (if (user.avatarUrl.isNotBlank()) 10L else 0L)
+            return tierScore + engagementScore + helpfulScore + classScore + profileScore
+        }
+
+        return registeredUsers
+            .asSequence()
+            .filter { user ->
+                user.userId.isNotBlank() &&
+                    user.username.isNotBlank() &&
+                    user.userId != excludeUserId &&
+                    user.userId !in alreadyFollowingIds &&
+                    user.userId !in followerIds
+            }
+            .filter { user ->
+                if (clean.isBlank()) {
+                    true
+                } else {
+                    val lid = user.linoId.trim().lowercase()
+                    val lidDigits = lid.removePrefix("len-").removePrefix("len").replace("-", "").trim()
+                    user.displayName.contains(clean, ignoreCase = true) ||
+                        user.username.contains(clean, ignoreCase = true) ||
+                        (lid.isNotBlank() && lid.contains(clean, ignoreCase = true)) ||
+                        (cleanIdDigits.length >= 3 && lidDigits.isNotBlank() && lidDigits.contains(cleanIdDigits))
+                }
+            }
+            .distinctBy { it.userId }
+            .sortedWith(
+                compareByDescending<UserEntity> { popularityScore(it) }
+                    .thenBy { it.displayName.ifBlank { it.username }.lowercase() }
+            )
             .toList()
     }
 

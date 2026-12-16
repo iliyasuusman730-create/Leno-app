@@ -489,12 +489,20 @@ fun ChatsListScreen(
                                                     return@Button
                                                 }
                                                 isLinkingGoogleFromChats = true
+                                                viewModel.setInteractiveGoogleAuthActive(active = true, inAuthTransition = false)
                                                 com.example.util.GoogleAuthHelper.launchGoogleSignIn(
                                                     context = context,
                                                     scope = coroutineScope,
+                                                    onBeforeFirebaseSignIn = {
+                                                        viewModel.setInteractiveGoogleAuthActive(active = true, inAuthTransition = true)
+                                                    },
+                                                    onSignInAborted = {
+                                                        viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
+                                                    },
                                                     onAuthSuccess = { firebaseUser ->
                                                         if (hasLinkedEmail) {
                                                             viewModel.resumeGoogleSessionForCurrentUser(firebaseUser) { res ->
+                                                                viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
                                                                 isLinkingGoogleFromChats = false
                                                                 if (res.isFailure) {
                                                                     Toast.makeText(
@@ -506,6 +514,7 @@ fun ChatsListScreen(
                                                             }
                                                         } else {
                                                             viewModel.linkVerifiedGoogleAccount(firebaseUser) { res ->
+                                                                viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
                                                                 isLinkingGoogleFromChats = false
                                                                 if (res.isFailure) {
                                                                     Toast.makeText(
@@ -518,10 +527,12 @@ fun ChatsListScreen(
                                                         }
                                                     },
                                                     onAuthError = { err ->
+                                                        viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
                                                         isLinkingGoogleFromChats = false
                                                         Toast.makeText(context, err, Toast.LENGTH_LONG).show()
                                                     },
                                                     onAuthCancelled = {
+                                                        viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
                                                         isLinkingGoogleFromChats = false
                                                     }
                                                 )

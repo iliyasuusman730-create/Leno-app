@@ -142,6 +142,12 @@ class LenoViewModel @JvmOverloads constructor(
         initialValue = emptyList()
     )
 
+    val lessonCountsByClass: StateFlow<Map<String, Int>> = repository.lessonCountsByClass.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyMap()
+    )
+
     @OptIn(ExperimentalCoroutinesApi::class)
     val currentUserTeacherRole: StateFlow<TeacherRoleEntity?> = currentUser
         .flatMapLatest { user ->
@@ -581,6 +587,14 @@ class LenoViewModel @JvmOverloads constructor(
     private var lastSilentRestoreUserId: String? = null
     private var lastSilentRestoreHadActivity: Boolean = false
 
+    @Volatile
+    private var isInteractiveGoogleAuthActive: Boolean = false
+
+    fun setInteractiveGoogleAuthActive(active: Boolean, inAuthTransition: Boolean = active) {
+        isInteractiveGoogleAuthActive = active
+        repository.isAuthTransitionInProgress = inAuthTransition
+    }
+
     // Real-time open support chats for Owner/Admin Console (requires cloud auth + admin/owner role)
     @OptIn(ExperimentalCoroutinesApi::class)
     val openSupportChats: StateFlow<List<SupportChatItem>> = combine(
@@ -624,7 +638,7 @@ class LenoViewModel @JvmOverloads constructor(
             Log.w("LenoViewModel", "Notice registering authStateListener: ${e.message}")
         }
 
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             try {
                 _isFetchingUserData.value = true
                 repository.ensureOfficialLenoAccountCreated()
@@ -654,9 +668,11 @@ class LenoViewModel @JvmOverloads constructor(
                     _isCloudAuthenticated.value = repository.isCloudAuthenticated()
                     if (user != null) {
                         try {
-                            val pinEnabled = repository.isSecurityPinEnabled(user.userId)
+                            val (pinEnabled, events) = withContext(Dispatchers.IO) {
+                                repository.isSecurityPinEnabled(user.userId) to repository.getSecurityEvents(user.userId)
+                            }
                             _isSecurityPinEnabled.value = pinEnabled
-                            _securityEvents.value = repository.getSecurityEvents(user.userId)
+                            _securityEvents.value = events
                             if (hasCheckedStartupLockForUserId != user.userId) {
                                 hasCheckedStartupLockForUserId = user.userId
                                 if (pinEnabled && interactiveSessionBypassLockUserId != user.userId) {
@@ -664,12 +680,14 @@ class LenoViewModel @JvmOverloads constructor(
                                 }
                             }
                             if (user.recoveryCode.isBlank()) {
-                                viewModelScope.launch {
+                                viewModelScope.launch(Dispatchers.IO) {
                                     repository.ensureRecoveryCodePresent(user.userId)
                                 }
                             }
 
-                            repository.ensureInitialOfficialMessageForUser(user.userId)
+                            viewModelScope.launch(Dispatchers.IO) {
+                                repository.ensureInitialOfficialMessageForUser(user.userId)
+                            }
                             attachCloudListenersForUser(user)
                             if (!repository.isCloudAuthenticated() && user.googleEmail.isNotBlank()) {
                                 tryRestoreGoogleCloudSessionSilently(user)
@@ -698,7 +716,7 @@ class LenoViewModel @JvmOverloads constructor(
                         stopAdminDirectoryMonitor()
                         stopObservingUserProfile()
                         stopClassroomListeners()
-                        viewModelScope.launch {
+                        viewModelScope.launch(Dispatchers.IO) {
                             try {
                                 repository.purgeDemoClasses()
                             } catch (_: Exception) {}
@@ -750,7 +768,7 @@ class LenoViewModel @JvmOverloads constructor(
         }
         val appContext = getApplication<Application>()
         if (!com.example.util.NetworkUtils.isNetworkAvailable(appContext)) return
-        if (_isRestoringCloudSession.value) return
+        if (isInteractiveGoogleAuthActive || _isRestoringCloudSession.value) return
 
         val resolvedActivity = activityOverride ?: activityRef?.get()
         val hasActivityContext = resolvedActivity != null && !resolvedActivity.isFinishing && !resolvedActivity.isDestroyed
@@ -824,21 +842,26 @@ class LenoViewModel @JvmOverloads constructor(
             return
         }
         viewModelScope.launch {
-            if (firebaseUser.uid != active.userId) {
-                val linkRes = repository.connectGoogleAccount(active.userId, firebaseUser)
-                val updated = linkRes.getOrNull()
-                _isCloudAuthenticated.value = repository.isCloudAuthenticated()
-                if (updated != null) {
-                    refreshSecurityState(updated.userId)
-                    attachCloudListenersForUser(updated)
+            try {
+                if (firebaseUser.uid != active.userId) {
+                    val linkRes = repository.connectGoogleAccount(active.userId, firebaseUser)
+                    val updated = linkRes.getOrNull()
+                    _isCloudAuthenticated.value = repository.isCloudAuthenticated()
+                    if (updated != null) {
+                        refreshSecurityState(updated.userId)
+                        attachCloudListenersForUser(updated)
+                    }
+                    onResult(linkRes)
+                } else {
+                    _isCloudAuthenticated.value = repository.isCloudAuthenticated()
+                    attachCloudListenersForUser(active)
+                    repository.syncAllRemoteUsersIntoRoom()
+                    repository.syncAllUserChatsAndMessages(active.userId)
+                    onResult(Result.success(active))
                 }
-                onResult(linkRes)
-            } else {
-                _isCloudAuthenticated.value = repository.isCloudAuthenticated()
-                attachCloudListenersForUser(active)
-                repository.syncAllRemoteUsersIntoRoom()
-                repository.syncAllUserChatsAndMessages(active.userId)
-                onResult(Result.success(active))
+            } finally {
+                isInteractiveGoogleAuthActive = false
+                repository.isAuthTransitionInProgress = false
             }
         }
     }
@@ -897,7 +920,7 @@ class LenoViewModel @JvmOverloads constructor(
         allUsersListener?.remove()
         allUsersListener = repository.listenToAllUsers()
 
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.syncFcmToken(user.userId)
             repository.syncAllRemoteUsersIntoRoom()
             repository.syncAllUserChatsAndMessages(user.userId)
@@ -1057,7 +1080,7 @@ class LenoViewModel @JvmOverloads constructor(
     }
 
     fun setUserPresence(isOnline: Boolean) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.updateUserPresence(isOnline)
         }
     }
@@ -1416,28 +1439,46 @@ class LenoViewModel @JvmOverloads constructor(
             return rawAvatar
         }
         return try {
+            val appCtx = getApplication<Application>()
             when {
                 rawAvatar.startsWith("content://", ignoreCase = true) -> {
-                    avatarStorageService.uploadProfileAvatarUri(
-                        uri = Uri.parse(rawAvatar),
-                        context = getApplication(),
+                    val uri = Uri.parse(rawAvatar)
+                    val uploaded = avatarStorageService.uploadProfileAvatarUri(
+                        uri = uri,
+                        context = appCtx,
                         userId = userId
-                    ).getOrNull() ?: currentUser.value?.avatarUrl.orEmpty()
+                    ).getOrNull()
+                    if (!uploaded.isNullOrBlank()) {
+                        uploaded
+                    } else {
+                        val copiedFile = File(appCtx.filesDir, "profile_avatar_${userId}_${System.currentTimeMillis()}.jpg")
+                        val bytesCopied = appCtx.contentResolver.openInputStream(uri)?.use { input ->
+                            copiedFile.outputStream().use { out -> input.copyTo(out) }
+                        } ?: 0L
+                        if (bytesCopied > 0L && copiedFile.exists() && copiedFile.length() > 0L) {
+                            copiedFile.absolutePath
+                        } else {
+                            try { copiedFile.delete() } catch (_: Exception) {}
+                            currentUser.value?.avatarUrl.orEmpty()
+                        }
+                    }
                 }
                 rawAvatar.startsWith("file://", ignoreCase = true) -> {
                     val file = Uri.parse(rawAvatar).path?.let { File(it) }
-                    if (file != null && file.exists()) {
+                    if (file != null && file.exists() && file.length() > 0L) {
                         avatarStorageService.uploadProfileAvatarFile(file, userId).getOrNull()
-                            ?: currentUser.value?.avatarUrl.orEmpty()
+                            ?: file.absolutePath
                     } else {
                         currentUser.value?.avatarUrl.orEmpty()
                     }
                 }
                 else -> {
                     val localFile = File(rawAvatar)
-                    if (localFile.exists()) {
+                    if (localFile.exists() && localFile.length() > 0L) {
                         avatarStorageService.uploadProfileAvatarFile(localFile, userId).getOrNull()
-                            ?: currentUser.value?.avatarUrl.orEmpty()
+                            ?: localFile.absolutePath
+                    } else if (localFile.exists()) {
+                        currentUser.value?.avatarUrl.orEmpty()
                     } else {
                         rawAvatar
                     }
@@ -1445,7 +1486,9 @@ class LenoViewModel @JvmOverloads constructor(
             }
         } catch (e: Exception) {
             Log.w("LenoViewModel", "Failed to encode avatar for cross-device sync: ${e.message}")
-            currentUser.value?.avatarUrl.orEmpty()
+            val fallbackFile = File(rawAvatar)
+            if (fallbackFile.exists() && fallbackFile.length() > 0L) rawAvatar
+            else currentUser.value?.avatarUrl.orEmpty()
         }
     }
 
@@ -1762,17 +1805,22 @@ class LenoViewModel @JvmOverloads constructor(
             return
         }
         viewModelScope.launch {
-            val res = repository.connectGoogleAccount(uid, firebaseUser)
-            if (res.isSuccess) {
-                val updatedUser = res.getOrNull()
-                _isCloudAuthenticated.value = repository.isCloudAuthenticated()
-                refreshSecurityState(updatedUser?.userId ?: uid)
-                if (updatedUser != null) {
-                    attachCloudListenersForUser(updatedUser)
+            try {
+                val res = repository.connectGoogleAccount(uid, firebaseUser)
+                if (res.isSuccess) {
+                    val updatedUser = res.getOrNull()
+                    _isCloudAuthenticated.value = repository.isCloudAuthenticated()
+                    refreshSecurityState(updatedUser?.userId ?: uid)
+                    if (updatedUser != null) {
+                        attachCloudListenersForUser(updatedUser)
+                    }
+                    showNotification("Account Protected: Verified Google account connected ✓")
                 }
-                showNotification("Account Protected: Verified Google account connected ✓")
+                onResult(res)
+            } finally {
+                isInteractiveGoogleAuthActive = false
+                repository.isAuthTransitionInProgress = false
             }
-            onResult(res)
         }
     }
 
@@ -1823,21 +1871,26 @@ class LenoViewModel @JvmOverloads constructor(
         onResult: (Result<UserEntity>, Boolean) -> Unit
     ) {
         viewModelScope.launch {
-            val res = repository.loginWithAuthenticatedGoogleUser(firebaseUser)
-            val isNewAccount = repository.lastGoogleSignInCreatedNewAccount
-            if (res.isSuccess) {
-                val u = res.getOrNull()
-                _isCloudAuthenticated.value = repository.isCloudAuthenticated()
-                if (u != null) {
-                    interactiveSessionBypassLockUserId = u.userId
-                    hasCheckedStartupLockForUserId = u.userId
-                    _isAppLocked.value = false
-                    refreshSecurityState(u.userId)
-                    attachCloudListenersForUser(u)
+            try {
+                val res = repository.loginWithAuthenticatedGoogleUser(firebaseUser)
+                val isNewAccount = repository.lastGoogleSignInCreatedNewAccount
+                if (res.isSuccess) {
+                    val u = res.getOrNull()
+                    _isCloudAuthenticated.value = repository.isCloudAuthenticated()
+                    if (u != null) {
+                        interactiveSessionBypassLockUserId = u.userId
+                        hasCheckedStartupLockForUserId = u.userId
+                        _isAppLocked.value = false
+                        refreshSecurityState(u.userId)
+                        attachCloudListenersForUser(u)
+                    }
+                    showNotification("Signed in with Google ✓")
                 }
-                showNotification("Signed in with Google ✓")
+                onResult(res, isNewAccount)
+            } finally {
+                isInteractiveGoogleAuthActive = false
+                repository.isAuthTransitionInProgress = false
             }
-            onResult(res, isNewAccount)
         }
     }
 
@@ -3251,6 +3304,8 @@ class LenoViewModel @JvmOverloads constructor(
         postType: String = CommunityPost.POST_TYPE_STANDARD,
         helpTopic: String = "",
         postAsOfficial: Boolean = false,
+        videoUri: Uri? = null,
+        videoDurationSec: Int = 0,
         onResult: (Boolean, String) -> Unit
     ) {
         val author = currentUser.value ?: run {
@@ -3283,6 +3338,19 @@ class LenoViewModel @JvmOverloads constructor(
                     uploadedUrl = uploadRes.getOrDefault("")
                 }
 
+                var uploadedVideoUrl = ""
+                if (videoUri != null) {
+                    val uploadVideoRes = avatarStorageService.uploadCommunityPostVideo(
+                        uri = videoUri,
+                        context = context
+                    )
+                    if (uploadVideoRes.isFailure) {
+                        onResult(false, uploadVideoRes.exceptionOrNull()?.message ?: "Could not process selected video.")
+                        return@launch
+                    }
+                    uploadedVideoUrl = uploadVideoRes.getOrDefault("")
+                }
+
                 val knownUsers = (allUsers.value + chatPartners.value + listOf(author))
                     .distinctBy { it.userId }
 
@@ -3293,7 +3361,9 @@ class LenoViewModel @JvmOverloads constructor(
                     cachedUsers = knownUsers,
                     postType = postType,
                     helpTopic = helpTopic,
-                    postAsOfficial = postAsOfficial
+                    postAsOfficial = postAsOfficial,
+                    videoUrl = uploadedVideoUrl,
+                    videoDurationSec = videoDurationSec
                 )
                 if (res.isSuccess) {
                     res.getOrNull()?.let { created ->

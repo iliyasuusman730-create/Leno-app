@@ -399,7 +399,9 @@ open class CommunityService(
         cachedUsers: List<UserEntity>,
         postType: String = CommunityPost.POST_TYPE_STANDARD,
         helpTopic: String = "",
-        postAsOfficial: Boolean = false
+        postAsOfficial: Boolean = false,
+        videoUrl: String = "",
+        videoDurationSec: Int = 0
     ): Result<CommunityPost> = withContext(Dispatchers.IO) {
         val authUid = getAuthUid()
             ?: return@withContext Result.failure(Exception(cloudAuthRequiredMessage(author.googleEmail, "post in Community")))
@@ -415,8 +417,9 @@ open class CommunityService(
 
         val cleanText = text.trim()
         val cleanImage = imageUrl.trim()
-        if (cleanText.isBlank() && cleanImage.isBlank()) {
-            return@withContext Result.failure(Exception("Write something or attach a photo to share."))
+        val cleanVideo = videoUrl.trim()
+        if (cleanText.isBlank() && cleanImage.isBlank() && cleanVideo.isBlank()) {
+            return@withContext Result.failure(Exception("Write something or attach a photo or short video to share."))
         }
         if (cleanText.length > 4000) {
             return@withContext Result.failure(Exception("Post is too long (max 4,000 characters)."))
@@ -468,6 +471,8 @@ open class CommunityService(
                 "authorIsOfficial" to effectiveIsOfficial,
                 "text" to cleanText,
                 "imageUrl" to cleanImage,
+                "videoUrl" to cleanVideo,
+                "videoDurationSec" to videoDurationSec,
                 "hashtags" to hashtagsLower,
                 "mentionUids" to mentionUids,
                 "mentionUsernames" to mentionUsernames,
@@ -504,6 +509,8 @@ open class CommunityService(
                 authorIsOfficial = effectiveIsOfficial,
                 text = cleanText,
                 imageUrl = cleanImage,
+                videoUrl = cleanVideo,
+                videoDurationSec = videoDurationSec,
                 hashtags = hashtagsLower,
                 mentionUids = mentionUids,
                 mentionUsernames = mentionUsernames,
@@ -566,7 +573,7 @@ open class CommunityService(
             ?: return@withContext Result.failure(Exception("Community service unavailable."))
 
         val cleanText = newText.trim()
-        if (cleanText.isBlank() && post.imageUrl.isBlank()) {
+        if (cleanText.isBlank() && post.imageUrl.isBlank() && post.videoUrl.isBlank()) {
             return@withContext Result.failure(Exception("Post cannot be empty."))
         }
         if (cleanText.length > 4000) {

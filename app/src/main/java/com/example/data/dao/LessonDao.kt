@@ -7,6 +7,11 @@ import androidx.room.Query
 import com.example.data.entity.LessonEntity
 import kotlinx.coroutines.flow.Flow
 
+data class ClassLessonCountRow(
+    val classId: String,
+    val lessonCount: Int
+)
+
 @Dao
 interface LessonDao {
     @Query("SELECT * FROM lessons WHERE classId = :classId ORDER BY orderIndex ASC")
@@ -17,6 +22,9 @@ interface LessonDao {
 
     @Query("SELECT COUNT(*) FROM lessons WHERE classId = :classId")
     suspend fun getLessonCountForClass(classId: String): Int
+
+    @Query("SELECT classId, COUNT(*) AS lessonCount FROM lessons GROUP BY classId")
+    fun getLessonCountsByClass(): Flow<List<ClassLessonCountRow>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertLesson(lesson: LessonEntity)

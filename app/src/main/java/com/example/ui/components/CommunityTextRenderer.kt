@@ -120,27 +120,23 @@ fun CommunityRichText(
                     }
                 } else if (mentionGroup.isNotEmpty()) {
                     val mentionLower = mentionGroup.lowercase()
-                    if (mentionLower in verifiedMentionUsernames) {
-                        pushLink(
-                            LinkAnnotation.Clickable(
-                                tag = "mention_$mentionLower",
-                                styles = TextLinkStyles(
-                                    style = SpanStyle(
-                                        color = mentionColor,
-                                        background = mentionBgColor,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                ),
-                                linkInteractionListener = {
-                                    onMentionClick(mentionLower)
-                                }
-                            )
+                    pushLink(
+                        LinkAnnotation.Clickable(
+                            tag = "mention_$mentionLower",
+                            styles = TextLinkStyles(
+                                style = SpanStyle(
+                                    color = mentionColor,
+                                    background = mentionBgColor,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            ),
+                            linkInteractionListener = {
+                                onMentionClick(mentionLower)
+                            }
                         )
-                        append(raw)
-                        pop()
-                    } else {
-                        append(raw)
-                    }
+                    )
+                    append(raw)
+                    pop()
                 } else {
                     append(raw)
                 }

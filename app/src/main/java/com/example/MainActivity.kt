@@ -28,10 +28,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        try {
-            viewModel.attachActivityAndRestoreCloudSync(this)
-        } catch (_: Exception) {}
-
         handleIntent(intent)
 
         setContent {
@@ -51,12 +47,18 @@ class MainActivity : ComponentActivity() {
             }
 
             LaunchedEffect(Unit) {
+                kotlinx.coroutines.yield()
+                try {
+                    viewModel.attachActivityAndRestoreCloudSync(this@MainActivity)
+                } catch (_: Exception) {}
+
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     if (ContextCompat.checkSelfPermission(
                             this@MainActivity,
                             android.Manifest.permission.POST_NOTIFICATIONS
                         ) != PackageManager.PERMISSION_GRANTED
                     ) {
+                        kotlinx.coroutines.delay(1800)
                         notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                     }
                 }

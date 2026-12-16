@@ -52,17 +52,22 @@ fun LegalInfoDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "• Messaging & Classrooms: Messages, lesson materials, and classroom questions are stored in Cloud Firestore and secured so only authorized participants and instructors can access them.",
+                    text = "• Messaging, Community & Media: Messages, classroom materials, and Community posts (text, photos, and short educational videos) are stored via Google Firebase so authorized users and classrooms can access them reliably.",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "• Device Permissions: Camera, microphone, photo picker, and notification permissions are requested only when you actively attach media, record voice notes, or enable alerts.",
+                    text = "• Device Permissions: Camera, microphone, Android Photo Picker, and notification permissions are requested only when you actively attach media, record voice notes, or enable alerts.",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "• Data Control & Deletion: You may delete your account and cloud profile data anytime from Settings → Account Actions → Delete My Account.",
+                    text = "• Data Control & Deletion: You may permanently delete your account and cloud profile data anytime from Settings → Account Actions → Delete My Account.",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "• Support & Privacy Requests: Reach our team anytime through Settings → Contact Support or Leno Official Support Chat.",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -70,13 +75,13 @@ fun LegalInfoDialog(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = "Terms of Service",
+                    text = "Terms of Service & Community Rules",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "• Acceptable Use: Do not send spam, impersonate official accounts, or share unlawful or harmful content.",
+                    text = "• Acceptable Use & Moderation: Do not upload spam, impersonate official accounts, or share abusive, misleading, or unlawful content. You can report any post or block any user directly from Community or chat menus.",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

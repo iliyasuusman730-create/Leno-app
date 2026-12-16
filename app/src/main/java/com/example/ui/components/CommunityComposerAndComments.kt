@@ -48,13 +48,16 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -121,7 +124,7 @@ fun CommunityComposerDialog(
             currentUser.role.equals("ADMIN", ignoreCase = true) ||
             currentUser.role.equals("OWNER", ignoreCase = true)),
     onDismiss: () -> Unit,
-    onPublish: (text: String, imageUri: Uri?, postType: String, helpTopic: String, postAsOfficial: Boolean, onDone: (Boolean, String) -> Unit) -> Unit
+    onPublish: (text: String, imageUri: Uri?, postType: String, helpTopic: String, postAsOfficial: Boolean, videoUri: Uri?, videoDurationSec: Int, onDone: (Boolean, String) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
     val isDark = LocalLenoDarkTheme.current
@@ -142,6 +145,9 @@ fun CommunityComposerDialog(
     }
     val isHelpMode = selectedPostType == CommunityPost.POST_TYPE_HELP
     var selectedImageUri by remember(editingPost?.id) { mutableStateOf<Uri?>(null) }
+    var selectedVideoUri by remember(editingPost?.id) { mutableStateOf<Uri?>(null) }
+    var selectedVideoDurationSec by remember(editingPost?.id) { mutableStateOf(0) }
+    var showVideoGuideDialog by remember { mutableStateOf(false) }
     var isPublishing by remember { mutableStateOf(false) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -149,6 +155,56 @@ fun CommunityComposerDialog(
     ) { uri: Uri? ->
         if (uri != null) {
             selectedImageUri = uri
+        }
+    }
+
+    val videoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val maxVideoBytes = 25L * 1024L * 1024L
+            val mime = context.contentResolver.getType(uri)?.lowercase()?.trim().orEmpty()
+            if (mime.isNotBlank() && !mime.startsWith("video/")) {
+                Toast.makeText(context, "Please select an MP4, MOV, or WebM video file.", Toast.LENGTH_LONG).show()
+                return@rememberLauncherForActivityResult
+            }
+            val fileSize = try {
+                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+            } catch (_: Exception) {
+                -1L
+            }
+            if (fileSize > maxVideoBytes) {
+                val mb = String.format(java.util.Locale.US, "%.1f", fileSize / (1024.0 * 1024.0))
+                Toast.makeText(context, "Video is $mb MB. Maximum size is 25 MB.", Toast.LENGTH_LONG).show()
+                return@rememberLauncherForActivityResult
+            }
+
+            val retriever = android.media.MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, uri)
+                val durationStr = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                val durationMs = durationStr?.toLongOrNull() ?: 0L
+                if (durationMs <= 0L) {
+                    Toast.makeText(context, "Could not determine video length. Please select a valid MP4 or MOV video.", Toast.LENGTH_LONG).show()
+                } else if (durationMs < 30000L) {
+                    val sec = durationMs / 1000
+                    Toast.makeText(context, "Video is too short (${sec}s). Short videos must be at least 30 seconds.", Toast.LENGTH_LONG).show()
+                } else if (durationMs > 60999L) {
+                    val sec = durationMs / 1000
+                    Toast.makeText(context, "Video is too long (${sec}s). Short videos are 1 minute max.", Toast.LENGTH_LONG).show()
+                } else {
+                    val durationSec = ((durationMs + 500) / 1000).toInt().coerceIn(30, 60)
+                    selectedVideoUri = uri
+                    selectedVideoDurationSec = durationSec
+                    Toast.makeText(context, "Short video attached (${durationSec}s)!", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                Toast.makeText(context, "Could not inspect video: ${e.message}", Toast.LENGTH_SHORT).show()
+            } finally {
+                try {
+                    retriever.release()
+                } catch (_: Exception) {}
+            }
         }
     }
 
@@ -227,13 +283,22 @@ fun CommunityComposerDialog(
                     }
 
                     val hasExistingImage = editingPost?.imageUrl?.isNotBlank() == true
-                    val canPublish = !isPublishing && (textValue.text.isNotBlank() || selectedImageUri != null || hasExistingImage)
+                    val hasExistingVideo = editingPost?.videoUrl?.isNotBlank() == true
+                    val canPublish = !isPublishing && (textValue.text.isNotBlank() || selectedImageUri != null || selectedVideoUri != null || hasExistingImage || hasExistingVideo)
                     Button(
                         onClick = {
                             if (canPublish) {
                                 isPublishing = true
                                 val topicArg = if (isHelpMode) selectedHelpTopic else ""
-                                onPublish(textValue.text, selectedImageUri, selectedPostType, topicArg, postAsOfficial && allowPostAsOfficial) { ok, msg ->
+                                onPublish(
+                                    textValue.text,
+                                    selectedImageUri,
+                                    selectedPostType,
+                                    topicArg,
+                                    postAsOfficial && allowPostAsOfficial,
+                                    selectedVideoUri,
+                                    selectedVideoDurationSec
+                                ) { ok, msg ->
                                     isPublishing = false
                                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                     if (ok) onDismiss()
@@ -580,7 +645,7 @@ fun CommunityComposerDialog(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 160.dp, max = 260.dp)
-                                )
+                                    )
                                 IconButton(
                                     onClick = { selectedImageUri = null },
                                     modifier = Modifier
@@ -600,10 +665,98 @@ fun CommunityComposerDialog(
                                 }
                             }
                         }
+
+                        selectedVideoUri?.let { uri ->
+                            val durationText = remember(selectedVideoDurationSec) {
+                                val mins = selectedVideoDurationSec / 60
+                                val secs = selectedVideoDurationSec % 60
+                                "$mins:${if (secs < 10) "0$secs" else "$secs"}"
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                border = BorderStroke(1.dp, LenoPrimary.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("community_selected_video_preview")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(LenoPrimary.copy(alpha = 0.15f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Videocam,
+                                                contentDescription = null,
+                                                tint = LenoPrimary,
+                                                modifier = Modifier.size(26.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    text = "Short Video",
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 14.sp
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Surface(
+                                                    shape = RoundedCornerShape(50),
+                                                    color = LenoPrimary.copy(alpha = 0.15f)
+                                                ) {
+                                                    Text(
+                                                        text = durationText,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = LenoPrimaryDark,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = "30s – 1m • MP4/MOV ready to publish",
+                                                fontSize = 11.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            selectedVideoUri = null
+                                            selectedVideoDurationSec = 0
+                                        },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("community_remove_video_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Remove video",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
-                // Bottom Toolbar: Add Photo, Insert #, Insert @, Character Counter
+                // Bottom Toolbar: Add Photo, Add Video, Insert #, Insert @, Character Counter
                 HorizontalDivider(
                     thickness = 0.5.dp,
                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
@@ -635,6 +788,22 @@ fun CommunityComposerDialog(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Photo", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+
+                            OutlinedButton(
+                                onClick = { showVideoGuideDialog = true },
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("community_add_video_btn")
+                            ) {
+                                Icon(
+                                    Icons.Default.Videocam,
+                                    contentDescription = "Add Video",
+                                    tint = LenoPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Video", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
 
@@ -670,6 +839,77 @@ fun CommunityComposerDialog(
                     )
                 }
             }
+
+            if (showVideoGuideDialog) {
+                AlertDialog(
+                    onDismissRequest = { showVideoGuideDialog = false },
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Videocam,
+                                contentDescription = null,
+                                tint = LenoPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Short Video Upload Guide",
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Share clear, helpful educational videos with the Leno community:",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "• Content: Quick lesson explanations, solved problems, study tips, or learning demonstrations.",
+                                fontSize = 12.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "• Duration: 30 seconds to 1 minute (60s max).",
+                                fontSize = 12.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "• Format & Quality: MP4, MOV, or WebM with clear audio and good lighting.",
+                                fontSize = 12.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "• File Size: Up to 25 MB for fast upload and smooth playback.",
+                                fontSize = 12.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                showVideoGuideDialog = false
+                                videoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                )
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = LenoPrimary),
+                            modifier = Modifier.testTag("video_guide_continue_btn")
+                        ) {
+                            Text("Choose Video", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showVideoGuideDialog = false }) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
         }
     }
 }
@@ -684,6 +924,7 @@ fun CommunityCommentsSheet(
     knownUsernames: Set<String>,
     usersMap: Map<String, UserEntity> = emptyMap(),
     helpfulSolutionsCounts: Map<String, Int> = emptyMap(),
+    myFollowerIds: Set<String> = emptySet(),
     isLiked: Boolean = false,
     isReposted: Boolean = false,
     repostedByLabel: String? = null,
@@ -706,6 +947,7 @@ fun CommunityCommentsSheet(
     var commentText by remember { mutableStateOf(TextFieldValue("")) }
     var replyingTo by remember { mutableStateOf<CommunityComment?>(null) }
     var isSending by remember { mutableStateOf(false) }
+    var showVideoPlayer by remember { mutableStateOf(false) }
 
     val postAuthor = usersMap[post.authorId]
     val postAuthorName = postAuthor?.displayName?.ifBlank { null } ?: post.authorName.ifBlank { "Leno Member" }
@@ -1147,6 +1389,86 @@ fun CommunityCommentsSheet(
                                 }
                             }
 
+                            if (post.videoUrl.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = BorderStroke(
+                                        0.5.dp,
+                                        LenoPrimary.copy(alpha = 0.45f)
+                                    ),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable { showVideoPlayer = true }
+                                        .testTag("post_detail_video_${post.id}")
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 160.dp, max = 240.dp)
+                                            .background(if (isDark) Color(0xFF0F172A) else Color(0xFF1E293B)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
+                                        ) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = LenoPrimary,
+                                                modifier = Modifier.size(54.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.PlayArrow,
+                                                        contentDescription = "Play Short Video",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(34.dp)
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Videocam,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFF6EE7B7),
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = "Short Video",
+                                                    color = Color.White,
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                if (post.videoDurationSec > 0) {
+                                                    Text(
+                                                        text = "• %d:%02d".format(post.videoDurationSec / 60, post.videoDurationSec % 60),
+                                                        color = Color(0xFF6EE7B7),
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (showVideoPlayer) {
+                                CommunityVideoPlayerDialog(
+                                    videoUrl = post.videoUrl,
+                                    videoDurationSec = post.videoDurationSec,
+                                    authorName = postAuthorName,
+                                    onDismiss = { showVideoPlayer = false }
+                                )
+                            }
+
                             Spacer(modifier = Modifier.height(14.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
@@ -1492,6 +1814,24 @@ fun CommunityCommentsSheet(
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1
                                                 )
+                                                if (myFollowerIds.contains(comment.authorId) && comment.authorId != currentUser?.userId) {
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Surface(
+                                                        shape = RoundedCornerShape(50),
+                                                        color = if (isDark) LenoPrimary.copy(alpha = 0.2f) else LenoPrimaryVeryLight
+                                                    ) {
+                                                        Text(
+                                                            text = "Follows you",
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = if (isDark) Color(0xFF8CE9C6) else LenoPrimaryDark,
+                                                            maxLines = 1,
+                                                            modifier = Modifier
+                                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                .testTag("comment_follows_you_${comment.id}")
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
 

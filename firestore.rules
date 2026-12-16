@@ -126,7 +126,11 @@ service cloud.firestore {
         data.authorUsername is string && data.authorUsername.size() >= 1 && data.authorUsername.size() <= 64 &&
         data.text is string && data.text.size() <= 4000 &&
         (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 450000)) &&
-        (data.text.size() >= 1 || ('imageUrl' in data && data.imageUrl is string && data.imageUrl.size() > 0)) &&
+        (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() <= 2048)) &&
+        (!('videoDurationSec' in data) || (data.videoDurationSec is int && data.videoDurationSec >= 0 && data.videoDurationSec <= 120)) &&
+        (data.text.size() >= 1 ||
+         ('imageUrl' in data && data.imageUrl is string && data.imageUrl.size() > 0) ||
+         ('videoUrl' in data && data.videoUrl is string && data.videoUrl.size() > 0)) &&
         (!('hashtags' in data) || (data.hashtags is list && data.hashtags.size() <= 15)) &&
         (!('mentionUids' in data) || (data.mentionUids is list && data.mentionUids.size() <= 15)) &&
         (!('mentionUsernames' in data) || (data.mentionUsernames is list && data.mentionUsernames.size() <= 15)) &&

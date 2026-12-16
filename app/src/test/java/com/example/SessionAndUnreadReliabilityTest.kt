@@ -1275,7 +1275,14 @@ class SessionAndUnreadReliabilityTest {
                 T::class.java.classLoader,
                 arrayOf(T::class.java)
             ) { _, method, _ ->
-                if (method.returnType == Flow::class.java) MutableStateFlow(emptyList<Any>()) else null
+                when (method.returnType) {
+                    Flow::class.java -> MutableStateFlow(emptyList<Any>())
+                    java.lang.Integer.TYPE, java.lang.Integer::class.java -> 0
+                    java.lang.Long.TYPE, java.lang.Long::class.java -> 0L
+                    java.lang.Boolean.TYPE, java.lang.Boolean::class.java -> false
+                    List::class.java -> emptyList<Any>()
+                    else -> null
+                }
             } as T
         }
     }

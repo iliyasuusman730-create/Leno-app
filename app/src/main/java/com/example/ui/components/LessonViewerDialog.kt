@@ -130,13 +130,7 @@ fun LessonViewerDialog(
         if (currentIdx in 0 until orderedLessons.lastIndex) orderedLessons[currentIdx + 1] else null
     }
 
-    var isCompleted by remember(lesson.lessonId, currentUserId, updateTick) {
-        mutableStateOf(
-            if (currentUserId.isNotBlank()) {
-                LessonProgressManager.isLessonCompleted(context, currentUserId, parentClass.classId, lesson.lessonId)
-            } else false
-        )
-    }
+    // Reading attendance is tracked silently via markLessonSeen without playful Complete/Finish steps
 
     var quizScore by remember(lesson.lessonId, currentUserId, updateTick) {
         mutableStateOf(
@@ -221,11 +215,6 @@ fun LessonViewerDialog(
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    val doneBg = if (isDark || readerThemeMode == 2) Color(0xFF103324) else Color(0xFFF0FDF4)
-    val doneBadgeBg = if (isDark || readerThemeMode == 2) Color(0xFF103324) else Color(0xFFDCFCE7)
-    val doneBorder = if (isDark || readerThemeMode == 2) Color(0xFF10B981).copy(alpha = 0.5f) else Color(0xFF86EFAC)
-    val doneText = if (isDark || readerThemeMode == 2) Color.White else Color(0xFF111111)
-    val doneIconTint = if (isDark || readerThemeMode == 2) Color(0xFF6EE7B7) else Color(0xFF15803D)
     val quizBg = if (isDark || readerThemeMode == 2) Color(0xFF422C08) else Color(0xFFFEF3C7)
     val quizText = if (isDark || readerThemeMode == 2) Color(0xFFFDE68A) else Color(0xFFB45309)
     val quizIconTint = if (isDark || readerThemeMode == 2) Color(0xFFFBBF24) else Color(0xFFD97706)
@@ -320,28 +309,6 @@ fun LessonViewerDialog(
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                }
-                            }
-
-                            if (isCompleted) {
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = doneBadgeBg,
-                                    border = BorderStroke(1.dp, doneBorder)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(Icons.Default.Check, contentDescription = null, tint = doneIconTint, modifier = Modifier.size(12.dp))
-                                        Spacer(modifier = Modifier.width(3.dp))
-                                        Text(
-                                            text = "Completed",
-                                            fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = doneText
-                                        )
-                                    }
                                 }
                             }
 
@@ -500,92 +467,15 @@ fun LessonViewerDialog(
                         }
                     )
 
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    // Interactive Student Completion Box
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (isCompleted) doneBg else MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, if (isCompleted) doneBorder else MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isCompleted) Color(0xFF22C55E) else MaterialTheme.colorScheme.surfaceVariant),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = if (isCompleted) Icons.Default.Check else Icons.Default.School,
-                                        contentDescription = null,
-                                        tint = if (isCompleted) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(
-                                        text = if (isCompleted) "Lesson Completed! 🎉" else "Track Your Progress",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        color = if (isCompleted) doneText else MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = if (isCompleted) "Great job! This counts toward your course completion." else "Mark this lesson complete once you've mastered it.",
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            Button(
-                                onClick = {
-                                    if (currentUserId.isNotBlank()) {
-                                        val newStatus = !isCompleted
-                                        isCompleted = newStatus
-                                        LessonProgressManager.setLessonCompleted(
-                                            context = context,
-                                            userId = currentUserId,
-                                            classId = parentClass.classId,
-                                            lessonId = lesson.lessonId,
-                                            completed = newStatus
-                                        )
-                                        val toastMsg = if (newStatus) "Lesson ${lesson.orderIndex} marked complete! 🎉" else "Lesson progress updated"
-                                        Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isCompleted) Color(0xFF16A34A) else LenoPrimary,
-                                    contentColor = Color.White
-                                ),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .testTag("lesson_toggle_complete_btn")
-                            ) {
-                                Icon(
-                                    imageVector = if (isCompleted) Icons.Default.CheckCircle else Icons.Default.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = if (isCompleted) "Completed ✓ (Tap to Undo)" else "Mark Lesson as Complete",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
+                    Spacer(modifier = Modifier.height(20.dp))
+                    HorizontalDivider(color = readerMutedColor.copy(alpha = 0.16f))
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "End of Lesson ${lesson.orderIndex} • ${parentClass.title}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = readerMutedColor
+                    )
 
                     Spacer(modifier = Modifier.height(24.dp))
                 }
@@ -789,7 +679,7 @@ fun LessonViewerDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             OutlinedButton(
@@ -800,7 +690,7 @@ fun LessonViewerDialog(
                                 },
                                 enabled = prevLesson != null && onSelectLesson != null,
                                 shape = RoundedCornerShape(14.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 48.dp)
                                     .testTag("lesson_prev_btn")
@@ -811,90 +701,27 @@ fun LessonViewerDialog(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Prev", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    if (currentUserId.isNotBlank()) {
-                                        val newStatus = !isCompleted
-                                        isCompleted = newStatus
-                                        LessonProgressManager.setLessonCompleted(
-                                            context = context,
-                                            userId = currentUserId,
-                                            classId = parentClass.classId,
-                                            lessonId = lesson.lessonId,
-                                            completed = newStatus
-                                        )
-                                        val toastMsg = if (newStatus) "Lesson ${lesson.orderIndex} marked complete! 🎉" else "Lesson progress updated"
-                                        Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isCompleted) Color(0xFF22C55E) else MaterialTheme.colorScheme.outline
-                                ),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = if (isCompleted) doneBadgeBg else Color.Transparent,
-                                    contentColor = if (isCompleted) doneText else MaterialTheme.colorScheme.onSurface
-                                ),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .testTag("lesson_bottom_complete_btn")
-                            ) {
-                                Icon(
-                                    imageVector = if (isCompleted) Icons.Default.CheckCircle else Icons.Default.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = if (isCompleted) "Done ✓" else "Complete",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Text("Previous", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                             }
 
                             Button(
                                 onClick = {
                                     if (nextLesson != null && onSelectLesson != null) {
-                                        if (currentUserId.isNotBlank() && !isCompleted) {
-                                            isCompleted = true
-                                            LessonProgressManager.setLessonCompleted(
-                                                context = context,
-                                                userId = currentUserId,
-                                                classId = parentClass.classId,
-                                                lessonId = lesson.lessonId,
-                                                completed = true
-                                            )
-                                        }
                                         onSelectLesson(nextLesson)
                                     } else {
-                                        if (currentUserId.isNotBlank() && !isCompleted) {
-                                            LessonProgressManager.setLessonCompleted(
-                                                context = context,
-                                                userId = currentUserId,
-                                                classId = parentClass.classId,
-                                                lessonId = lesson.lessonId,
-                                                completed = true
-                                            )
-                                            Toast.makeText(context, "Course lesson completed! 🎉", Toast.LENGTH_SHORT).show()
-                                        }
                                         onDismiss()
                                     }
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = LenoPrimary),
                                 shape = RoundedCornerShape(14.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .defaultMinSize(minHeight = 48.dp)
                                     .testTag("lesson_next_btn")
                             ) {
                                 Text(
-                                    text = if (nextLesson != null && onSelectLesson != null) "Next Lesson" else "Finish ✓",
+                                    text = if (nextLesson != null && onSelectLesson != null) "Next Lesson" else "Close Lesson",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,
@@ -902,7 +729,7 @@ fun LessonViewerDialog(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 if (nextLesson != null && onSelectLesson != null) {
-                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                                         contentDescription = null,
@@ -1111,14 +938,8 @@ fun LessonViewerDialog(
                                         )
                                     }
                                     when {
-                                        itemCompleted -> Icon(
-                                            imageVector = Icons.Default.CheckCircle,
-                                            contentDescription = "Completed",
-                                            tint = Color(0xFF22C55E),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        isCurrent -> Text("Reading", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                                        itemSeen -> Text("Seen", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        isCurrent -> Text("Reading", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = LenoPrimary)
+                                        itemSeen || itemCompleted -> Text("Read", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                             }

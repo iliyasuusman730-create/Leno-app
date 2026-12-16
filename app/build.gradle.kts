@@ -102,10 +102,10 @@ dependencies {
   androidTestImplementation(libs.androidx.test.runner)
   androidTestImplementation(libs.androidx.test.espresso.core)
 
-  // Navigation
-  implementation(libs.androidx.navigation3.ui)
-  implementation(libs.androidx.navigation3.runtime)
-  implementation(libs.androidx.lifecycle.viewmodel.navigation3)
+  // Navigation (Navigation Compose is used; unused Navigation 3 dependencies trimmed for APK size)
+  // implementation(libs.androidx.navigation3.ui)
+  // implementation(libs.androidx.navigation3.runtime)
+  // implementation(libs.androidx.lifecycle.viewmodel.navigation3)
   implementation("androidx.navigation:navigation-compose:2.8.8")
 
   // Firebase

@@ -1020,7 +1020,7 @@ open class RemoteAccountService {
                 "statusMessage" to user.statusMessage,
                 "searchable" to true,
                 "createdAt" to (if (user.createdAt > 0) user.createdAt else now),
-                "updatedAt" to now,
+                "updatedAt" to maxOf(user.updatedAt, now),
                 "role" to safeRole,
                 "isTeacher" to user.isTeacher,
                 "isStudent" to user.isStudent,
@@ -1804,17 +1804,17 @@ open class RemoteAccountService {
             val createdAtMillis = when (val c = data["createdAt"]) {
                 is Number -> c.toLong()
                 is com.google.firebase.Timestamp -> c.toDate().time
-                else -> System.currentTimeMillis()
+                else -> 0L
             }
             val lastSeenMillis = when (val ls = data["lastSeen"]) {
                 is Number -> ls.toLong()
                 is com.google.firebase.Timestamp -> ls.toDate().time
-                else -> System.currentTimeMillis()
+                else -> createdAtMillis
             }
             val updatedAtMillis = when (val u = data["updatedAt"]) {
                 is Number -> u.toLong()
                 is com.google.firebase.Timestamp -> u.toDate().time
-                else -> System.currentTimeMillis()
+                else -> createdAtMillis
             }
 
             UserEntity(
@@ -4386,7 +4386,7 @@ open class RemoteAccountService {
         val instructorLinoId = (data["teacherLenoId"] as? String) ?: (data["instructorLinoId"] as? String) ?: ""
         val enrolledCount = ((data["enrolledStudentsCount"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
         val status = data["status"] as? String ?: "PUBLISHED"
-        val lessonCount = ((data["lessonCount"] as? Number)?.toInt() ?: 1).coerceAtLeast(0)
+        val lessonCount = ((data["lessonCount"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
         val createdAt = (data["createdAt"] as? Number)?.toLong() ?: System.currentTimeMillis()
         val pinnedAnnouncement = data["pinnedAnnouncement"] as? String ?: ""
         val pinnedAnnouncementAt = (data["pinnedAnnouncementAt"] as? Number)?.toLong() ?: 0L
@@ -4754,6 +4754,23 @@ open class RemoteAccountService {
         } catch (e: Exception) {
             Log.w(TAG, "deleteLessonFromRemote notice: ${e.message}")
             false
+        }
+    }
+
+    open suspend fun updateClassLessonCountInRemote(classId: String, lessonCount: Int): Unit = withContext(Dispatchers.IO) {
+        if (classId.isBlank()) return@withContext
+        val safeCount = lessonCount.coerceAtLeast(0)
+        testClasses[classId]?.let { existing ->
+            testClasses[classId] = existing.copy(lessonCount = safeCount)
+        }
+        val db = getFirestoreSafe() ?: return@withContext
+        try {
+            db.collection(COLLECTION_CLASSES)
+                .document(classId)
+                .set(mapOf("lessonCount" to safeCount), SetOptions.merge())
+                .await()
+        } catch (e: Exception) {
+            Log.w(TAG, "updateClassLessonCountInRemote notice: ${e.message}")
         }
     }
 

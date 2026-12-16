@@ -141,6 +141,7 @@ fun ClassScreen(
     val enrolledClasses by viewModel.currentUserEnrolledClasses.collectAsState()
     val userTeacherRole by viewModel.currentUserTeacherRole.collectAsState()
     val lessonSeenByMap by viewModel.lessonSeenByMap.collectAsState()
+    val lessonCountsByClass by viewModel.lessonCountsByClass.collectAsState()
 
     LaunchedEffect(currentUser?.userId) {
         viewModel.syncClassesFromRemote()
@@ -185,7 +186,7 @@ fun ClassScreen(
     val currentUserId = currentUser?.userId ?: ""
 
     // Official subjects of Leno:
-    // Maths, Physics, Chemistry, English, Biology, Quran, JAMB, Computer Science, Economics, Skills, Online Skills, Content Creator
+    // Maths, Physics, Chemistry, English, Biology, Quran, JAMB, Computer Science, Economics, Skills, Online Skills
     val filterOptions = listOf(
         "All",
         "Maths",
@@ -198,8 +199,7 @@ fun ClassScreen(
         "Computer Science",
         "Economics",
         "Skills",
-        "Online Skills",
-        "Content Creator"
+        "Online Skills"
     )
 
     // Filtered classes for the full Classes tab (Only public published classes unless explicitly searched by code/teacher)
@@ -232,7 +232,6 @@ fun ClassScreen(
                 "JAMB" -> item.subject.equals("JAMB", ignoreCase = true) || item.subject.contains("JAMB", ignoreCase = true)
                 "Maths" -> com.example.data.LenoRepository.subjectsMatch(item.subject, "Maths") ||
                         item.subject.contains("Math", ignoreCase = true)
-                "Content Creator" -> item.subject.equals("Content Creator", ignoreCase = true) || item.subject.contains("Creator", ignoreCase = true)
                 else -> item.subject.equals(selectedFilter, ignoreCase = true) ||
                         item.subject.contains(selectedFilter, ignoreCase = true)
             }
@@ -325,7 +324,6 @@ fun ClassScreen(
                             "Computer Science", "Online Skills" -> Icons.Default.Code
                             "JAMB", "Maths", "Physics", "Chemistry", "Biology", "Economics" -> Icons.Default.School
                             "English", "Quran" -> Icons.Default.MenuBook
-                            "Content Creator" -> Icons.Default.Star
                             else -> Icons.Default.Book
                         }
                         FilterChip(
@@ -402,6 +400,7 @@ fun ClassScreen(
                         isCurrentUserTeacher = isApprovedTeacher,
                         currentUserId = currentUser?.userId ?: "",
                         instructorAvatarUrl = usersMap[classItem.instructorUserId]?.avatarUrl,
+                        liveLessonCount = lessonCountsByClass[classItem.classId],
                         onJoin = {
                             if (classItem.isPaid && !classItem.price.equals("FREE", ignoreCase = true)) {
                                 classForPaymentCheckout = classItem
@@ -1008,6 +1007,7 @@ fun ClassCard(
     isCurrentUserTeacher: Boolean = false,
     currentUserId: String = "",
     instructorAvatarUrl: String? = null,
+    liveLessonCount: Int? = null,
     onJoin: () -> Unit,
     onViewDetails: () -> Unit,
     onOpenChat: () -> Unit,
@@ -1018,6 +1018,9 @@ fun ClassCard(
     val isDark = LocalLenoDarkTheme.current
     val updateTick by LessonProgressManager.updateTick.collectAsState()
     val isOwnerInstructor = classItem.instructorUserId == currentUserId
+    val effectiveLessonCount = remember(classItem.lessonCount, liveLessonCount) {
+        if (liveLessonCount != null && liveLessonCount > 0) liveLessonCount else classItem.lessonCount
+    }.coerceAtLeast(0)
     val completedCount = remember(classItem.classId, currentUserId, updateTick) {
         if (currentUserId.isNotBlank()) {
             LessonProgressManager.getCompletedCount(context, currentUserId, classItem.classId)
@@ -1069,126 +1072,63 @@ fun ClassCard(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Top Visual Header (Cover Image Banner or Subject Gradient Strip)
-            if (classItem.imageUrl.isNotBlank()) {
+            val effectiveImageUrl: Any = if (classItem.imageUrl.isNotBlank()) classItem.imageUrl else com.example.R.drawable.img_leno_learning_cover
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(118.dp)
+            ) {
+                AsyncImage(
+                    model = effectiveImageUrl,
+                    contentDescription = classItem.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(118.dp)
-                ) {
-                    AsyncImage(
-                        model = classItem.imageUrl,
-                        contentDescription = classItem.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(
-                                        Color.Black.copy(alpha = 0.35f),
-                                        Color.Black.copy(alpha = 0.1f),
-                                        Color.Black.copy(alpha = 0.55f)
-                                    )
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Black.copy(alpha = 0.35f),
+                                    Color.Black.copy(alpha = 0.1f),
+                                    Color.Black.copy(alpha = 0.55f)
                                 )
                             )
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .align(Alignment.TopCenter)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        )
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color.Black.copy(alpha = 0.55f)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = Color.Black.copy(alpha = 0.55f)
-                        ) {
-                            Text(
-                                text = classItem.subject,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = if (isFree) LenoPrimary.copy(alpha = 0.92f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
-                        ) {
-                            Text(
-                                text = if (isFree) "Free" else formattedPrice,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isFree) Color.White else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
-                            )
-                        }
+                        Text(
+                            text = classItem.subject,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
                     }
-                }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Brush.horizontalGradient(headerGradientColors))
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = if (isDark) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
-                            ) {
-                                Text(
-                                    text = classItem.subject,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isDark) Color.White else com.example.ui.theme.LenoBlack,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                            if (classItem.level.isNotBlank()) {
-                                Text(
-                                    text = classItem.level,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (isDark) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
 
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = if (isFree) {
-                                if (isDark) Color(0xFF0D3828) else Color(0xFFEBF7F2)
-                            } else {
-                                if (isDark) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
-                            },
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                if (isFree) LenoActionGreen.copy(alpha = 0.65f) else LenoPrimary.copy(alpha = 0.45f)
-                            )
-                        ) {
-                            Text(
-                                text = if (isFree) "Free" else formattedPrice,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (isDark) Color.White else com.example.ui.theme.LenoBlack,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (isFree) LenoPrimary.copy(alpha = 0.92f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+                    ) {
+                        Text(
+                            text = if (isFree) "Free" else formattedPrice,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isFree) Color.White else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
+                        )
                     }
                 }
             }
@@ -1255,7 +1195,7 @@ fun ClassCard(
                             )
                         }
 
-                        val lessonText = if (classItem.lessonCount == 1) "1 lesson" else "${classItem.lessonCount} lessons"
+                        val lessonText = if (effectiveLessonCount == 1) "1 lesson" else "$effectiveLessonCount lessons"
                         Text(
                             text = " • $lessonText",
                             fontSize = 12.sp,
@@ -1317,7 +1257,7 @@ fun ClassCard(
 
                 // Compact Progress Bar (if enrolled)
                 if (isEnrolled && currentUserId.isNotBlank()) {
-                    val totalLessons = maxOf(classItem.lessonCount, 1)
+                    val totalLessons = maxOf(effectiveLessonCount, 1)
                     val progressFraction = (completedCount.toFloat() / totalLessons.toFloat()).coerceIn(0f, 1f)
                     val progressPercent = (progressFraction * 100).toInt()
 

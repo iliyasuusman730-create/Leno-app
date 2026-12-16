@@ -1,14 +1,17 @@
 package com.example.ui.components.lesson
 
 import android.graphics.Bitmap
+import android.graphics.drawable.ColorDrawable
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +26,9 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,6 +38,7 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DashboardCustomize
@@ -66,11 +72,13 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,10 +86,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
@@ -89,6 +101,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import com.example.ui.theme.LenoMonoFont
 import com.example.ui.theme.LenoPrimary
 import com.example.ui.theme.LenoPrimaryDark
@@ -112,6 +126,7 @@ internal fun VideoInsertModal(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var videoUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
     var videoTitle by remember(initialTitle) { mutableStateOf(initialTitle) }
+    var urlError by remember { mutableStateOf<String?>(null) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -151,11 +166,25 @@ internal fun VideoInsertModal(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Paste a YouTube, Vimeo, or direct video link",
+                        text = "YouTube, Vimeo, or direct MP4 HTTPS link",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Tip: Share clear topic explanations or worked examples. Links should begin with https:// (YouTube, Vimeo, or direct .mp4 video).",
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(12.dp)
+                )
             }
 
             OutlinedTextField(
@@ -171,9 +200,14 @@ internal fun VideoInsertModal(
 
             OutlinedTextField(
                 value = videoUrl,
-                onValueChange = { videoUrl = it },
+                onValueChange = {
+                    videoUrl = it
+                    urlError = null
+                },
                 label = { Text("Video URL") },
                 placeholder = { Text("https://youtu.be/...") },
+                isError = urlError != null,
+                supportingText = urlError?.let { msg -> { Text(msg) } },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = LenoPrimary),
@@ -195,8 +229,13 @@ internal fun VideoInsertModal(
                 }
                 Button(
                     onClick = {
-                        if (videoUrl.isNotBlank()) {
-                            onInsertVideo(videoUrl.trim(), videoTitle.trim().ifBlank { "Video Lesson" })
+                        val trimmed = videoUrl.trim()
+                        val valid = trimmed.startsWith("https://", ignoreCase = true) ||
+                            trimmed.startsWith("http://", ignoreCase = true)
+                        if (!valid) {
+                            urlError = "Enter a valid video link starting with https:// or http://"
+                        } else {
+                            onInsertVideo(trimmed, videoTitle.trim().ifBlank { "Video Lesson" })
                         }
                     },
                     enabled = videoUrl.isNotBlank(),
@@ -619,179 +658,226 @@ internal fun WhiteboardCanvasModal(
     onSaveFile: (file: File) -> Unit
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val lines = remember { mutableStateListOf<DrawingLine>() }
     var currentLine by remember { mutableStateOf<List<Offset>>(emptyList()) }
-    var strokeColor by remember { mutableStateOf(Color.Black) }
+    var selectedPenColor by remember { mutableStateOf(Color.Black) }
+    var selectedPenSize by remember { mutableStateOf(WhiteboardPenSize.BIG) }
+    var isEraserMode by remember { mutableStateOf(false) }
+    var selectedEraserSize by remember { mutableStateOf(WhiteboardEraserSize.SMALL) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
-    val strokeWidth = 6f
+
+    val activeColor = if (isEraserMode) Color.White else selectedPenColor
+    val activeStrokeWidthPx = with(density) {
+        (if (isEraserMode) selectedEraserSize.widthDp else selectedPenSize.widthDp).dp.toPx()
+    }
+    val minInputStepPx = with(density) { 1.5.dp.toPx() }.coerceAtLeast(3.5f)
+    val minEmitStepPx = with(density) { 0.8.dp.toPx() }.coerceAtLeast(2.0f)
+
+    val latestColor by rememberUpdatedState(activeColor)
+    val latestStrokeWidthPx by rememberUpdatedState(activeStrokeWidthPx)
+    val latestMinInputStep by rememberUpdatedState(minInputStepPx)
+    val latestMinEmitStep by rememberUpdatedState(minEmitStepPx)
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Surface(
+        val view = LocalView.current
+        if (!view.isInEditMode) {
+            SideEffect {
+                val dialogWindow = (view.parent as? DialogWindowProvider)?.window
+                if (dialogWindow != null) {
+                    dialogWindow.setLayout(
+                        WindowManager.LayoutParams.MATCH_PARENT,
+                        WindowManager.LayoutParams.MATCH_PARENT
+                    )
+                    dialogWindow.setBackgroundDrawable(ColorDrawable(android.graphics.Color.WHITE))
+                    dialogWindow.setDimAmount(0f)
+                    WindowCompat.setDecorFitsSystemWindows(dialogWindow, false)
+                    @Suppress("DEPRECATION")
+                    dialogWindow.statusBarColor = android.graphics.Color.TRANSPARENT
+                    @Suppress("DEPRECATION")
+                    dialogWindow.navigationBarColor = android.graphics.Color.TRANSPARENT
+                    WindowCompat.getInsetsController(dialogWindow, view).apply {
+                        isAppearanceLightStatusBars = true
+                        isAppearanceLightNavigationBars = true
+                    }
+                }
+            }
+        }
+
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(12.dp),
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface
+                .background(Color.White)
+                .testTag("whiteboard_fullscreen_root")
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Draw, contentDescription = null, tint = LenoPrimary, modifier = Modifier.size(20.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Teacher Whiteboard",
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { canvasSize = it }
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val stabilizer = WhiteboardPenStabilizer(
+                                startPoint = down.position,
+                                minInputStepPx = latestMinInputStep,
+                                minEmitStepPx = latestMinEmitStep
+                            )
+                            currentLine = stabilizer.snapshot()
+
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null) {
+                                    val snapshot = stabilizer.snapshot()
+                                    if (snapshot.isNotEmpty()) {
+                                        lines.add(
+                                            DrawingLine(
+                                                path = snapshot,
+                                                color = latestColor,
+                                                strokeWidth = latestStrokeWidthPx
+                                            )
+                                        )
+                                    }
+                                    currentLine = emptyList()
+                                    break
+                                }
+                                if (!change.pressed) {
+                                    change.consume()
+                                    val completed = stabilizer.finish(change.position)
+                                    if (completed.isNotEmpty()) {
+                                        lines.add(
+                                            DrawingLine(
+                                                path = completed,
+                                                color = latestColor,
+                                                strokeWidth = latestStrokeWidthPx
+                                            )
+                                        )
+                                    }
+                                    currentLine = emptyList()
+                                    break
+                                }
+                                change.consume()
+                                if (stabilizer.addRawPoint(change.position)) {
+                                    currentLine = stabilizer.snapshot()
+                                }
+                            }
+                        }
+                    }
+            ) {
+                lines.forEach { line ->
+                    if (line.path.size == 1) {
+                        drawCircle(
+                            color = line.color,
+                            radius = line.strokeWidth / 2f,
+                            center = line.path[0]
+                        )
+                    } else if (line.path.size > 1) {
+                        drawPath(
+                            path = buildSmoothComposePath(line.path),
+                            color = line.color,
+                            style = Stroke(
+                                width = line.strokeWidth,
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
                         )
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                }
+
+                if (currentLine.size == 1) {
+                    drawCircle(
+                        color = activeColor,
+                        radius = activeStrokeWidthPx / 2f,
+                        center = currentLine[0]
+                    )
+                } else if (currentLine.size > 1) {
+                    drawPath(
+                        path = buildSmoothComposePath(currentLine),
+                        color = activeColor,
+                        style = Stroke(
+                            width = activeStrokeWidthPx,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
+                        )
+                    )
+                }
+            }
+
+            // Floating top toolbar (zero grey/black bars; pure white board behind it)
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.96f),
+                    shadowElevation = 2.dp,
+                    border = BorderStroke(1.dp, Color(0xFFE5E7EB))
+                ) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("whiteboard_close_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close whiteboard",
+                            tint = Color(0xFF111827)
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.White.copy(alpha = 0.96f),
+                    shadowElevation = 2.dp,
+                    border = BorderStroke(1.dp, Color(0xFFE5E7EB))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         IconButton(
                             onClick = { if (lines.isNotEmpty()) lines.removeAt(lines.lastIndex) },
                             enabled = lines.isNotEmpty(),
-                            modifier = Modifier
-                                .size(44.dp)
-                                .testTag("whiteboard_undo_btn")
+                            modifier = Modifier.testTag("whiteboard_undo_btn")
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Undo,
                                 contentDescription = "Undo last stroke",
-                                tint = if (lines.isNotEmpty()) MaterialTheme.colorScheme.onSurface
-                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                tint = if (lines.isNotEmpty()) Color(0xFF111827) else Color(0xFFCBD5E1)
                             )
                         }
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.onSurface)
-                        }
-                    }
-                }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .background(Color(0xFFFAFAFA))
-                        .onSizeChanged { canvasSize = it }
-                        .pointerInput(strokeColor, strokeWidth) {
-                            detectTapGestures { offset ->
-                                lines.add(DrawingLine(listOf(offset), strokeColor, strokeWidth))
-                            }
-                        }
-                        .pointerInput(strokeColor, strokeWidth) {
-                            detectDragGestures(
-                                onDragStart = { offset -> currentLine = listOf(offset) },
-                                onDrag = { change, _ ->
-                                    change.consume()
-                                    currentLine = currentLine + change.position
-                                },
-                                onDragEnd = {
-                                    if (currentLine.isNotEmpty()) {
-                                        lines.add(DrawingLine(currentLine, strokeColor, strokeWidth))
-                                        currentLine = emptyList()
-                                    }
-                                }
-                            )
-                        }
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        lines.forEach { line ->
-                            if (line.path.size == 1) {
-                                drawCircle(
-                                    color = line.color,
-                                    radius = line.strokeWidth / 2f,
-                                    center = line.path[0]
-                                )
-                            } else if (line.path.size > 1) {
-                                for (k in 0 until line.path.size - 1) {
-                                    drawLine(
-                                        color = line.color,
-                                        start = line.path[k],
-                                        end = line.path[k + 1],
-                                        strokeWidth = line.strokeWidth,
-                                        cap = StrokeCap.Round
-                                    )
-                                }
-                            }
-                        }
-                        if (currentLine.size == 1) {
-                            drawCircle(
-                                color = strokeColor,
-                                radius = strokeWidth / 2f,
-                                center = currentLine[0]
-                            )
-                        } else if (currentLine.size > 1) {
-                            for (k in 0 until currentLine.size - 1) {
-                                drawLine(
-                                    color = strokeColor,
-                                    start = currentLine[k],
-                                    end = currentLine[k + 1],
-                                    strokeWidth = strokeWidth,
-                                    cap = StrokeCap.Round
-                                )
-                            }
-                        }
-                    }
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        listOf(
-                            Color.Black,
-                            LenoPrimary,
-                            Color(0xFFEF4444),
-                            Color(0xFF3B82F6),
-                            Color(0xFFF59E0B)
-                        ).forEach { col ->
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .clickable { strokeColor = col }
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .clip(CircleShape)
-                                        .background(col)
-                                        .border(
-                                            width = if (strokeColor == col) 2.5.dp else 0.dp,
-                                            color = if (strokeColor == col) MaterialTheme.colorScheme.surface else Color.Transparent,
-                                            shape = CircleShape
-                                        )
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
                         TextButton(
-                            onClick = { lines.clear(); currentLine = emptyList() },
-                            enabled = lines.isNotEmpty()
+                            onClick = {
+                                lines.clear()
+                                currentLine = emptyList()
+                            },
+                            enabled = lines.isNotEmpty(),
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("whiteboard_clear_all_btn")
                         ) {
-                            Text("Clear", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Clear All",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (lines.isNotEmpty()) Color(0xFFDC2626) else Color(0xFFCBD5E1)
+                            )
                         }
 
                         Button(
@@ -801,10 +887,10 @@ internal fun WhiteboardCanvasModal(
                                     return@Button
                                 }
                                 try {
-                                    val srcW = canvasSize.width.takeIf { it > 0 }?.toFloat() ?: 900f
-                                    val srcH = canvasSize.height.takeIf { it > 0 }?.toFloat() ?: 640f
-                                    val width = 900
-                                    val height = ((width * (srcH / srcW)).toInt()).coerceIn(360, 1400)
+                                    val srcW = canvasSize.width.takeIf { it > 0 }?.toFloat() ?: 1080f
+                                    val srcH = canvasSize.height.takeIf { it > 0 }?.toFloat() ?: 1920f
+                                    val width = 1200
+                                    val height = ((width * (srcH / srcW)).toInt()).coerceIn(480, 2800)
                                     val scaleX = width / srcW
                                     val scaleY = height / srcH
                                     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -813,7 +899,9 @@ internal fun WhiteboardCanvasModal(
 
                                     val paint = android.graphics.Paint().apply {
                                         isAntiAlias = true
+                                        isDither = true
                                         strokeCap = android.graphics.Paint.Cap.ROUND
+                                        strokeJoin = android.graphics.Paint.Join.ROUND
                                     }
 
                                     lines.forEach { line ->
@@ -833,23 +921,18 @@ internal fun WhiteboardCanvasModal(
                                                 scaledWidth / 2f,
                                                 paint
                                             )
-                                        } else {
+                                        } else if (line.path.size > 1) {
                                             paint.style = android.graphics.Paint.Style.STROKE
-                                            for (k in 0 until line.path.size - 1) {
-                                                canvas.drawLine(
-                                                    line.path[k].x * scaleX,
-                                                    line.path[k].y * scaleY,
-                                                    line.path[k + 1].x * scaleX,
-                                                    line.path[k + 1].y * scaleY,
-                                                    paint
-                                                )
-                                            }
+                                            canvas.drawPath(
+                                                buildSmoothAndroidPath(line.path, scaleX, scaleY),
+                                                paint
+                                            )
                                         }
                                     }
 
                                     val file = File(context.cacheDir, "whiteboard_${System.currentTimeMillis()}.jpg")
                                     FileOutputStream(file).use { out ->
-                                        bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                                        bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
                                     }
                                     bitmap.recycle()
                                     onSaveFile(file)
@@ -859,9 +942,181 @@ internal fun WhiteboardCanvasModal(
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = LenoPrimary),
                             shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("whiteboard_save_btn")
                         ) {
-                            Text("Save", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text("Save", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                    }
+                }
+            }
+
+            // Floating bottom dock: Pen Sizes (Small/Medium/Big), Erasers (Small/Big), & 5 Pen Colors
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = Color.White.copy(alpha = 0.96f),
+                shadowElevation = 4.dp,
+                border = BorderStroke(1.dp, Color(0xFFE5E7EB)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        WhiteboardPenSize.entries.forEach { sizeOption ->
+                            val isSelected = !isEraserMode && selectedPenSize == sizeOption
+                            val dotDp = when (sizeOption) {
+                                WhiteboardPenSize.SMALL -> 6.dp
+                                WhiteboardPenSize.MEDIUM -> 10.dp
+                                WhiteboardPenSize.BIG -> 15.dp
+                            }
+                            Surface(
+                                onClick = {
+                                    isEraserMode = false
+                                    selectedPenSize = sizeOption
+                                },
+                                shape = RoundedCornerShape(50),
+                                color = if (isSelected) LenoPrimary.copy(alpha = 0.14f) else Color.White,
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) LenoPrimary else Color(0xFFE5E7EB)
+                                ),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("whiteboard_pen_size_${sizeOption.name.lowercase()}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(dotDp)
+                                            .clip(CircleShape)
+                                            .background(selectedPenColor)
+                                            .border(
+                                                width = if (selectedPenColor == Color(0xFFEAB308)) 1.dp else 0.dp,
+                                                color = Color(0xFFCA8A04),
+                                                shape = CircleShape
+                                            )
+                                    )
+                                    Text(
+                                        text = sizeOption.label,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = if (isSelected) LenoPrimaryDark else Color(0xFF1F2937)
+                                    )
+                                }
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(26.dp)
+                                .background(Color(0xFFE5E7EB))
+                        )
+
+                        WhiteboardEraserSize.entries.forEach { eraserOption ->
+                            val isSelected = isEraserMode && selectedEraserSize == eraserOption
+                            val label = if (eraserOption == WhiteboardEraserSize.SMALL) "Erase S" else "Erase Big"
+                            Surface(
+                                onClick = {
+                                    isEraserMode = true
+                                    selectedEraserSize = eraserOption
+                                },
+                                shape = RoundedCornerShape(50),
+                                color = if (isSelected) Color(0xFF111827) else Color.White,
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) Color(0xFF111827) else Color(0xFFE5E7EB)
+                                ),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("whiteboard_eraser_${eraserOption.name.lowercase()}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CleaningServices,
+                                        contentDescription = "$label eraser",
+                                        tint = if (isSelected) Color.White else Color(0xFF4B5563),
+                                        modifier = Modifier.size(if (eraserOption == WhiteboardEraserSize.SMALL) 14.dp else 18.dp)
+                                    )
+                                    Text(
+                                        text = label,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = if (isSelected) Color.White else Color(0xFF1F2937)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        WhiteboardPenColors.forEach { option ->
+                            val isSelected = !isEraserMode && selectedPenColor == option.color
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .testTag("whiteboard_color_${option.name.lowercase()}")
+                                    .clickable {
+                                        isEraserMode = false
+                                        selectedPenColor = option.color
+                                    }
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(if (isSelected) 32.dp else 26.dp)
+                                        .clip(CircleShape)
+                                        .background(option.color)
+                                        .border(
+                                            width = if (isSelected) 2.5.dp else 1.dp,
+                                            color = when {
+                                                isSelected && option.color == Color.Black -> LenoPrimary
+                                                isSelected -> Color(0xFF111827)
+                                                option.color == Color(0xFFEAB308) -> Color(0xFFCA8A04)
+                                                else -> Color(0xFFE5E7EB)
+                                            },
+                                            shape = CircleShape
+                                        )
+                                ) {
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = "${option.name} pen selected",
+                                            tint = if (option.color == Color(0xFFEAB308)) Color.Black else Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
