@@ -17,13 +17,22 @@ import com.example.util.NotificationHelper
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.launch
 import okio.Buffer
+import java.util.concurrent.Executor
 
 class LenoApplication : Application(), ImageLoaderFactory {
     companion object {
         private const val TAG = "FirebaseStartup"
         var instance: LenoApplication? = null
             private set
+
+        private val appInitScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val firestoreCallbackExecutor: Executor = Dispatchers.IO.asExecutor()
 
         @Volatile
         var configuredFirestoreDatabaseId: String? = null
@@ -76,22 +85,24 @@ class LenoApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         instance = this
-        try {
-            NotificationHelper.createNotificationChannels(this)
-        } catch (e: Exception) {
-            Log.w(TAG, "Notification channels notice: ${e.message}")
-        }
-        try {
-            com.example.util.LessonProgressManager.init(this)
-        } catch (_: Exception) {}
-        try {
-            ensureFirebaseInitialized(this)
-            val app = FirebaseApp.getApps(this).firstOrNull()
-            val dbId = resolveFirestoreDatabaseId(this)
-            val currentUser = try { FirebaseAuth.getInstance().currentUser } catch (_: Throwable) { null }
-            Log.i(TAG, "Firebase initialized: app=${app?.name}, databaseId=$dbId, authUid=${currentUser?.uid ?: "none"}")
-        } catch (e: Exception) {
-            Log.w(TAG, "initFirebase notice: ${e.message}")
+        appInitScope.launch {
+            try {
+                NotificationHelper.createNotificationChannels(this@LenoApplication)
+            } catch (e: Exception) {
+                Log.w(TAG, "Notification channels notice: ${e.message}")
+            }
+            try {
+                com.example.util.LessonProgressManager.init(this@LenoApplication)
+            } catch (_: Exception) {}
+            try {
+                ensureFirebaseInitialized(this@LenoApplication)
+                val app = FirebaseApp.getApps(this@LenoApplication).firstOrNull()
+                val dbId = resolveFirestoreDatabaseId(this@LenoApplication)
+                val currentUser = try { FirebaseAuth.getInstance().currentUser } catch (_: Throwable) { null }
+                Log.i(TAG, "Firebase initialized: app=${app?.name}, databaseId=$dbId, authUid=${currentUser?.uid ?: "none"}")
+            } catch (e: Exception) {
+                Log.w(TAG, "initFirebase notice: ${e.message}")
+            }
         }
     }
 

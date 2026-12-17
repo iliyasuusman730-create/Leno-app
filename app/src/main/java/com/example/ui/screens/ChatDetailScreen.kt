@@ -10,6 +10,7 @@ import android.util.Base64
 import android.util.Log
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -447,34 +448,20 @@ fun ChatDetailScreen(
         }
     }
 
+    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+
     val cameraLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicturePreview()
-    ) { bitmap: Bitmap? ->
-        if (bitmap != null) {
-            coroutineScope.launch(Dispatchers.IO) {
-                try {
-                    val photoFile = File(context.cacheDir, "camera_photo_${System.currentTimeMillis()}.jpg")
-                    FileOutputStream(photoFile).use { out ->
-                        bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
-                    }
-                    withContext(Dispatchers.Main) {
-                        selectedPhotoFile = photoFile
-                        photoErrorMessage = null
-                        showPhotoPickerModal = false
-                        showImagePreviewDialog = true
-                    }
-                } catch (e: Exception) {
-                    Log.e("ChatDetailScreen", "Error saving camera photo: ${e.message}")
-                    val msg = "Failed to save camera photo."
-                    withContext(Dispatchers.Main) {
-                        photoErrorMessage = msg
-                        if (!showPhotoPickerModal) {
-                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
-            }
+        contract = ActivityResultContracts.TakePicture()
+    ) { success: Boolean ->
+        val photoFile = pendingCameraFile
+        pendingCameraFile = null
+        if (success && photoFile != null && photoFile.exists() && photoFile.length() > 0L) {
+            selectedPhotoFile = photoFile
+            photoErrorMessage = null
+            showPhotoPickerModal = false
+            showImagePreviewDialog = true
         } else {
+            try { photoFile?.delete() } catch (_: Exception) {}
             val msg = "No photo captured."
             photoErrorMessage = msg
             if (!showPhotoPickerModal) {
@@ -488,8 +475,18 @@ fun ChatDetailScreen(
     ) { granted ->
         if (granted) {
             try {
-                cameraLauncher.launch(null)
+                val mediaDir = File(context.cacheDir, "shared_media").apply { mkdirs() }
+                val photoFile = File(mediaDir, "camera_photo_${System.currentTimeMillis()}.jpg")
+                pendingCameraFile = photoFile
+                val photoUri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    photoFile
+                )
+                cameraLauncher.launch(photoUri)
             } catch (e: Exception) {
+                try { pendingCameraFile?.delete() } catch (_: Exception) {}
+                pendingCameraFile = null
                 Log.e("ChatDetailScreen", "Error launching camera: ${e.message}")
                 val msg = "Camera launch error."
                 photoErrorMessage = msg

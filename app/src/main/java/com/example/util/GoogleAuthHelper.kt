@@ -37,7 +37,6 @@ import java.security.MessageDigest
 
 object GoogleAuthHelper {
     private const val TAG = "Auth"
-    internal const val KNOWN_REGISTERED_SHA1 = "00330CF7552F31032A98C203ACC8168218769311"
 
     private tailrec fun Context.findActivity(): Activity? = when (this) {
         is Activity -> this
@@ -260,8 +259,20 @@ object GoogleAuthHelper {
                 }
             } catch (e: GetCredentialCancellationException) {
                 if (transitionStarted) onSignInAborted()
-                Log.w(TAG, "Google Sign-In flow cancelled: ${e.message}", e)
-                onAuthCancelled()
+                val rawMsg = e.message.orEmpty()
+                Log.w(TAG, "Google Sign-In flow cancelled: $rawMsg", e)
+                val isTechnicalFailure = rawMsg.contains("28444") ||
+                    rawMsg.contains("developer", ignoreCase = true) ||
+                    rawMsg.contains("blocked", ignoreCase = true) ||
+                    rawMsg.contains("reauth", ignoreCase = true) ||
+                    rawMsg.contains("caller", ignoreCase = true) ||
+                    rawMsg.contains("internal", ignoreCase = true) ||
+                    rawMsg.contains("failed", ignoreCase = true)
+                if (isTechnicalFailure) {
+                    onAuthError("Google Sign-In error: $rawMsg")
+                } else {
+                    onAuthCancelled()
+                }
             } catch (e: NoCredentialException) {
                 if (transitionStarted) onSignInAborted()
                 Log.w(TAG, "No Google credential available on device: ${e.message}", e)

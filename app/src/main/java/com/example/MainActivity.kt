@@ -26,9 +26,8 @@ class MainActivity : ComponentActivity() {
     private val viewModel: LenoViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleIntent(intent)
+        super.onCreate(savedInstanceState)
 
         setContent {
             val themeMode by viewModel.themeMode.collectAsState()
@@ -38,8 +37,6 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.DARK -> true
                 ThemeMode.LIGHT -> false
             }
-            val currentUser by viewModel.currentUser.collectAsState()
-            val isAppLocked by viewModel.isAppLocked.collectAsState()
             val notificationPermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission()
             ) { _ ->
@@ -51,6 +48,12 @@ class MainActivity : ComponentActivity() {
                 try {
                     viewModel.attachActivityAndRestoreCloudSync(this@MainActivity)
                 } catch (_: Exception) {}
+
+                val partnerId = intent?.getStringExtra("chat_partner_id")
+                if (!partnerId.isNullOrEmpty()) {
+                    viewModel.requestOpenChatFromNotification(partnerId)
+                    intent.removeExtra("chat_partner_id")
+                }
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     if (ContextCompat.checkSelfPermission(
@@ -67,28 +70,27 @@ class MainActivity : ComponentActivity() {
             LenoTheme(darkTheme = isDark) {
                 val navController = rememberNavController()
 
-                LaunchedEffect(Unit) {
-                    val partnerId = intent?.getStringExtra("chat_partner_id")
-                    if (!partnerId.isNullOrEmpty()) {
-                        viewModel.requestOpenChatFromNotification(partnerId)
-                        intent.removeExtra("chat_partner_id")
-                    }
-                }
-
                 LenoNavGraph(
                     navController = navController,
                     viewModel = viewModel
                 )
 
-                val lockedUser = currentUser
-                if (lockedUser != null && isAppLocked) {
-                    AppSecurityLockOverlay(
-                        user = lockedUser,
-                        onVerifyPin = { pin -> viewModel.unlockAppWithPin(pin) },
-                        onForgotPinLogout = { viewModel.logout() }
-                    )
-                }
+                AppSecurityLockLayer(viewModel = viewModel)
             }
+        }
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun AppSecurityLockLayer(viewModel: LenoViewModel) {
+        val currentUser by viewModel.currentUser.collectAsState()
+        val isAppLocked by viewModel.isAppLocked.collectAsState()
+        val lockedUser = currentUser
+        if (lockedUser != null && isAppLocked) {
+            AppSecurityLockOverlay(
+                user = lockedUser,
+                onVerifyPin = { pin -> viewModel.unlockAppWithPin(pin) },
+                onForgotPinLogout = { viewModel.logout() }
+            )
         }
     }
 
@@ -110,10 +112,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        try {
-            viewModel.setUserPresence(true)
-            viewModel.attachActivityAndRestoreCloudSync(this)
-        } catch (_: Exception) {}
+        window?.decorView?.post {
+            if (!isFinishing && !isDestroyed) {
+                try {
+                    viewModel.setUserPresence(true)
+                    viewModel.attachActivityAndRestoreCloudSync(this@MainActivity)
+                } catch (_: Exception) {}
+            }
+        }
     }
 
     override fun onPause() {

@@ -1,6 +1,7 @@
 package com.example.data.service
 
 import android.util.Log
+import com.example.LenoApplication
 import com.example.data.entity.ClassEntity
 import com.example.data.entity.ClassQuestionEntity
 import com.example.data.entity.EnrollmentEntity
@@ -30,6 +31,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -2007,7 +2009,7 @@ open class RemoteAccountService {
             db.collection(COLLECTION_USERS)
                 .document(myUid)
                 .collection("contacts")
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         if (isDatabaseNotProvisioned(error)) markDatabaseNotProvisioned()
                         Log.w(TAG, "Error listening to contacts: ${error.message}")
@@ -2133,7 +2135,7 @@ open class RemoteAccountService {
         return try {
             db.collection(COLLECTION_CHATS)
                 .document(chatId)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         if (isDatabaseNotProvisioned(error)) markDatabaseNotProvisioned()
                         return@addSnapshotListener
@@ -2267,7 +2269,7 @@ open class RemoteAccountService {
         return try {
             db.collection(COLLECTION_FRIEND_REQUESTS)
                 .whereEqualTo("targetId", myUid)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         if (isDatabaseNotProvisioned(error)) markDatabaseNotProvisioned()
                         Log.w(TAG, "listenToIncomingFriendRequests error: ${error.message}")
@@ -2302,7 +2304,7 @@ open class RemoteAccountService {
         return try {
             db.collection(COLLECTION_FRIEND_REQUESTS)
                 .whereEqualTo("requesterId", myUid)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         if (isDatabaseNotProvisioned(error)) markDatabaseNotProvisioned()
                         Log.w(TAG, "listenToOutgoingFriendRequests error: ${error.message}")
@@ -2450,7 +2452,7 @@ open class RemoteAccountService {
                 .collection("notifications")
                 .orderBy("timestamp", Query.Direction.DESCENDING)
                 .limit(100)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         if (isDatabaseNotProvisioned(error)) markDatabaseNotProvisioned()
                         Log.w(TAG, "listenToUserNotifications error: ${error.message}")
@@ -2795,7 +2797,7 @@ open class RemoteAccountService {
             db.collection(COLLECTION_USERS)
                 .document(myUserId)
                 .collection("inbox")
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         if (isDatabaseNotProvisioned(error)) markDatabaseNotProvisioned()
                         Log.w(TAG, "listenToIncomingMessages error: ${error.message}")
@@ -2823,7 +2825,7 @@ open class RemoteAccountService {
             db.collection(COLLECTION_USERS)
                 .document(myUserId)
                 .collection("sent_receipts")
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         if (isDatabaseNotProvisioned(error)) markDatabaseNotProvisioned()
                         Log.w(TAG, "listenToSentReceipts error: ${error.message}")
@@ -2849,7 +2851,7 @@ open class RemoteAccountService {
         return try {
             db.collection(COLLECTION_CHATS)
                 .whereArrayContains("participants", myUserId)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         if (isDatabaseNotProvisioned(error)) markDatabaseNotProvisioned()
                         Log.w(TAG, "listenToUserChats error: ${error.message}")
@@ -3188,7 +3190,7 @@ open class RemoteAccountService {
                 .document(chatId)
                 .collection("messages")
                 .orderBy("timestamp")
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         if (isDatabaseNotProvisioned(error)) markDatabaseNotProvisioned()
                         Log.w(TAG, "Error listening to messages for $chatId: ${error.message}")
@@ -3589,7 +3591,7 @@ open class RemoteAccountService {
             }
 
             val reg1 = db.collection(COLLECTION_TEACHER_APPLICATIONS)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         if (isDatabaseNotProvisioned(error)) markDatabaseNotProvisioned()
                         Log.w(TAG, "listenToTeacherApplications (primary) error: ${error.message}")
@@ -3603,7 +3605,7 @@ open class RemoteAccountService {
                 }
 
             val reg2 = db.collection(COLLECTION_TEACHER_ROLES)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         Log.w(TAG, "listenToTeacherApplications (teacher_roles) error: ${error.message}")
                         return@addSnapshotListener
@@ -3617,7 +3619,7 @@ open class RemoteAccountService {
 
             val reg3 = db.collection(COLLECTION_USERS)
                 .whereEqualTo("teacherStatus", "PENDING")
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         Log.w(TAG, "listenToTeacherApplications (pending users) error: ${error.message}")
                         return@addSnapshotListener
@@ -3920,7 +3922,7 @@ open class RemoteAccountService {
         return try {
             db.collection(COLLECTION_USERS)
                 .document(userId)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         if (isDatabaseNotProvisioned(error)) markDatabaseNotProvisioned()
                         Log.w(TAG, "listenToUserDocument error for $userId: ${error.message}")
@@ -4173,7 +4175,7 @@ open class RemoteAccountService {
         return try {
             db.collection(COLLECTION_USERS)
                 .limit(effectiveLimit.toLong())
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         if (isDatabaseNotProvisioned(error)) markDatabaseNotProvisioned()
                         Log.w(TAG, "listenToAllUsers error: ${error.message}")
@@ -4347,7 +4349,7 @@ open class RemoteAccountService {
         }
         return try {
             db.collection(COLLECTION_CLASSES)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         Log.w(TAG, "listenToRemoteClassesWithRemovals error: ${error.message}")
                         return@addSnapshotListener
@@ -4576,7 +4578,7 @@ open class RemoteAccountService {
         return try {
             db.collection(COLLECTION_ENROLLMENTS)
                 .whereEqualTo("studentUserId", studentUserId)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         Log.w(TAG, "listenToUserEnrollmentsWithRemovals error: ${error.message}")
                         return@addSnapshotListener
@@ -4621,7 +4623,7 @@ open class RemoteAccountService {
         return try {
             db.collection(COLLECTION_ENROLLMENTS)
                 .whereEqualTo("classId", classId)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         Log.w(TAG, "listenToClassEnrollments error: ${error.message}")
                         return@addSnapshotListener
@@ -4718,10 +4720,12 @@ open class RemoteAccountService {
         userId: String
     ): Unit = withContext(Dispatchers.IO) {
         if (classId.isBlank() || lessonId.isBlank() || userId.isBlank()) return@withContext
-        val currentMap = _lessonSeenByMap.value.toMutableMap()
-        val updatedSet = (currentMap[lessonId] ?: emptySet()) + userId
-        currentMap[lessonId] = updatedSet
-        _lessonSeenByMap.value = currentMap
+        _lessonSeenByMap.update { current ->
+            val currentMap = current.toMutableMap()
+            val updatedSet = (currentMap[lessonId] ?: emptySet()) + userId
+            currentMap[lessonId] = updatedSet
+            currentMap
+        }
 
         if (isTestEnvironment() || !isFirestoreProvisioned) return@withContext
         val db = getFirestoreSafe() ?: return@withContext
@@ -4793,14 +4797,14 @@ open class RemoteAccountService {
                 .orderBy("orderIndex")
                 .get()
                 .await()
-            val seenUpdates = _lessonSeenByMap.value.toMutableMap()
+            val seenUpdatesByLesson = mutableMapOf<String, Set<String>>()
             val lessons = snap.documents.mapNotNull { doc ->
                 val title = doc.getString("title") ?: return@mapNotNull null
                 @Suppress("UNCHECKED_CAST")
                 val seenRaw = doc.get("seenByUserIds") as? List<*>
                 val seenSet = seenRaw?.mapNotNull { it as? String }?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
                 if (seenSet.isNotEmpty()) {
-                    seenUpdates[doc.id] = (seenUpdates[doc.id] ?: emptySet()) + seenSet
+                    seenUpdatesByLesson[doc.id] = seenSet
                 }
                 LessonEntity(
                     lessonId = doc.id,
@@ -4812,8 +4816,14 @@ open class RemoteAccountService {
                     createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
                 )
             }
-            if (seenUpdates.isNotEmpty()) {
-                _lessonSeenByMap.value = seenUpdates
+            if (seenUpdatesByLesson.isNotEmpty()) {
+                _lessonSeenByMap.update { current ->
+                    val merged = current.toMutableMap()
+                    seenUpdatesByLesson.forEach { (lessonId, seenSet) ->
+                        merged[lessonId] = (merged[lessonId] ?: emptySet()) + seenSet
+                    }
+                    merged
+                }
             }
             lessons
         } catch (e: Exception) {
@@ -4838,7 +4848,7 @@ open class RemoteAccountService {
                 .document(classId)
                 .collection("lessons")
                 .orderBy("orderIndex")
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         Log.w(TAG, "listenToClassLessonsWithRemovals error: ${error.message}")
                         return@addSnapshotListener
@@ -4848,14 +4858,14 @@ open class RemoteAccountService {
                         ?.map { it.document.id }
                         ?.filter { it.isNotBlank() }
                         .orEmpty()
-                    val seenUpdates = _lessonSeenByMap.value.toMutableMap()
+                    val seenUpdatesByLesson = mutableMapOf<String, Set<String>>()
                     val list = snapshot?.documents?.mapNotNull { doc ->
                         val title = doc.getString("title") ?: return@mapNotNull null
                         @Suppress("UNCHECKED_CAST")
                         val seenRaw = doc.get("seenByUserIds") as? List<*>
                         val seenSet = seenRaw?.mapNotNull { it as? String }?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
                         if (seenSet.isNotEmpty()) {
-                            seenUpdates[doc.id] = (seenUpdates[doc.id] ?: emptySet()) + seenSet
+                            seenUpdatesByLesson[doc.id] = seenSet
                         }
                         LessonEntity(
                             lessonId = doc.id,
@@ -4867,7 +4877,15 @@ open class RemoteAccountService {
                             createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
                         )
                     } ?: emptyList()
-                    _lessonSeenByMap.value = seenUpdates
+                    if (seenUpdatesByLesson.isNotEmpty()) {
+                        _lessonSeenByMap.update { current ->
+                            val merged = current.toMutableMap()
+                            seenUpdatesByLesson.forEach { (lessonId, seenSet) ->
+                                merged[lessonId] = (merged[lessonId] ?: emptySet()) + seenSet
+                            }
+                            merged
+                        }
+                    }
                     onUpdate(list, removedIds)
                 }
         } catch (e: Exception) {
@@ -4977,7 +4995,7 @@ open class RemoteAccountService {
                 .document(classId)
                 .collection("questions")
                 .orderBy("timestamp")
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         Log.w(TAG, "listenToClassQuestionsWithRemovals error: ${error.message}")
                         return@addSnapshotListener
@@ -5120,7 +5138,7 @@ open class RemoteAccountService {
             db.collection(COLLECTION_USERS)
                 .document(userId)
                 .collection(COLLECTION_LESSON_PROGRESS)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         if (isDatabaseNotProvisioned(error)) markDatabaseNotProvisioned()
                         Log.w(TAG, "listenToUserLessonProgress error: ${error.message}")
@@ -5231,7 +5249,7 @@ open class RemoteAccountService {
             db.collection(COLLECTION_USERS)
                 .document(userId)
                 .collection(COLLECTION_CERTIFICATES)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         if (isDatabaseNotProvisioned(error)) markDatabaseNotProvisioned()
                         Log.w(TAG, "listenToUserCertificates error: ${error.message}")
@@ -5257,7 +5275,7 @@ open class RemoteAccountService {
             db.collection(COLLECTION_CLASSES)
                 .document(classId)
                 .collection(COLLECTION_CERTIFICATES)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         if (isDatabaseNotProvisioned(error)) markDatabaseNotProvisioned()
                         Log.w(TAG, "listenToClassCertificates error: ${error.message}")

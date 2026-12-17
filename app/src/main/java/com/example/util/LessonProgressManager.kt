@@ -21,6 +21,7 @@ object LessonProgressManager {
     private const val KEY_READER_THEME_MODE = "reader_theme_mode"
     private const val KEY_ANNOUNCEMENTS = "class_announcements_"
     
+    @Volatile
     private var prefs: SharedPreferences? = null
     private val _updateTick = MutableStateFlow(0L)
     val updateTick: StateFlow<Long> = _updateTick.asStateFlow()
@@ -38,6 +39,7 @@ object LessonProgressManager {
 
     var remoteCertificateHandler: ((AwardedCertificate) -> Unit)? = null
 
+    @Synchronized
     fun init(context: Context) {
         if (prefs == null) {
             prefs = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -45,7 +47,8 @@ object LessonProgressManager {
     }
 
     private fun getPrefs(context: Context? = null): SharedPreferences? {
-        if (prefs == null && context != null) {
+        prefs?.let { return it }
+        if (context != null) {
             init(context)
         }
         return prefs

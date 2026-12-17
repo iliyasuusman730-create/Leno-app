@@ -68,6 +68,7 @@ fun FullScreenImageViewerDialog(
     usernameFallback: String? = null,
     allowSave: Boolean = true,
     saveFilePrefix: String = "Leno_Photo",
+    isLightBackground: Boolean = false,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -117,7 +118,7 @@ fun FullScreenImageViewerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .background(if (isLightBackground) Color.White else Color.Black)
                 .testTag("fullscreen_image_viewer")
                 .pointerInput(Unit) {
                     detectTapGestures(
@@ -192,8 +193,8 @@ fun FullScreenImageViewerDialog(
                                 .crossfade(true)
                                 .build(),
                             contentDescription = title.ifBlank { "Full Screen Photo" },
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize()
+                            contentScale = if (isLightBackground) ContentScale.FillWidth else ContentScale.Fit,
+                            modifier = if (isLightBackground) Modifier.fillMaxWidth() else Modifier.fillMaxSize()
                         )
                     }
                     else -> {
@@ -292,7 +293,7 @@ fun FullScreenImageViewerDialog(
                             }
                         },
                         shape = RoundedCornerShape(50),
-                        color = Color.White.copy(alpha = 0.16f),
+                        color = if (isLightBackground) Color.Black.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.16f),
                         modifier = Modifier
                             .padding(start = 8.dp)
                             .testTag("fullscreen_viewer_save_btn")

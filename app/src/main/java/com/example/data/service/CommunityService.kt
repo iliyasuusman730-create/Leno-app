@@ -1,6 +1,7 @@
 package com.example.data.service
 
 import android.util.Log
+import com.example.LenoApplication
 import com.example.data.LenoRepository
 import com.example.data.entity.NotificationEntity
 import com.example.data.entity.UserEntity
@@ -70,7 +71,7 @@ open class CommunityService(
             db.collection(COLLECTION_POSTS)
                 .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(limit)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         Log.w(TAG, "listenToPosts error: ${error.message}")
                         onError(error.message ?: "Could not load Community feed.")
@@ -102,7 +103,7 @@ open class CommunityService(
             db.collection(COLLECTION_REPOSTS)
                 .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(limit)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         Log.w(TAG, "listenToReposts error: ${error.message}")
                         return@addSnapshotListener
@@ -171,7 +172,7 @@ open class CommunityService(
             db.collection(COLLECTION_HASHTAGS)
                 .orderBy("postCount", Query.Direction.DESCENDING)
                 .limit(limit)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         Log.w(TAG, "listenToHashtags error: ${error.message}")
                         return@addSnapshotListener
@@ -218,7 +219,7 @@ open class CommunityService(
                 .collection(SUBCOLLECTION_COMMENTS)
                 .orderBy("createdAt", Query.Direction.ASCENDING)
                 .limit(200)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         Log.w(TAG, "listenToComments error: ${error.message}")
                         return@addSnapshotListener
@@ -1306,7 +1307,7 @@ open class CommunityService(
             db.collection(COLLECTION_REPORTS)
                 .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(50)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         Log.w(TAG, "listenToOpenReports notice: ${error.message}")
                         return@addSnapshotListener
@@ -1438,7 +1439,7 @@ open class CommunityService(
         return try {
             db.collection(COLLECTION_USER_FOLLOWS)
                 .whereEqualTo("followedId", userId)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         Log.w(TAG, "listenToFollowers error: ${error.message}")
                         return@addSnapshotListener
@@ -1467,7 +1468,7 @@ open class CommunityService(
         return try {
             db.collection(COLLECTION_USER_FOLLOWS)
                 .whereEqualTo("followerId", userId)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         Log.w(TAG, "listenToFollowing error: ${error.message}")
                         return@addSnapshotListener

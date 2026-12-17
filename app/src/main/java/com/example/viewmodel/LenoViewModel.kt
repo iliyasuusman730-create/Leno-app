@@ -53,8 +53,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -118,6 +120,7 @@ class LenoViewModel @JvmOverloads constructor(
     private var interactiveSessionBypassLockUserId: String? = null
     private var hasCheckedStartupLockForUserId: String? = null
 
+    private val listenersLock = Any()
     private var incomingMessagesListener: ListenerRegistration? = null
     private var sentReceiptsListener: ListenerRegistration? = null
     private var userChatsListener: ListenerRegistration? = null
@@ -273,9 +276,9 @@ class LenoViewModel @JvmOverloads constructor(
             }
             merged
         }
-    }.stateIn(
+    }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
-        started = SharingStarted.Eagerly,
+        started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyMap()
     )
 
@@ -291,7 +294,7 @@ class LenoViewModel @JvmOverloads constructor(
     private val _activeCommentsPostId = MutableStateFlow<String?>(null)
     val activeCommentsPostId: StateFlow<String?> = _activeCommentsPostId.asStateFlow()
 
-    private val recordedPostViewIds = mutableSetOf<String>()
+    private val recordedPostViewIds: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
 
     private val _activePostComments = MutableStateFlow<List<CommunityComment>>(emptyList())
     val activePostComments: StateFlow<List<CommunityComment>> = _activePostComments.asStateFlow()
@@ -389,7 +392,7 @@ class LenoViewModel @JvmOverloads constructor(
 
     fun syncChatsAndMessages() {
         val uid = currentUser.value?.userId ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             try {
                 repository.syncAllUserChatsAndMessages(uid)
             } catch (e: Exception) {
@@ -496,7 +499,7 @@ class LenoViewModel @JvmOverloads constructor(
             else flowOf(0)
         }.stateIn(
             scope = viewModelScope,
-            started = SharingStarted.Eagerly,
+            started = SharingStarted.WhileSubscribed(5000),
             initialValue = 0
         )
 
@@ -507,7 +510,7 @@ class LenoViewModel @JvmOverloads constructor(
             else flowOf(0)
         }.stateIn(
             scope = viewModelScope,
-            started = SharingStarted.Eagerly,
+            started = SharingStarted.WhileSubscribed(5000),
             initialValue = 0
         )
 
@@ -518,7 +521,7 @@ class LenoViewModel @JvmOverloads constructor(
             else flowOf(emptySet())
         }.stateIn(
             scope = viewModelScope,
-            started = SharingStarted.Eagerly,
+            started = SharingStarted.WhileSubscribed(5000),
             initialValue = emptySet()
         )
 
@@ -576,7 +579,7 @@ class LenoViewModel @JvmOverloads constructor(
     private val _notification = MutableStateFlow<String?>(null)
     val notification: StateFlow<String?> = _notification.asStateFlow()
 
-    private val _isCloudAuthenticated = MutableStateFlow(repository.isCloudAuthenticated())
+    private val _isCloudAuthenticated = MutableStateFlow(false)
     val isCloudAuthenticated: StateFlow<Boolean> = _isCloudAuthenticated.asStateFlow()
 
     private val _isRestoringCloudSession = MutableStateFlow(false)
@@ -615,27 +618,31 @@ class LenoViewModel @JvmOverloads constructor(
     )
 
     init {
-        try {
-            repository.activeChatPartnerIdSupplier = { activeChatPartnerId.value }
-            authStateListener = repository.registerAuthStateListener { authUid ->
+        repository.activeChatPartnerIdSupplier = { activeChatPartnerId.value }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
                 _isCloudAuthenticated.value = repository.isCloudAuthenticated()
-                viewModelScope.launch {
-                    try {
-                        if (!repository.isAuthTransitionInProgress && authUid != null) {
-                            val activeUser = currentUser.value
-                            if (activeUser == null || activeUser.userId != authUid) {
-                                repository.syncCurrentUserFromFirebase()
-                            } else {
-                                attachCloudListenersForUser(activeUser)
+                authStateListener = repository.registerAuthStateListener { authUid ->
+                    viewModelScope.launch(Dispatchers.IO) {
+                        try {
+                            _isCloudAuthenticated.value = repository.isCloudAuthenticated()
+                            if (!repository.isAuthTransitionInProgress && authUid != null) {
+                                val activeUser = currentUser.value
+                                if (activeUser == null || activeUser.userId != authUid) {
+                                    repository.syncCurrentUserFromFirebase()
+                                } else {
+                                    attachCloudListenersForUser(activeUser)
+                                }
                             }
+                        } catch (e: Exception) {
+                            Log.w("LenoViewModel", "Notice in authStateListener: ${e.message}")
                         }
-                    } catch (e: Exception) {
-                        Log.w("LenoViewModel", "Notice in authStateListener: ${e.message}")
                     }
                 }
+            } catch (e: Exception) {
+                Log.w("LenoViewModel", "Notice registering authStateListener: ${e.message}")
             }
-        } catch (e: Exception) {
-            Log.w("LenoViewModel", "Notice registering authStateListener: ${e.message}")
         }
 
         viewModelScope.launch(Dispatchers.IO) {
@@ -651,7 +658,7 @@ class LenoViewModel @JvmOverloads constructor(
             }
         }
 
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             currentUser
                 .map { it?.isAdmin == true || it?.isOwner == true }
                 .distinctUntilChanged()
@@ -662,15 +669,14 @@ class LenoViewModel @JvmOverloads constructor(
                 }
         }
 
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             try {
                 currentUser.distinctUntilChangedBy { it?.userId }.collect { user ->
                     _isCloudAuthenticated.value = repository.isCloudAuthenticated()
                     if (user != null) {
                         try {
-                            val (pinEnabled, events) = withContext(Dispatchers.IO) {
-                                repository.isSecurityPinEnabled(user.userId) to repository.getSecurityEvents(user.userId)
-                            }
+                            val pinEnabled = repository.isSecurityPinEnabled(user.userId)
+                            val events = repository.getSecurityEvents(user.userId)
                             _isSecurityPinEnabled.value = pinEnabled
                             _securityEvents.value = events
                             if (hasCheckedStartupLockForUserId != user.userId) {
@@ -696,49 +702,51 @@ class LenoViewModel @JvmOverloads constructor(
                             Log.w("LenoViewModel", "Notice syncing user resources: ${e.message}")
                         }
                     } else {
-                        _isAppLocked.value = false
-                        _isSecurityPinEnabled.value = false
-                        _securityEvents.value = emptyList()
-                        hasCheckedStartupLockForUserId = null
-                        interactiveSessionBypassLockUserId = null
-                        allUsersListener?.remove()
-                        allUsersListener = null
-                        classesListener?.remove()
-                        classesListener = null
-                        enrollmentsListener?.remove()
-                        enrollmentsListener = null
-                        notificationsListener?.remove()
-                        notificationsListener = null
-                        lessonProgressListener?.remove()
-                        lessonProgressListener = null
-                        userCertificatesListener?.remove()
-                        userCertificatesListener = null
-                        stopAdminDirectoryMonitor()
-                        stopObservingUserProfile()
-                        stopClassroomListeners()
-                        viewModelScope.launch(Dispatchers.IO) {
-                            try {
-                                repository.purgeDemoClasses()
-                            } catch (_: Exception) {}
+                        withContext(Dispatchers.Main.immediate) {
+                            _isAppLocked.value = false
+                            _isSecurityPinEnabled.value = false
+                            _securityEvents.value = emptyList()
+                            hasCheckedStartupLockForUserId = null
+                            interactiveSessionBypassLockUserId = null
+                            stopAdminDirectoryMonitor()
+                            stopObservingUserProfile()
+                            stopClassroomListeners()
                         }
-                        teacherApplicationsListener?.remove()
-                        teacherApplicationsListener = null
-                        _isMonitoringApplications.value = false
-                        userDocumentListener?.remove()
-                        userDocumentListener = null
-                        incomingMessagesListener?.remove()
-                        incomingMessagesListener = null
-                        sentReceiptsListener?.remove()
-                        sentReceiptsListener = null
-                        userChatsListener?.remove()
-                        userChatsListener = null
-                        activeChatMessagesListener?.remove()
-                        activeChatMessagesListener = null
-                        activeChatPartnerListener?.remove()
-                        activeChatPartnerListener = null
-                        activeChatTypingListener?.remove()
-                        activeChatTypingListener = null
-                        stopCommunityListeners()
+                        synchronized(listenersLock) {
+                            allUsersListener?.remove()
+                            allUsersListener = null
+                            classesListener?.remove()
+                            classesListener = null
+                            enrollmentsListener?.remove()
+                            enrollmentsListener = null
+                            notificationsListener?.remove()
+                            notificationsListener = null
+                            lessonProgressListener?.remove()
+                            lessonProgressListener = null
+                            userCertificatesListener?.remove()
+                            userCertificatesListener = null
+                            teacherApplicationsListener?.remove()
+                            teacherApplicationsListener = null
+                            _isMonitoringApplications.value = false
+                            userDocumentListener?.remove()
+                            userDocumentListener = null
+                            incomingMessagesListener?.remove()
+                            incomingMessagesListener = null
+                            sentReceiptsListener?.remove()
+                            sentReceiptsListener = null
+                            userChatsListener?.remove()
+                            userChatsListener = null
+                            activeChatMessagesListener?.remove()
+                            activeChatMessagesListener = null
+                            activeChatPartnerListener?.remove()
+                            activeChatPartnerListener = null
+                            activeChatTypingListener?.remove()
+                            activeChatTypingListener = null
+                            stopCommunityListeners()
+                        }
+                        try {
+                            repository.purgeDemoClasses()
+                        } catch (_: Exception) {}
                     }
                 }
             } catch (e: Exception) {
@@ -750,7 +758,7 @@ class LenoViewModel @JvmOverloads constructor(
     fun attachActivityAndRestoreCloudSync(activity: Activity) {
         activityRef = java.lang.ref.WeakReference(activity)
         val user = currentUser.value ?: return
-        if (!repository.isCloudAuthenticated() && user.googleEmail.isNotBlank()) {
+        if (user.googleEmail.isNotBlank()) {
             tryRestoreGoogleCloudSessionSilently(user, activityOverride = activity)
         }
     }
@@ -762,60 +770,62 @@ class LenoViewModel @JvmOverloads constructor(
     ) {
         val linkedEmail = user.googleEmail.trim().lowercase()
         if (linkedEmail.isBlank() || !linkedEmail.contains("@")) return
-        if (repository.isCloudAuthenticated()) {
-            _isCloudAuthenticated.value = true
-            return
-        }
-        val appContext = getApplication<Application>()
-        if (!com.example.util.NetworkUtils.isNetworkAvailable(appContext)) return
-        if (isInteractiveGoogleAuthActive || _isRestoringCloudSession.value) return
-
-        val resolvedActivity = activityOverride ?: activityRef?.get()
-        val hasActivityContext = resolvedActivity != null && !resolvedActivity.isFinishing && !resolvedActivity.isDestroyed
-        val now = System.currentTimeMillis()
-        if (!forceRetry &&
-            lastSilentRestoreUserId == user.userId &&
-            (now - lastSilentRestoreAttemptMs) < 15_000L &&
-            (lastSilentRestoreHadActivity || !hasActivityContext)
-        ) {
-            return
-        }
-        lastSilentRestoreUserId = user.userId
-        lastSilentRestoreAttemptMs = now
-        lastSilentRestoreHadActivity = hasActivityContext
-
-        val targetContext: android.content.Context = if (hasActivityContext) resolvedActivity else appContext
-        _isRestoringCloudSession.value = true
-        com.example.util.GoogleAuthHelper.attemptAutoSignIn(
-            context = targetContext,
-            scope = viewModelScope,
-            expectedEmail = linkedEmail,
-            onAuthSuccess = { fbUser ->
-                viewModelScope.launch {
-                    try {
-                        val active = currentUser.value ?: user
-                        if (fbUser.uid != active.userId) {
-                            val linkRes = repository.connectGoogleAccount(active.userId, fbUser)
-                            val updated = linkRes.getOrNull() ?: active
-                            _isCloudAuthenticated.value = repository.isCloudAuthenticated()
-                            attachCloudListenersForUser(updated)
-                        } else {
-                            _isCloudAuthenticated.value = repository.isCloudAuthenticated()
-                            attachCloudListenersForUser(active)
-                            repository.syncAllRemoteUsersIntoRoom()
-                            repository.syncAllUserChatsAndMessages(active.userId)
-                        }
-                    } catch (e: Exception) {
-                        Log.w("LenoViewModel", "Notice restoring cloud session: ${e.message}")
-                    } finally {
-                        _isRestoringCloudSession.value = false
-                    }
-                }
-            },
-            onUnauthenticated = {
-                _isRestoringCloudSession.value = false
+        viewModelScope.launch(Dispatchers.IO) {
+            if (repository.isCloudAuthenticated()) {
+                _isCloudAuthenticated.value = true
+                return@launch
             }
-        )
+            val appContext = getApplication<Application>()
+            if (!com.example.util.NetworkUtils.isNetworkAvailable(appContext)) return@launch
+            if (isInteractiveGoogleAuthActive || _isRestoringCloudSession.value) return@launch
+
+            val resolvedActivity = activityOverride ?: activityRef?.get()
+            val hasActivityContext = resolvedActivity != null && !resolvedActivity.isFinishing && !resolvedActivity.isDestroyed
+            val now = System.currentTimeMillis()
+            if (!forceRetry &&
+                lastSilentRestoreUserId == user.userId &&
+                (now - lastSilentRestoreAttemptMs) < 15_000L &&
+                (lastSilentRestoreHadActivity || !hasActivityContext)
+            ) {
+                return@launch
+            }
+            lastSilentRestoreUserId = user.userId
+            lastSilentRestoreAttemptMs = now
+            lastSilentRestoreHadActivity = hasActivityContext
+
+            val targetContext: android.content.Context = if (hasActivityContext) resolvedActivity else appContext
+            _isRestoringCloudSession.value = true
+            com.example.util.GoogleAuthHelper.attemptAutoSignIn(
+                context = targetContext,
+                scope = viewModelScope,
+                expectedEmail = linkedEmail,
+                onAuthSuccess = { fbUser ->
+                    viewModelScope.launch(Dispatchers.IO) {
+                        try {
+                            val active = currentUser.value ?: user
+                            if (fbUser.uid != active.userId) {
+                                val linkRes = repository.connectGoogleAccount(active.userId, fbUser)
+                                val updated = linkRes.getOrNull() ?: active
+                                _isCloudAuthenticated.value = repository.isCloudAuthenticated()
+                                attachCloudListenersForUser(updated)
+                            } else {
+                                _isCloudAuthenticated.value = repository.isCloudAuthenticated()
+                                attachCloudListenersForUser(active)
+                                repository.syncAllRemoteUsersIntoRoom()
+                                repository.syncAllUserChatsAndMessages(active.userId)
+                            }
+                        } catch (e: Exception) {
+                            Log.w("LenoViewModel", "Notice restoring cloud session: ${e.message}")
+                        } finally {
+                            _isRestoringCloudSession.value = false
+                        }
+                    }
+                },
+                onUnauthenticated = {
+                    _isRestoringCloudSession.value = false
+                }
+            )
+        }
     }
 
     fun resumeGoogleSessionForCurrentUser(
@@ -873,52 +883,56 @@ class LenoViewModel @JvmOverloads constructor(
         }
         _isCloudAuthenticated.value = true
 
-        incomingMessagesListener?.remove()
-        incomingMessagesListener = repository.remoteAccountService.listenToIncomingMessages(user.userId) { msg ->
-            viewModelScope.launch {
-                val isChatActive = activeChatPartnerId.value == msg.senderId
-                repository.handleIncomingMessage(msg, isChatActive)
+        synchronized(listenersLock) {
+            incomingMessagesListener?.remove()
+            incomingMessagesListener = repository.remoteAccountService.listenToIncomingMessages(user.userId) { msg ->
+                viewModelScope.launch(Dispatchers.IO) {
+                    val isChatActive = activeChatPartnerId.value == msg.senderId
+                    repository.handleIncomingMessage(msg, isChatActive)
+                }
             }
-        }
 
-        sentReceiptsListener?.remove()
-        sentReceiptsListener = repository.remoteAccountService.listenToSentReceipts(user.userId) { msgId, status ->
-            viewModelScope.launch {
-                repository.handleSentReceipt(msgId, status, user.userId)
+            sentReceiptsListener?.remove()
+            sentReceiptsListener = repository.remoteAccountService.listenToSentReceipts(user.userId) { msgId, status ->
+                viewModelScope.launch(Dispatchers.IO) {
+                    repository.handleSentReceipt(msgId, status, user.userId)
+                }
             }
-        }
 
-        userChatsListener?.remove()
-        userChatsListener = repository.remoteAccountService.listenToUserChats(user.userId) { _, otherUserId ->
-            viewModelScope.launch {
-                repository.syncRemoteChatMessages(otherUserId)
+            userChatsListener?.remove()
+            userChatsListener = repository.remoteAccountService.listenToUserChats(user.userId) { _, otherUserId ->
+                viewModelScope.launch(Dispatchers.IO) {
+                    repository.syncRemoteChatMessages(otherUserId)
+                }
             }
-        }
 
-        userDocumentListener?.remove()
-        userDocumentListener = repository.listenToUserDocument(user.userId) { updatedRemoteUser ->
-            viewModelScope.launch {
-                repository.handleRemoteUserDocumentUpdate(updatedRemoteUser)
+            userDocumentListener?.remove()
+            userDocumentListener = repository.listenToUserDocument(user.userId) { updatedRemoteUser ->
+                viewModelScope.launch(Dispatchers.IO) {
+                    repository.handleRemoteUserDocumentUpdate(updatedRemoteUser)
+                }
             }
+
+            classesListener?.remove()
+            classesListener = repository.listenToRemoteClasses { }
+
+            enrollmentsListener?.remove()
+            enrollmentsListener = repository.listenToUserEnrollments(user.userId) { }
+
+            notificationsListener?.remove()
+            notificationsListener = repository.listenToUserNotifications(user.userId)
+
+            lessonProgressListener?.remove()
+            lessonProgressListener = repository.listenToUserLessonProgress(user.userId)
+
+            userCertificatesListener?.remove()
+            userCertificatesListener = repository.listenToUserCertificates(user.userId)
+
+            allUsersListener?.remove()
+            allUsersListener = repository.listenToAllUsers()
+
+            startCommunityListeners(user)
         }
-
-        classesListener?.remove()
-        classesListener = repository.listenToRemoteClasses { }
-
-        enrollmentsListener?.remove()
-        enrollmentsListener = repository.listenToUserEnrollments(user.userId) { }
-
-        notificationsListener?.remove()
-        notificationsListener = repository.listenToUserNotifications(user.userId)
-
-        lessonProgressListener?.remove()
-        lessonProgressListener = repository.listenToUserLessonProgress(user.userId)
-
-        userCertificatesListener?.remove()
-        userCertificatesListener = repository.listenToUserCertificates(user.userId)
-
-        allUsersListener?.remove()
-        allUsersListener = repository.listenToAllUsers()
 
         viewModelScope.launch(Dispatchers.IO) {
             repository.syncFcmToken(user.userId)
@@ -927,8 +941,6 @@ class LenoViewModel @JvmOverloads constructor(
             repository.syncClassesFromRemote()
             repository.syncEnrollmentsFromRemote(user.userId)
         }
-
-        startCommunityListeners(user)
 
         if (user.isAdmin || user.isOwner) {
             startTeacherApplicationsMonitor()
@@ -984,13 +996,9 @@ class LenoViewModel @JvmOverloads constructor(
             if (myId != null && partnerId != LenoRepository.OFFICIAL_LENO_ID) {
                 val chatId = repository.remoteAccountService.getChatId(myId, partnerId)
                 activeChatTypingListener = repository.listenToChatTyping(myId, partnerId) { partnerIsTyping ->
-                    val current = _typingStatusMap.value.toMutableMap()
-                    if (partnerIsTyping) {
-                        current[partnerId] = true
-                    } else {
-                        current.remove(partnerId)
+                    _typingStatusMap.update { current ->
+                        if (partnerIsTyping) current + (partnerId to true) else current - partnerId
                     }
-                    _typingStatusMap.value = current
                 }
                 activeChatMessagesListener = repository.remoteAccountService.listenToChatMessagesWithRemovals(chatId) { remoteMsgs, removedIds ->
                     viewModelScope.launch {
@@ -1031,7 +1039,7 @@ class LenoViewModel @JvmOverloads constructor(
     }
 
     fun refreshUserData() {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _isFetchingUserData.value = true
             repository.syncCurrentUserFromFirebase()
             val myId = currentUser.value?.userId ?: repository.sessionManager?.getActiveUserId()
@@ -1046,7 +1054,7 @@ class LenoViewModel @JvmOverloads constructor(
 
     fun refreshChatMessages() {
         val partnerId = activeChatPartnerId.value ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _isFetchingChatMessages.value = true
             try {
                 kotlinx.coroutines.withTimeoutOrNull(2000L) {
@@ -2327,14 +2335,16 @@ class LenoViewModel @JvmOverloads constructor(
         val user = currentUser.value
         if (user == null || (!user.isAdmin && !user.isOwner)) return
         if (!repository.isCloudAuthenticated()) return
-        if (teacherApplicationsListener != null) return
-        _isMonitoringApplications.value = true
         var hasReceivedSnapshot = false
-        teacherApplicationsListener = repository.listenToTeacherApplications { list ->
-            hasReceivedSnapshot = true
-            _teacherApplications.value = list
+        synchronized(listenersLock) {
+            if (teacherApplicationsListener != null) return
+            _isMonitoringApplications.value = true
+            teacherApplicationsListener = repository.listenToTeacherApplications { list ->
+                hasReceivedSnapshot = true
+                _teacherApplications.value = list
+            }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val fetched = repository.fetchTeacherApplications()
             if (!hasReceivedSnapshot && fetched.isNotEmpty()) {
                 _teacherApplications.value = fetched
@@ -3153,78 +3163,84 @@ class LenoViewModel @JvmOverloads constructor(
         _isLoadingCommunity.value = _communityPosts.value.isEmpty()
         _communityError.value = null
 
-        communityPostsListener?.remove()
-        communityPostsListener = repository.communityService.listenToPosts(
-            limit = _communityFeedLimit.value,
-            onUpdate = { posts ->
-                _communityPosts.value = posts
-                _isLoadingCommunity.value = false
-                _communityError.value = null
-                val uid = currentUser.value?.userId ?: user.userId
-                viewModelScope.launch {
-                    val liked = repository.communityService.fetchLikedPostIds(uid, posts.map { it.id })
-                    _likedPostIds.value = liked
+        synchronized(listenersLock) {
+            communityPostsListener?.remove()
+            communityPostsListener = repository.communityService.listenToPosts(
+                limit = _communityFeedLimit.value,
+                onUpdate = { posts ->
+                    _communityPosts.value = posts
+                    _isLoadingCommunity.value = false
+                    _communityError.value = null
+                    val uid = currentUser.value?.userId ?: user.userId
+                    viewModelScope.launch(Dispatchers.IO) {
+                        val liked = repository.communityService.fetchLikedPostIds(uid, posts.map { it.id })
+                        _likedPostIds.value = liked
+                    }
+                },
+                onError = { err ->
+                    _isLoadingCommunity.value = false
+                    _communityError.value = err
                 }
-            },
-            onError = { err ->
+            )
+            if (communityPostsListener == null) {
                 _isLoadingCommunity.value = false
-                _communityError.value = err
             }
-        )
-        if (communityPostsListener == null) {
-            _isLoadingCommunity.value = false
+
+            communityRepostsListener?.remove()
+            communityRepostsListener = repository.communityService.listenToReposts(limit = 100L) { reposts ->
+                _communityReposts.value = reposts
+            }
+
+            communityHashtagsListener?.remove()
+            communityHashtagsListener = repository.communityService.listenToHashtags(limit = 40L) { tags ->
+                _communityHashtags.value = tags
+            }
+
+            if (user.isAdmin || user.isOwner) {
+                communityReportsListener?.remove()
+                communityReportsListener = repository.communityService.listenToOpenReports { reports ->
+                    _communityReports.value = reports
+                }
+            }
+
+            myFollowersListener?.remove()
+            myFollowersListener = repository.communityService.listenToFollowers(user.userId) { list ->
+                _myFollowers.value = list
+            }
+
+            myFollowingListener?.remove()
+            myFollowingListener = repository.communityService.listenToFollowing(user.userId) { list ->
+                _myFollowing.value = list
+            }
+
+            startSchoolListeners(user)
         }
 
-        communityRepostsListener?.remove()
-        communityRepostsListener = repository.communityService.listenToReposts(limit = 100L) { reposts ->
-            _communityReposts.value = reposts
-        }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val uid = currentUser.value?.userId ?: user.userId
             val reposted = repository.communityService.fetchRepostedPostIds(uid)
             _repostedPostIds.value = reposted
         }
-
-        communityHashtagsListener?.remove()
-        communityHashtagsListener = repository.communityService.listenToHashtags(limit = 40L) { tags ->
-            _communityHashtags.value = tags
-        }
-
-        if (user.isAdmin || user.isOwner) {
-            communityReportsListener?.remove()
-            communityReportsListener = repository.communityService.listenToOpenReports { reports ->
-                _communityReports.value = reports
-            }
-        }
-
-        myFollowersListener?.remove()
-        myFollowersListener = repository.communityService.listenToFollowers(user.userId) { list ->
-            _myFollowers.value = list
-        }
-
-        myFollowingListener?.remove()
-        myFollowingListener = repository.communityService.listenToFollowing(user.userId) { list ->
-            _myFollowing.value = list
-        }
-
-        startSchoolListeners(user)
     }
 
     private fun stopCommunityListeners() {
-        communityPostsListener?.remove()
-        communityPostsListener = null
-        communityRepostsListener?.remove()
-        communityRepostsListener = null
-        communityHashtagsListener?.remove()
-        communityHashtagsListener = null
-        communityCommentsListener?.remove()
-        communityCommentsListener = null
-        communityReportsListener?.remove()
-        communityReportsListener = null
-        myFollowersListener?.remove()
-        myFollowersListener = null
-        myFollowingListener?.remove()
-        myFollowingListener = null
+        synchronized(listenersLock) {
+            communityPostsListener?.remove()
+            communityPostsListener = null
+            communityRepostsListener?.remove()
+            communityRepostsListener = null
+            communityHashtagsListener?.remove()
+            communityHashtagsListener = null
+            communityCommentsListener?.remove()
+            communityCommentsListener = null
+            communityReportsListener?.remove()
+            communityReportsListener = null
+            myFollowersListener?.remove()
+            myFollowersListener = null
+            myFollowingListener?.remove()
+            myFollowingListener = null
+            stopSchoolListeners()
+        }
         _communityPosts.value = emptyList()
         _communityReposts.value = emptyList()
         _communityFeedLimit.value = 50L
@@ -3243,7 +3259,6 @@ class LenoViewModel @JvmOverloads constructor(
         _myFollowing.value = emptyList()
         _isLoadingCommunity.value = false
         _isRefreshingCommunity.value = false
-        stopSchoolListeners()
     }
 
     fun refreshCommunityFeed() {
@@ -3269,23 +3284,25 @@ class LenoViewModel @JvmOverloads constructor(
         val user = currentUser.value ?: return
         if (!repository.isCloudAuthenticated()) return
         _communityFeedLimit.value += 50L
-        communityPostsListener?.remove()
-        communityPostsListener = repository.communityService.listenToPosts(
-            limit = _communityFeedLimit.value,
-            onUpdate = { posts ->
-                _communityPosts.value = posts
-                _isLoadingCommunity.value = false
-                _communityError.value = null
-                viewModelScope.launch {
-                    val liked = repository.communityService.fetchLikedPostIds(user.userId, posts.map { it.id })
-                    _likedPostIds.value = liked
+        synchronized(listenersLock) {
+            communityPostsListener?.remove()
+            communityPostsListener = repository.communityService.listenToPosts(
+                limit = _communityFeedLimit.value,
+                onUpdate = { posts ->
+                    _communityPosts.value = posts
+                    _isLoadingCommunity.value = false
+                    _communityError.value = null
+                    viewModelScope.launch(Dispatchers.IO) {
+                        val liked = repository.communityService.fetchLikedPostIds(user.userId, posts.map { it.id })
+                        _likedPostIds.value = liked
+                    }
+                },
+                onError = { err ->
+                    _isLoadingCommunity.value = false
+                    _communityError.value = err
                 }
-            },
-            onError = { err ->
-                _isLoadingCommunity.value = false
-                _communityError.value = err
-            }
-        )
+            )
+        }
     }
 
     private fun communitySyncRequiredMessage(actionLabel: String): String {
@@ -4025,36 +4042,40 @@ class LenoViewModel @JvmOverloads constructor(
 
         _isLoadingSchools.value = _schools.value.isEmpty()
 
-        schoolsListener?.remove()
-        schoolsListener = repository.schoolService.listenToSchools(
-            limit = 100L,
-            onUpdate = { list ->
-                _schools.value = list
-                _isLoadingSchools.value = false
-            },
-            onError = {
+        synchronized(listenersLock) {
+            schoolsListener?.remove()
+            schoolsListener = repository.schoolService.listenToSchools(
+                limit = 100L,
+                onUpdate = { list ->
+                    _schools.value = list
+                    _isLoadingSchools.value = false
+                },
+                onError = {
+                    _isLoadingSchools.value = false
+                }
+            )
+            if (schoolsListener == null) {
                 _isLoadingSchools.value = false
             }
-        )
-        if (schoolsListener == null) {
-            _isLoadingSchools.value = false
-        }
 
-        followedSchoolsListener?.remove()
-        followedSchoolsListener = repository.schoolService.listenToFollowedSchoolIds(user.userId) { ids ->
-            _followedSchoolIds.value = ids
+            followedSchoolsListener?.remove()
+            followedSchoolsListener = repository.schoolService.listenToFollowedSchoolIds(user.userId) { ids ->
+                _followedSchoolIds.value = ids
+            }
         }
     }
 
     private fun stopSchoolListeners() {
-        schoolsListener?.remove()
-        schoolsListener = null
-        followedSchoolsListener?.remove()
-        followedSchoolsListener = null
-        activeSchoolPostsListener?.remove()
-        activeSchoolPostsListener = null
-        activeSchoolCommentsListener?.remove()
-        activeSchoolCommentsListener = null
+        synchronized(listenersLock) {
+            schoolsListener?.remove()
+            schoolsListener = null
+            followedSchoolsListener?.remove()
+            followedSchoolsListener = null
+            activeSchoolPostsListener?.remove()
+            activeSchoolPostsListener = null
+            activeSchoolCommentsListener?.remove()
+            activeSchoolCommentsListener = null
+        }
         _schools.value = emptyList()
         _followedSchoolIds.value = emptySet()
         _isLoadingSchools.value = false

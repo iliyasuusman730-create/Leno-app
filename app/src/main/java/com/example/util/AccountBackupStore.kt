@@ -13,7 +13,10 @@ import org.json.JSONObject
  * accounts registered on this device can be retrieved and restored seamlessly.
  */
 class AccountBackupStore(context: Context) {
-    private val prefs: SharedPreferences = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+    private val appContext: Context = context.applicationContext ?: context
+    private val prefs: SharedPreferences by lazy {
+        appContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+    }
     @Volatile
     private var cachedAccounts: List<UserEntity>? = null
 

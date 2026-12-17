@@ -1,6 +1,7 @@
 package com.example.data.service
 
 import android.util.Log
+import com.example.LenoApplication
 import com.example.data.LenoRepository
 import com.example.data.model.SupportChatItem
 import com.example.data.model.SupportMessageItem
@@ -186,7 +187,7 @@ class SupportChatService(
             .document(chatId)
             .collection(SUBCOLLECTION_MESSAGES)
             .orderBy("timestamp", Query.Direction.ASCENDING)
-            .addSnapshotListener { snapshot, error ->
+            .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                 if (error != null) {
                     com.example.util.handleFirestoreError(error, com.example.util.OperationType.LIST, "$COLLECTION_SUPPORT_CHATS/$chatId/$SUBCOLLECTION_MESSAGES")
                     Log.w(TAG, "Snapshot error for support messages in $chatId: ${error.message}")
@@ -277,7 +278,7 @@ class SupportChatService(
         }
 
         val registration = database.collection(COLLECTION_SUPPORT_CHATS)
-            .addSnapshotListener { snapshot, error ->
+            .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                 if (error != null) {
                     com.example.util.handleFirestoreError(error, com.example.util.OperationType.LIST, COLLECTION_SUPPORT_CHATS)
                     Log.w(TAG, "Snapshot error for open support chats: ${error.message}")

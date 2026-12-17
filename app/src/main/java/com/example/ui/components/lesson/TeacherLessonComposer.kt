@@ -1376,16 +1376,16 @@ private fun ComposerAttachmentCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 120.dp, max = 190.dp)
+                        .heightIn(min = 120.dp, max = 420.dp)
                         .background(Color.White)
                 ) {
                     AsyncImage(
                         model = model,
                         contentDescription = attachment.caption.ifBlank { "Whiteboard Diagram" },
-                        contentScale = ContentScale.Fit,
+                        contentScale = ContentScale.FillWidth,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 120.dp, max = 190.dp)
+                            .heightIn(min = 120.dp, max = 420.dp)
                     )
                     IconButton(
                         onClick = onRemove,
@@ -1441,6 +1441,8 @@ private fun ComposerAttachmentCard(
                     subtitle = "Lesson visual preview",
                     allowSave = true,
                     saveFilePrefix = "Leno_Whiteboard",
+                    isLightBackground = attachment.caption.contains("Whiteboard", ignoreCase = true) ||
+                        attachment.caption.contains("Diagram", ignoreCase = true),
                     onDismiss = { showFullImagePreview = false }
                 )
             }

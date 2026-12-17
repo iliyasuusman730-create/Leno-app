@@ -12,6 +12,7 @@ import com.example.ui.theme.LenoOfficialBadge
 import androidx.compose.material.icons.filled.Campaign
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -373,31 +374,24 @@ fun ProfileScreen(
         }
     }
 
-    val cameraLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicturePreview()
-    ) { bitmap: Bitmap? ->
-        user?.let { currUser ->
-            val newAvatarUrl = if (bitmap != null) {
-                try {
-                    val photoFile = File(context.filesDir, "profile_photo_${System.currentTimeMillis()}.jpg")
-                    FileOutputStream(photoFile).use { out ->
-                        bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
-                    }
-                    photoFile.absolutePath
-                } catch (e: Exception) {
-                    Log.e("ProfileScreen", "Error saving profile photo: ${e.message}")
-                    currUser.avatarUrl
-                }
-            } else {
-                currUser.avatarUrl
-            }
+    var pendingProfileCameraFile by remember { mutableStateOf<File?>(null) }
 
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success: Boolean ->
+        val photoFile = pendingProfileCameraFile
+        pendingProfileCameraFile = null
+        if (!success || photoFile == null || !photoFile.exists() || photoFile.length() <= 0L) {
+            try { photoFile?.delete() } catch (_: Exception) {}
+            return@rememberLauncherForActivityResult
+        }
+        user?.let { currUser ->
             isUploadingAvatar = true
             viewModel.updateProfile(
                 displayName = currUser.displayName,
                 username = currUser.username,
                 bio = currUser.bio,
-                avatarUrl = newAvatarUrl,
+                avatarUrl = photoFile.absolutePath,
                 statusMessage = currUser.statusMessage
             ) { result ->
                 isUploadingAvatar = false
@@ -415,8 +409,17 @@ fun ProfileScreen(
     ) { granted ->
         if (granted) {
             try {
-                cameraLauncher.launch(null)
+                val photoFile = File(context.filesDir, "profile_photo_${System.currentTimeMillis()}.jpg")
+                pendingProfileCameraFile = photoFile
+                val photoUri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    photoFile
+                )
+                cameraLauncher.launch(photoUri)
             } catch (e: Exception) {
+                try { pendingProfileCameraFile?.delete() } catch (_: Exception) {}
+                pendingProfileCameraFile = null
                 Log.e("ProfileScreen", "Error launching camera activity: ${e.message}")
             }
         } else {
@@ -2298,23 +2301,18 @@ fun ProfileScreen(
             }
         }
 
+        var pendingDialogCameraFile by remember { mutableStateOf<File?>(null) }
+
         val dialogCameraLauncher = rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.TakePicturePreview()
-        ) { bitmap: Bitmap? ->
-            val photoPath = if (bitmap != null) {
-                try {
-                    val photoFile = File(context.filesDir, "profile_photo_${System.currentTimeMillis()}.jpg")
-                    FileOutputStream(photoFile).use { out ->
-                        bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
-                    }
-                    photoFile.absolutePath
-                } catch (e: Exception) {
-                    editAvatarUrl
-                }
+            contract = ActivityResultContracts.TakePicture()
+        ) { success: Boolean ->
+            val photoFile = pendingDialogCameraFile
+            pendingDialogCameraFile = null
+            if (success && photoFile != null && photoFile.exists() && photoFile.length() > 0L) {
+                editAvatarUrl = photoFile.absolutePath
             } else {
-                editAvatarUrl
+                try { photoFile?.delete() } catch (_: Exception) {}
             }
-            editAvatarUrl = photoPath
         }
 
         val dialogCameraPermissionLauncher = rememberLauncherForActivityResult(
@@ -2322,8 +2320,18 @@ fun ProfileScreen(
         ) { granted ->
             if (granted) {
                 try {
-                    dialogCameraLauncher.launch(null)
-                } catch (_: Exception) {}
+                    val photoFile = File(context.filesDir, "profile_photo_${System.currentTimeMillis()}.jpg")
+                    pendingDialogCameraFile = photoFile
+                    val photoUri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        photoFile
+                    )
+                    dialogCameraLauncher.launch(photoUri)
+                } catch (_: Exception) {
+                    try { pendingDialogCameraFile?.delete() } catch (_: Exception) {}
+                    pendingDialogCameraFile = null
+                }
             }
         }
 

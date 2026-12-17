@@ -85,6 +85,8 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -134,8 +136,8 @@ fun MainScreenContainer(
     val isLarge = isLargeScreen()
     val isSmall = isSmallScreen()
     val isNetworkOnline by remember(context) {
-        NetworkUtils.observeNetworkAvailability(context)
-    }.collectAsState(initial = NetworkUtils.isNetworkAvailable(context))
+        NetworkUtils.observeNetworkAvailability(context).flowOn(Dispatchers.IO)
+    }.collectAsState(initial = true)
     var wasOffline by remember { mutableStateOf(false) }
 
     LaunchedEffect(isNetworkOnline) {

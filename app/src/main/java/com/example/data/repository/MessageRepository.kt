@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import android.content.Context
 import android.net.Uri
+import com.example.LenoApplication
 import com.example.data.model.Message
 import com.example.data.service.FirebaseStorageService
 import com.google.firebase.firestore.FirebaseFirestore
@@ -72,7 +73,7 @@ class MessageRepository(
                 .limit(200)
         }
 
-        val registration = query.addSnapshotListener { snapshot, error ->
+        val registration = query.addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
             if (error != null) {
                 com.example.util.handleFirestoreError(error, com.example.util.OperationType.LIST, collectionName)
                 trySend(synchronized(inMemoryFallback) { inMemoryFallback.sortedBy { it.timestamp } })
@@ -110,7 +111,7 @@ class MessageRepository(
             .whereEqualTo("chatId", chatId)
             .limit(200)
 
-        val registration = query.addSnapshotListener { snapshot, error ->
+        val registration = query.addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
             if (error != null) {
                 com.example.util.handleFirestoreError(error, com.example.util.OperationType.LIST, "$collectionName/$chatId")
                 trySend(synchronized(inMemoryFallback) {

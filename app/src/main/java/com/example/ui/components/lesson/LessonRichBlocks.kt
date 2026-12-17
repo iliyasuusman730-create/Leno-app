@@ -557,18 +557,22 @@ fun ImageBlockView(urlOrPath: String, caption: String) {
             .clickable { showZoomViewer = true }
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Box(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.White)
+            ) {
                 AsyncImage(
                     model = imageModel,
                     contentDescription = caption.ifEmpty { "Lesson visual" },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 140.dp, max = 320.dp)
+                        .heightIn(min = 140.dp, max = 480.dp)
                         .clip(
                             if (caption.isNotBlank()) RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
                             else RoundedCornerShape(16.dp)
                         ),
-                    contentScale = ContentScale.Fit
+                    contentScale = ContentScale.FillWidth
                 )
 
                 Surface(
@@ -612,6 +616,8 @@ fun ImageBlockView(urlOrPath: String, caption: String) {
             subtitle = "Pinch or double-tap to zoom",
             allowSave = true,
             saveFilePrefix = "Leno_Lesson",
+            isLightBackground = caption.contains("Whiteboard", ignoreCase = true) ||
+                caption.contains("Diagram", ignoreCase = true),
             onDismiss = { showZoomViewer = false }
         )
     }

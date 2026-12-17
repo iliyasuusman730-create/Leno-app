@@ -14,7 +14,10 @@ import org.json.JSONObject
  * is refreshed, all previously sent and received messages remain saved and can be restored seamlessly.
  */
 class MessageBackupStore(context: Context) {
-    private val prefs: SharedPreferences = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+    private val appContext: Context = context.applicationContext ?: context
+    private val prefs: SharedPreferences by lazy {
+        appContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+    }
     @Volatile
     private var cachedMessages: List<MessageEntity>? = null
     @Volatile

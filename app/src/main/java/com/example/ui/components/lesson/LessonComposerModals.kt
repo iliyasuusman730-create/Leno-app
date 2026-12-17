@@ -695,6 +695,8 @@ internal fun WhiteboardCanvasModal(
                         WindowManager.LayoutParams.MATCH_PARENT,
                         WindowManager.LayoutParams.MATCH_PARENT
                     )
+                    dialogWindow.decorView.setPadding(0, 0, 0, 0)
+                    dialogWindow.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
                     dialogWindow.setBackgroundDrawable(ColorDrawable(android.graphics.Color.WHITE))
                     dialogWindow.setDimAmount(0f)
                     WindowCompat.setDecorFitsSystemWindows(dialogWindow, false)
@@ -889,13 +891,34 @@ internal fun WhiteboardCanvasModal(
                                 try {
                                     val srcW = canvasSize.width.takeIf { it > 0 }?.toFloat() ?: 1080f
                                     val srcH = canvasSize.height.takeIf { it > 0 }?.toFloat() ?: 1920f
+                                    val verticalPadPx = with(density) { 28.dp.toPx() }
+                                    var minY = Float.MAX_VALUE
+                                    var maxY = Float.MIN_VALUE
+                                    lines.forEach { line ->
+                                        val halfStroke = line.strokeWidth / 2f
+                                        line.path.forEach { pt ->
+                                            if (pt.y - halfStroke < minY) minY = pt.y - halfStroke
+                                            if (pt.y + halfStroke > maxY) maxY = pt.y + halfStroke
+                                        }
+                                    }
+                                    var cropTop = if (minY < Float.MAX_VALUE) (minY - verticalPadPx).coerceIn(0f, srcH) else 0f
+                                    var cropBottom = if (maxY > Float.MIN_VALUE) (maxY + verticalPadPx).coerceIn(0f, srcH) else srcH
+                                    val minCropH = (srcW * 0.56f).coerceAtMost(srcH)
+                                    if (cropBottom - cropTop < minCropH) {
+                                        val centerY = (cropTop + cropBottom) / 2f
+                                        cropTop = (centerY - minCropH / 2f).coerceIn(0f, (srcH - minCropH).coerceAtLeast(0f))
+                                        cropBottom = (cropTop + minCropH).coerceAtMost(srcH)
+                                    }
+                                    val cropH = (cropBottom - cropTop).coerceAtLeast(1f)
                                     val width = 1200
-                                    val height = ((width * (srcH / srcW)).toInt()).coerceIn(480, 2800)
                                     val scaleX = width / srcW
-                                    val scaleY = height / srcH
+                                    val height = ((cropH * scaleX).toInt()).coerceIn(480, 2800)
+                                    val scaleY = height / cropH
                                     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                                     val canvas = android.graphics.Canvas(bitmap)
                                     canvas.drawColor(android.graphics.Color.WHITE)
+                                    canvas.save()
+                                    canvas.translate(0f, -cropTop * scaleY)
 
                                     val paint = android.graphics.Paint().apply {
                                         isAntiAlias = true
@@ -929,6 +952,7 @@ internal fun WhiteboardCanvasModal(
                                             )
                                         }
                                     }
+                                    canvas.restore()
 
                                     val file = File(context.cacheDir, "whiteboard_${System.currentTimeMillis()}.jpg")
                                     FileOutputStream(file).use { out ->

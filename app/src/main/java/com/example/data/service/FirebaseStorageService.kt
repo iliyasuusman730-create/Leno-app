@@ -53,7 +53,9 @@ class FirebaseStorageService(
         }
     }
 
-    private val storage: FirebaseStorage? = storageInstance ?: if (isStorageProvisioned) {
+    private val explicitStorage: FirebaseStorage? = storageInstance
+
+    private fun resolveStorage(): FirebaseStorage? = explicitStorage ?: if (isStorageProvisioned) {
         try {
             FirebaseStorage.getInstance()
         } catch (e: Throwable) {
@@ -294,7 +296,7 @@ class FirebaseStorageService(
                 return@withContext Result.failure(Exception("Selected video file is empty."))
             }
 
-            val activeStorage = storage ?: try {
+            val activeStorage = resolveStorage() ?: try {
                 FirebaseStorage.getInstance()
             } catch (e: Throwable) {
                 logW("Firebase Storage unavailable for video upload: ${e.message}")
@@ -405,7 +407,7 @@ class FirebaseStorageService(
                 return@withContext uploadBytesToStorage(compressed, path, maxInlineBytes = 240 * 1024)
             }
 
-            val storageRef = if (isStorageProvisioned) storage?.reference else null
+            val storageRef = if (isStorageProvisioned) resolveStorage()?.reference else null
             val path = "teacher_credentials/$safeUid/${UUID.randomUUID().toString().take(8)}_$safeName"
             if (storageRef != null) {
                 try {
@@ -444,7 +446,7 @@ class FirebaseStorageService(
         path: String,
         maxInlineBytes: Int = 650 * 1024
     ): Result<String> = withContext(Dispatchers.IO) {
-        val storageRef = if (isStorageProvisioned) storage?.reference?.child(path) else null
+        val storageRef = if (isStorageProvisioned) resolveStorage()?.reference?.child(path) else null
         if (storageRef != null) {
             try {
                 val metadata = StorageMetadata.Builder()
@@ -484,7 +486,7 @@ class FirebaseStorageService(
         chatId: String = ""
     ): Result<String> = withContext(Dispatchers.IO) {
         val mime = if (file.name.endsWith(".wav", ignoreCase = true)) "audio/wav" else "audio/mp4"
-        val storageRef = if (isStorageProvisioned) storage?.reference else null
+        val storageRef = if (isStorageProvisioned) resolveStorage()?.reference else null
         val fileName = "voice_${UUID.randomUUID().toString().take(12)}_${file.name}"
         val path = if (chatId.isNotBlank()) "chats/$chatId/voice_notes/$fileName" else "voice_notes/$fileName"
 
@@ -553,7 +555,7 @@ class FirebaseStorageService(
                 return@withContext Result.failure(Exception("Image file does not exist"))
             }
             val bytes = file.readBytes()
-            val compressedBytes = compressImageBytes(bytes, maxDimension = 760, quality = 60)
+            val compressedBytes = compressImageBytes(bytes, maxDimension = 1080, quality = 72)
             val finalName = "lesson_wb_${UUID.randomUUID()}.jpg"
             val path = if (classId.isNotBlank()) "lessons/$classId/images/$finalName" else "lessons/images/$finalName"
 
@@ -579,7 +581,7 @@ class FirebaseStorageService(
             val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                 ?: return@withContext Result.failure(Exception("Unable to read selected file"))
 
-            val storageRef = if (isStorageProvisioned) storage?.reference else null
+            val storageRef = if (isStorageProvisioned) resolveStorage()?.reference else null
             val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
             val path = if (classId.isNotBlank()) {
                 "lessons/$classId/files/${UUID.randomUUID().toString().take(8)}_$safeName"

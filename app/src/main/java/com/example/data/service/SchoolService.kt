@@ -1,6 +1,7 @@
 package com.example.data.service
 
 import android.util.Log
+import com.example.LenoApplication
 import com.example.data.entity.UserEntity
 import com.example.data.model.School
 import com.example.data.model.SchoolComment
@@ -136,7 +137,7 @@ open class SchoolService(
             db.collection(COLLECTION_SCHOOLS)
                 .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(limit)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         Log.w(TAG, "listenToSchools error: ${error.message}")
                         onError(error.message ?: "Could not load Schools.")
@@ -175,7 +176,7 @@ open class SchoolService(
         return try {
             db.collection(COLLECTION_SCHOOL_FOLLOWS)
                 .whereEqualTo("userId", userId)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         Log.w(TAG, "listenToFollowedSchoolIds error: ${error.message}")
                         return@addSnapshotListener
@@ -569,7 +570,7 @@ open class SchoolService(
                 .collection(SUBCOLLECTION_POSTS)
                 .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(limit)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         Log.w(TAG, "listenToSchoolPosts error: ${error.message}")
                         return@addSnapshotListener
@@ -908,7 +909,7 @@ open class SchoolService(
                 .collection(SUBCOLLECTION_COMMENTS)
                 .orderBy("createdAt", Query.Direction.ASCENDING)
                 .limit(200)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(LenoApplication.firestoreCallbackExecutor) { snapshot, error ->
                     if (error != null) {
                         Log.w(TAG, "listenToSchoolComments error: ${error.message}")
                         return@addSnapshotListener

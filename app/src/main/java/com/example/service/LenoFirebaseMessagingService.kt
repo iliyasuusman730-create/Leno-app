@@ -41,6 +41,12 @@ class LenoFirebaseMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
         super.onMessageReceived(remoteMessage)
         try {
+            val featurePrefs = applicationContext
+                .getSharedPreferences("leno_chat_features_prefs", Context.MODE_PRIVATE)
+            if (!featurePrefs.getBoolean("notifications_enabled", true)) {
+                return
+            }
+
             val data = remoteMessage.data
             val senderId = data["senderId"] ?: data["chat_partner_id"]
             if (!senderId.isNullOrBlank() && senderId == currentActiveChatPartnerId) {
@@ -48,9 +54,7 @@ class LenoFirebaseMessagingService : FirebaseMessagingService() {
                 return
             }
             if (!senderId.isNullOrBlank()) {
-                val mutedIds = applicationContext
-                    .getSharedPreferences("leno_chat_features_prefs", Context.MODE_PRIVATE)
-                    .getStringSet("muted_chat_ids", emptySet())
+                val mutedIds = featurePrefs.getStringSet("muted_chat_ids", emptySet())
                 if (mutedIds?.contains(senderId) == true) {
                     return
                 }

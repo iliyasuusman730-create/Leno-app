@@ -50,6 +50,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -95,7 +96,7 @@ class LenoRepository(
     var isAuthTransitionInProgress: Boolean = false
 
     @Volatile
-    private var activeSessionUserIdFallback: String? = sessionManager?.getActiveUserId()
+    private var activeSessionUserIdFallback: String? = null
 
     val activeChatPartnerIdFlow = MutableStateFlow<String?>(null)
     var activeChatPartnerIdSupplier: (() -> String?)? = null
@@ -323,16 +324,35 @@ class LenoRepository(
     }
 
     private val chatPrefs by lazy {
-        context?.getSharedPreferences("leno_chat_features_prefs", Context.MODE_PRIVATE)
+        context?.applicationContext?.getSharedPreferences("leno_chat_features_prefs", Context.MODE_PRIVATE)
     }
 
-    private val _pinnedChatIds = MutableStateFlow<Set<String>>(
-        chatPrefs?.getStringSet("pinned_chat_ids", emptySet())?.toSet() ?: emptySet()
-    )
+    @Volatile
+    private var chatPrefsLoaded: Boolean = false
+    private val chatPrefsLock = Any()
+
+    private fun ensureChatPrefsLoaded() {
+        if (chatPrefsLoaded) return
+        val prefs = chatPrefs
+        synchronized(chatPrefsLock) {
+            if (chatPrefsLoaded) return
+            if (prefs != null) {
+                _pinnedChatIds.value = prefs.getStringSet("pinned_chat_ids", emptySet())?.toSet() ?: emptySet()
+                _mutedChatIds.value = prefs.getStringSet("muted_chat_ids", emptySet())?.toSet() ?: emptySet()
+                _savedPostIds.value = prefs.getStringSet("saved_post_ids", emptySet())?.toSet() ?: emptySet()
+                _savedLessonIds.value = prefs.getStringSet("saved_lesson_ids", emptySet())?.toSet() ?: emptySet()
+                _starredMessageIds.value = prefs.getStringSet("starred_msg_ids", emptySet())?.toSet() ?: emptySet()
+            }
+            chatPrefsLoaded = true
+        }
+    }
+
+    private val _pinnedChatIds = MutableStateFlow<Set<String>>(emptySet())
     val pinnedChatIds: StateFlow<Set<String>> = _pinnedChatIds.asStateFlow()
 
     fun togglePinChatOutcome(partnerId: String): PinChatOutcome {
         if (partnerId.isBlank()) return PinChatOutcome.UNPINNED
+        ensureChatPrefsLoaded()
         val current = _pinnedChatIds.value.toMutableSet()
         val outcome = if (current.contains(partnerId)) {
             current.remove(partnerId)
@@ -352,15 +372,17 @@ class LenoRepository(
     fun togglePinChat(partnerId: String): Boolean =
         togglePinChatOutcome(partnerId) == PinChatOutcome.PINNED
 
-    fun isChatPinned(partnerId: String): Boolean = _pinnedChatIds.value.contains(partnerId)
+    fun isChatPinned(partnerId: String): Boolean {
+        ensureChatPrefsLoaded()
+        return _pinnedChatIds.value.contains(partnerId)
+    }
 
-    private val _mutedChatIds = MutableStateFlow<Set<String>>(
-        chatPrefs?.getStringSet("muted_chat_ids", emptySet())?.toSet() ?: emptySet()
-    )
+    private val _mutedChatIds = MutableStateFlow<Set<String>>(emptySet())
     val mutedChatIds: StateFlow<Set<String>> = _mutedChatIds.asStateFlow()
 
     fun toggleMuteChat(partnerId: String): Boolean {
         if (partnerId.isBlank()) return false
+        ensureChatPrefsLoaded()
         val current = _mutedChatIds.value.toMutableSet()
         val willMute = if (current.contains(partnerId)) {
             current.remove(partnerId)
@@ -374,15 +396,17 @@ class LenoRepository(
         return willMute
     }
 
-    fun isChatMuted(partnerId: String): Boolean = _mutedChatIds.value.contains(partnerId)
+    fun isChatMuted(partnerId: String): Boolean {
+        ensureChatPrefsLoaded()
+        return _mutedChatIds.value.contains(partnerId)
+    }
 
-    private val _savedPostIds = MutableStateFlow<Set<String>>(
-        chatPrefs?.getStringSet("saved_post_ids", emptySet())?.toSet() ?: emptySet()
-    )
+    private val _savedPostIds = MutableStateFlow<Set<String>>(emptySet())
     val savedPostIds: StateFlow<Set<String>> = _savedPostIds.asStateFlow()
 
     fun toggleSaveCommunityPost(postId: String): Boolean {
         if (postId.isBlank()) return false
+        ensureChatPrefsLoaded()
         val current = _savedPostIds.value.toMutableSet()
         val willSave = if (current.contains(postId)) {
             current.remove(postId)
@@ -396,13 +420,12 @@ class LenoRepository(
         return willSave
     }
 
-    private val _savedLessonIds = MutableStateFlow<Set<String>>(
-        chatPrefs?.getStringSet("saved_lesson_ids", emptySet())?.toSet() ?: emptySet()
-    )
+    private val _savedLessonIds = MutableStateFlow<Set<String>>(emptySet())
     val savedLessonIds: StateFlow<Set<String>> = _savedLessonIds.asStateFlow()
 
     fun toggleSaveLesson(lessonId: String): Boolean {
         if (lessonId.isBlank()) return false
+        ensureChatPrefsLoaded()
         val current = _savedLessonIds.value.toMutableSet()
         val willSave = if (current.contains(lessonId)) {
             current.remove(lessonId)
@@ -467,13 +490,12 @@ class LenoRepository(
         }
     }
 
-    private val _starredMessageIds = MutableStateFlow<Set<String>>(
-        chatPrefs?.getStringSet("starred_msg_ids", emptySet())?.toSet() ?: emptySet()
-    )
+    private val _starredMessageIds = MutableStateFlow<Set<String>>(emptySet())
     val starredMessageIds: StateFlow<Set<String>> = _starredMessageIds.asStateFlow()
 
     fun toggleStarMessage(messageId: String): Boolean {
         if (messageId.isBlank()) return false
+        ensureChatPrefsLoaded()
         val current = _starredMessageIds.value.toMutableSet()
         val willStar = if (current.contains(messageId)) {
             current.remove(messageId)
@@ -487,7 +509,10 @@ class LenoRepository(
         return willStar
     }
 
-    fun isMessageStarred(messageId: String): Boolean = _starredMessageIds.value.contains(messageId)
+    fun isMessageStarred(messageId: String): Boolean {
+        ensureChatPrefsLoaded()
+        return _starredMessageIds.value.contains(messageId)
+    }
 
     val currentUser: Flow<UserEntity?> = userDao.getCurrentUser()
     val allUsers: Flow<List<UserEntity>> = userDao.getAllUsers()
@@ -512,7 +537,7 @@ class LenoRepository(
                     !it.isOfficial &&
                     it.userId != "user_len_50638964"
                 }
-        }
+        }.flowOn(Dispatchers.IO)
     }
 
     suspend fun switchToAccount(targetUserId: String): Result<UserEntity> = withContext(Dispatchers.IO) {
@@ -585,6 +610,8 @@ class LenoRepository(
         }
         repositoryScope.launch {
             try {
+                activeSessionUserIdFallback = sessionManager?.getActiveUserId()
+                ensureChatPrefsLoaded()
                 // Delete any corrupted self-messages from previous bug
                 try {
                     messageDao.deleteCorruptedSelfMessages()
@@ -3870,6 +3897,7 @@ class LenoRepository(
                 muteOfficialLeno = muteOfficialLeno
             )
         )
+        chatPrefs?.edit()?.putBoolean("notifications_enabled", notificationsEnabled)?.apply()
     }
 
     suspend fun changePassword(userId: String, newPass: String): Result<Unit> {
