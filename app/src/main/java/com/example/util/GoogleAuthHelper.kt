@@ -218,7 +218,8 @@ object GoogleAuthHelper {
         onSignInAborted: () -> Unit = {},
         onAuthSuccess: (FirebaseUser) -> Unit,
         onAuthError: (String) -> Unit,
-        onAuthCancelled: () -> Unit = {}
+        onAuthCancelled: () -> Unit = {},
+        onAuthCancelledWithReason: (String) -> Unit = {}
     ) {
         val clientId = resolveWebClientId(context)
         if (clientId.isBlank()) {
@@ -259,24 +260,37 @@ object GoogleAuthHelper {
                 }
             } catch (e: GetCredentialCancellationException) {
                 if (transitionStarted) onSignInAborted()
-                val rawMsg = e.message.orEmpty()
-                Log.w(TAG, "Google Sign-In flow cancelled: $rawMsg", e)
-                val isTechnicalFailure = rawMsg.contains("28444") ||
-                    rawMsg.contains("developer", ignoreCase = true) ||
-                    rawMsg.contains("blocked", ignoreCase = true) ||
-                    rawMsg.contains("reauth", ignoreCase = true) ||
-                    rawMsg.contains("caller", ignoreCase = true) ||
-                    rawMsg.contains("internal", ignoreCase = true) ||
-                    rawMsg.contains("failed", ignoreCase = true)
+                val detail = listOfNotNull(
+                    e.message?.takeIf { it.isNotBlank() },
+                    e.cause?.message?.takeIf { it.isNotBlank() && it != e.message }
+                ).joinToString(" | ")
+                Log.w(TAG, "Google Sign-In flow cancelled: $detail", e)
+                val isTechnicalFailure = detail.contains("28444") ||
+                    detail.contains("developer", ignoreCase = true) ||
+                    detail.contains("blocked", ignoreCase = true) ||
+                    detail.contains("reauth", ignoreCase = true) ||
+                    detail.contains("caller", ignoreCase = true) ||
+                    detail.contains("internal", ignoreCase = true) ||
+                    detail.contains("failed", ignoreCase = true)
                 if (isTechnicalFailure) {
-                    onAuthError("Google Sign-In error: $rawMsg")
+                    onAuthError("Google Sign-In error: $detail")
                 } else {
                     onAuthCancelled()
+                    onAuthCancelledWithReason(detail)
                 }
             } catch (e: NoCredentialException) {
                 if (transitionStarted) onSignInAborted()
                 Log.w(TAG, "No Google credential available on device: ${e.message}", e)
                 onAuthError("No Google account found on this device. Please add a Google account in your phone settings and try again.")
+            } catch (e: GetCredentialException) {
+                if (transitionStarted) onSignInAborted()
+                val detail = listOfNotNull(
+                    e.javaClass.simpleName,
+                    e.type.takeIf { it.isNotBlank() },
+                    e.message?.takeIf { it.isNotBlank() }
+                ).joinToString(" — ")
+                Log.e(TAG, "Google Sign-In CredentialManager error: $detail", e)
+                onAuthError(detail)
             } catch (e: CancellationException) {
                 if (transitionStarted) onSignInAborted()
                 throw e

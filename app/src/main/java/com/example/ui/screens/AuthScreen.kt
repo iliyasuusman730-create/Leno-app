@@ -217,6 +217,13 @@ fun AuthScreen(
             onAuthCancelled = {
                 viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
                 isLoading = false
+            },
+            onAuthCancelledWithReason = { reason ->
+                errorMessage = if (reason.isBlank()) {
+                    "Google Sign-In did not complete (cancelled before token was returned). Please try again."
+                } else {
+                    "Google Sign-In cancelled: $reason"
+                }
             }
         )
     }
@@ -523,17 +530,6 @@ fun AuthScreen(
                                             }
                                         }
                                     }
-                                }
-
-                                if (errorMessage != null) {
-                                    Spacer(modifier = Modifier.height(16.dp))
-                                    Text(
-                                        text = errorMessage!!,
-                                        color = MaterialTheme.colorScheme.error,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        textAlign = TextAlign.Center
-                                    )
                                 }
                             }
 
@@ -1224,6 +1220,27 @@ fun AuthScreen(
             ) {
                 when (currentStep) {
                     OnboardingStep.WELCOME_GOOGLE -> {
+                        if (errorMessage != null) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 12.dp)
+                                    .testTag("auth_google_error_banner")
+                            ) {
+                                Text(
+                                    text = errorMessage!!,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+
                         Button(
                             onClick = { launchRealGoogleSignIn() },
                             enabled = !isLoading,
