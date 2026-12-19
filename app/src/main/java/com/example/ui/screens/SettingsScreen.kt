@@ -181,7 +181,12 @@ fun SettingsScreen(
                     checked = lowDataMode,
                     onCheckedChange = {
                         lowDataMode = it
-                        viewModel.updateUserSettings(lowDataMode, notificationsEnabled, isDarkActive)
+                        viewModel.updateUserSettings(
+                            lowDataMode = lowDataMode,
+                            notificationsEnabled = notificationsEnabled,
+                            darkThemeEnabled = isDarkActive,
+                            muteOfficialLeno = userSettings?.muteOfficialLeno ?: false
+                        )
                     },
                     tag = "setting_low_data_switch"
                 )
@@ -199,7 +204,12 @@ fun SettingsScreen(
                     checked = notificationsEnabled,
                     onCheckedChange = {
                         notificationsEnabled = it
-                        viewModel.updateUserSettings(lowDataMode, notificationsEnabled, isDarkActive)
+                        viewModel.updateUserSettings(
+                            lowDataMode = lowDataMode,
+                            notificationsEnabled = notificationsEnabled,
+                            darkThemeEnabled = isDarkActive,
+                            muteOfficialLeno = userSettings?.muteOfficialLeno ?: false
+                        )
                     },
                     tag = "setting_notifications_switch"
                 )
@@ -450,8 +460,8 @@ fun SettingsScreen(
 
                 SettingActionRow(
                     icon = Icons.AutoMirrored.Filled.Chat,
-                    title = "Leno Official Support Chat",
-                    subtitle = "Live direct messaging with verified @Leno platform assistant",
+                    title = "Official Leno Channel",
+                    subtitle = "Read official news, feature updates & announcements from @Leno",
                     badge = "Official",
                     badgeColor = accentColor,
                     onClick = { onOpenChat(LenoRepository.OFFICIAL_LENO_ID) },

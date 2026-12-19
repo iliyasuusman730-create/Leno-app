@@ -382,13 +382,65 @@ fun ChatDetailScreen(
 
     val listState = rememberLazyListState()
 
-    // Recording coroutine timer
+    // Shared helper to stop and send the current voice note cleanly
+    val sendCurrentVoiceNote: () -> Unit = {
+        val finalDuration = if (recordingDurationSec < 1) 1 else recordingDurationSec
+        val mins = finalDuration / 60
+        val secs = finalDuration % 60
+        val timeStr = String.format(Locale.getDefault(), "%d:%02d", mins, secs)
+        val result = audioRecorderHelper.stopRecording()
+        isRecording = false
+
+        val replyRef = replyingToMessage
+        val replySender = if (replyRef?.senderId == (currentUser?.userId ?: "me")) "You" else (partner?.displayName?.ifBlank { partner?.username } ?: "User")
+        val replyPreview = replyRef?.text?.ifBlank { if (!replyRef.audioUrl.isNullOrBlank()) "🎤 Voice Note" else "📷 Photo" }?.take(140)
+        replyingToMessage = null
+
+        val audioFile = result.getOrNull()
+        if (audioFile != null && audioFile.exists() && audioFile.length() > 44L) {
+            coroutineScope.launch {
+                val storageResult = storageService.uploadVoiceNoteFile(audioFile, partnerId)
+                val audioUrl = storageResult.getOrElse { err ->
+                    android.widget.Toast.makeText(
+                        context,
+                        err.message ?: "Voice note exceeds the 650 KB limit. Try a shorter recording.",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                    return@launch
+                }
+                viewModel.sendMessage(
+                    receiverId = partnerId,
+                    text = "🎤 Voice Note ($timeStr)",
+                    audioUrl = audioUrl,
+                    audioDurationSeconds = finalDuration,
+                    replyToMessageId = replyRef?.messageId,
+                    replyToText = replyPreview,
+                    replyToSenderName = if (replyRef != null) replySender else null
+                )
+            }
+        }
+        recordedAudioFile = null
+    }
+
+    // Recording coroutine timer with automatic length/size safeguard so recordings are never lost
     LaunchedEffect(isRecording) {
         if (isRecording) {
             recordingDurationSec = 0
             while (isRecording) {
                 delay(1000)
+                if (!isRecording) break
                 recordingDurationSec++
+                val nearSizeCap = !FirebaseStorageService.isStorageProvisioned &&
+                    (recordedAudioFile?.length() ?: 0L) >= 580_000L
+                if (recordingDurationSec >= 120 || nearSizeCap) {
+                    android.widget.Toast.makeText(
+                        context,
+                        "Voice note limit reached — sending your recording.",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                    sendCurrentVoiceNote()
+                    break
+                }
             }
         }
     }
@@ -1398,41 +1450,7 @@ fun ChatDetailScreen(
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
-                                    .clickable {
-                                        val finalDuration = if (recordingDurationSec < 1) 1 else recordingDurationSec
-                                        val result = audioRecorderHelper.stopRecording()
-                                        isRecording = false
-
-                                        val replyRef = replyingToMessage
-                                        val replySender = if (replyRef?.senderId == (currentUser?.userId ?: "me")) "You" else (partner?.displayName?.ifBlank { partner?.username } ?: "User")
-                                        val replyPreview = replyRef?.text?.ifBlank { if (!replyRef.audioUrl.isNullOrBlank()) "🎤 Voice Note" else "📷 Photo" }?.take(140)
-                                        replyingToMessage = null
-
-                                        val audioFile = result.getOrNull()
-                                        if (audioFile != null && audioFile.exists() && audioFile.length() > 44L) {
-                                            coroutineScope.launch {
-                                                val storageResult = storageService.uploadVoiceNoteFile(audioFile, partnerId)
-                                                val audioUrl = storageResult.getOrElse { err ->
-                                                    android.widget.Toast.makeText(
-                                                        context,
-                                                        err.message ?: "Voice note exceeds the 650 KB limit. Try a shorter recording.",
-                                                        android.widget.Toast.LENGTH_LONG
-                                                    ).show()
-                                                    return@launch
-                                                }
-                                                viewModel.sendMessage(
-                                                    receiverId = partnerId,
-                                                    text = "🎤 Voice Note ($timeStr)",
-                                                    audioUrl = audioUrl,
-                                                    audioDurationSeconds = finalDuration,
-                                                    replyToMessageId = replyRef?.messageId,
-                                                    replyToText = replyPreview,
-                                                    replyToSenderName = if (replyRef != null) replySender else null
-                                                )
-                                            }
-                                        }
-                                        recordedAudioFile = null
-                                    }
+                                    .clickable { sendCurrentVoiceNote() }
                                     .testTag("chat_send_recording_btn"),
                                 contentAlignment = Alignment.Center
                             ) {

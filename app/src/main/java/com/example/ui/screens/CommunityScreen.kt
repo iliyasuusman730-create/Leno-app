@@ -942,6 +942,14 @@ fun CommunityScreen(
                                     onAuthCancelled = {
                                         viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
                                         isLinkingGoogle = false
+                                    },
+                                    onAuthCancelledWithReason = { reason ->
+                                        val msg = if (reason.isBlank()) {
+                                            "Google Sign-In was cancelled before completion. Please try again."
+                                        } else {
+                                            "Google Sign-In cancelled: $reason"
+                                        }
+                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                     }
                                 )
                             },

@@ -231,6 +231,11 @@ class FirebaseStorageService(
         context: Context,
         postId: String = ""
     ): Result<String> = withContext(Dispatchers.IO) {
+        if (!isStorageProvisioned && explicitStorage == null) {
+            return@withContext Result.failure(
+                Exception("Video uploads require Firebase Cloud Storage to be enabled. Please share a photo or text post for now.")
+            )
+        }
         val maxVideoBytes = 25L * 1024L * 1024L
         var tempVideoFile: File? = null
         try {

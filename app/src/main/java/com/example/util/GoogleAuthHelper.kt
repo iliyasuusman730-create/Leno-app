@@ -24,6 +24,7 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
@@ -47,14 +48,25 @@ object GoogleAuthHelper {
     @SuppressLint("DiscouragedApi")
     private fun resolveWebClientId(context: Context): String {
         return try {
+            val direct = context.getString(com.example.R.string.default_web_client_id).trim()
+            if (direct.isNotBlank()) return direct
             val resId = context.resources.getIdentifier(
                 "default_web_client_id",
                 "string",
                 context.packageName
             )
-            if (resId != 0) context.getString(resId) else ""
+            if (resId != 0) context.getString(resId).trim() else ""
         } catch (_: Exception) {
-            ""
+            try {
+                val resId = context.resources.getIdentifier(
+                    "default_web_client_id",
+                    "string",
+                    context.packageName
+                )
+                if (resId != 0) context.getString(resId).trim() else ""
+            } catch (_: Exception) {
+                ""
+            }
         }
     }
 
@@ -278,6 +290,10 @@ object GoogleAuthHelper {
                     onAuthCancelled()
                     onAuthCancelledWithReason(detail)
                 }
+            } catch (e: FirebaseAuthException) {
+                if (transitionStarted) onSignInAborted()
+                Log.e(TAG, "Firebase Google credential error (${e.errorCode}): ${e.message}", e)
+                onAuthError("Google Sign-In failed (${e.errorCode}): ${e.localizedMessage ?: "Please try again."}")
             } catch (e: NoCredentialException) {
                 if (transitionStarted) onSignInAborted()
                 Log.w(TAG, "No Google credential available on device: ${e.message}", e)

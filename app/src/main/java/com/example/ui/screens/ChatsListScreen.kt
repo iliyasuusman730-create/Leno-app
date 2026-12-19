@@ -534,6 +534,14 @@ fun ChatsListScreen(
                                                     onAuthCancelled = {
                                                         viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
                                                         isLinkingGoogleFromChats = false
+                                                    },
+                                                    onAuthCancelledWithReason = { reason ->
+                                                        val msg = if (reason.isBlank()) {
+                                                            "Google Sign-In was cancelled before completion. Please try again."
+                                                        } else {
+                                                            "Google Sign-In cancelled: $reason"
+                                                        }
+                                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                                     }
                                                 )
                                             },
@@ -543,9 +551,9 @@ fun ChatsListScreen(
                                                 containerColor = LenoPrimary,
                                                 contentColor = Color.White
                                             ),
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                             modifier = Modifier
-                                                .height(34.dp)
+                                                .defaultMinSize(minHeight = 48.dp)
                                                 .testTag("chats_cloud_sync_btn")
                                         ) {
                                             Text(

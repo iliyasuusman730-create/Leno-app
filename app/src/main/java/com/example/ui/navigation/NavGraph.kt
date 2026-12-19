@@ -92,7 +92,7 @@ fun LenoNavGraph(
             MainScreenContainer(
                 viewModel = viewModel,
                 onOpenChat = { partnerId ->
-                    if (partnerId.startsWith("support") || partnerId.startsWith("local_support") || partnerId.startsWith("chat_")) {
+                    if (partnerId.startsWith("support") || partnerId.startsWith("local_support")) {
                         navController.navigate("support-chat/$partnerId")
                     } else {
                         viewModel.markChatRead(partnerId)

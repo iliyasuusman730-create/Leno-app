@@ -56,6 +56,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -220,9 +221,9 @@ fun AuthScreen(
             },
             onAuthCancelledWithReason = { reason ->
                 errorMessage = if (reason.isBlank()) {
-                    "Google Sign-In did not complete (cancelled before token was returned). Please try again."
+                    "Google Sign-In did not complete before returning. Please try again or use Password Log In."
                 } else {
-                    "Google Sign-In cancelled: $reason"
+                    "Google Sign-In cancelled: $reason\n\nIf you tapped your account and it returned here, check that your Google account is up to date (and added as a Test User if the app's OAuth screen is still in Testing mode)."
                 }
             }
         )
@@ -1300,6 +1301,7 @@ fun AuthScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = textPrimary,
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null
@@ -1307,6 +1309,7 @@ fun AuthScreen(
                                         errorMessage = null
                                         currentStep = OnboardingStep.LOGIN
                                     }
+                                    .padding(vertical = 8.dp, horizontal = 4.dp)
                                     .testTag("switch_to_login_button")
                             )
                         }
@@ -1534,6 +1537,7 @@ fun AuthScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = textPrimary,
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null
@@ -1541,6 +1545,7 @@ fun AuthScreen(
                                         errorMessage = null
                                         currentStep = OnboardingStep.WELCOME_GOOGLE
                                     }
+                                    .padding(vertical = 8.dp, horizontal = 4.dp)
                                     .testTag("switch_to_register_button")
                             )
                         }
@@ -1684,6 +1689,7 @@ fun AuthScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = textPrimary,
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null
@@ -1691,6 +1697,7 @@ fun AuthScreen(
                                         errorMessage = null
                                         currentStep = OnboardingStep.LOGIN
                                     }
+                                    .padding(vertical = 8.dp, horizontal = 4.dp)
                                     .testTag("recover_back_to_login_button")
                             )
                         }

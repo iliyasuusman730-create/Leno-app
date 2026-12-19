@@ -513,6 +513,15 @@ fun ProtectAccountScreen(
                                     onAuthCancelled = {
                                         viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
                                         isProcessing = false
+                                    },
+                                    onAuthCancelledWithReason = { reason ->
+                                        val errText = if (reason.isBlank()) {
+                                            "Google Sign-In was cancelled before completion. Please try again."
+                                        } else {
+                                            "Google Sign-In cancelled: $reason"
+                                        }
+                                        googleAuthError = errText
+                                        Toast.makeText(context, errText, Toast.LENGTH_LONG).show()
                                     }
                                 )
                             },
@@ -606,6 +615,15 @@ fun ProtectAccountScreen(
                                                 onAuthCancelled = {
                                                     viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
                                                     isProcessing = false
+                                                },
+                                                onAuthCancelledWithReason = { reason ->
+                                                    val errText = if (reason.isBlank()) {
+                                                        "Google Sign-In was cancelled before completion. Please try again."
+                                                    } else {
+                                                        "Google Sign-In cancelled: $reason"
+                                                    }
+                                                    googleAuthError = errText
+                                                    Toast.makeText(context, errText, Toast.LENGTH_LONG).show()
                                                 }
                                             )
                                         },
