@@ -64,7 +64,11 @@ jobs:
           ls -l debug.keystore app/debug.keystore || true
 
       - name: Build APK
-        run: ./gradlew assembleDebug --stacktrace --no-daemon
+        run: ./gradlew assembleDebug --stacktrace --no-daemon 
+      
+      - name: Show SHA-1
+        run: keytool -printcert -jarfile app/build/outputs/apk/debug/*.apk | grep SHA1
+        
 
       - name: Upload APK
         if: always()
