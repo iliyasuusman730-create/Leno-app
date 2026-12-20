@@ -27,6 +27,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.OAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -314,6 +315,76 @@ object GoogleAuthHelper {
                 if (transitionStarted) onSignInAborted()
                 Log.e(TAG, "Google Sign-In failed", e)
                 onAuthError(e.localizedMessage ?: "Google Sign-In failed. Please try again.")
+            }
+        }
+    }
+
+    /**
+     * Browser-based Google Sign-In using Firebase's OAuthProvider (Chrome Custom Tabs).
+     * Bypasses Android Credential Manager / Samsung One UI popup cancellations completely
+     * and surfaces exact Firebase/Google error messages if anything is blocked server-side.
+     */
+    fun launchGoogleSignInViaBrowser(
+        context: Context,
+        scope: CoroutineScope,
+        onBeforeFirebaseSignIn: () -> Unit = {},
+        onSignInAborted: () -> Unit = {},
+        onAuthSuccess: (FirebaseUser) -> Unit,
+        onAuthError: (String) -> Unit,
+        onAuthCancelled: () -> Unit = {}
+    ) {
+        val activity = context.findActivity() ?: run {
+            onAuthError("Unable to open browser sign-in from this screen.")
+            return
+        }
+
+        val provider = OAuthProvider.newBuilder("google.com")
+            .setScopes(listOf("email", "profile"))
+            .addCustomParameter("prompt", "select_account")
+            .build()
+
+        scope.launch {
+            var transitionStarted = false
+            try {
+                val auth = Firebase.auth
+                transitionStarted = true
+                onBeforeFirebaseSignIn()
+                val pendingTask = auth.pendingAuthResult
+                val authResult = (pendingTask ?: auth.startActivityForSignInWithProvider(activity, provider)).await()
+                val firebaseUser = authResult.user
+                if (firebaseUser != null) {
+                    onAuthSuccess(firebaseUser)
+                } else {
+                    onSignInAborted()
+                    onAuthError("Browser Google Sign-In completed without a Firebase user.")
+                }
+            } catch (e: FirebaseAuthException) {
+                if (transitionStarted) onSignInAborted()
+                val code = e.errorCode
+                val msg = e.localizedMessage ?: e.message.orEmpty()
+                Log.e(TAG, "Browser Google Sign-In FirebaseAuthException ($code): $msg", e)
+                if (code.equals("ERROR_WEB_CONTEXT_CANCELED", ignoreCase = true) ||
+                    msg.contains("canceled by the user", ignoreCase = true) ||
+                    msg.contains("cancelled by the user", ignoreCase = true)
+                ) {
+                    onAuthCancelled()
+                } else {
+                    onAuthError("Google Sign-In error ($code): ${msg.ifBlank { "Please check Firebase Google Sign-In settings." }}")
+                }
+            } catch (e: CancellationException) {
+                if (transitionStarted) onSignInAborted()
+                throw e
+            } catch (e: Exception) {
+                if (transitionStarted) onSignInAborted()
+                val msg = e.localizedMessage ?: e.message.orEmpty()
+                Log.e(TAG, "Browser Google Sign-In failed: $msg", e)
+                if (msg.contains("canceled by the user", ignoreCase = true) ||
+                    msg.contains("cancelled by the user", ignoreCase = true)
+                ) {
+                    onAuthCancelled()
+                } else {
+                    onAuthError(msg.ifBlank { "Browser Google Sign-In failed. Please try again." })
+                }
             }
         }
     }

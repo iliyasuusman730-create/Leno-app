@@ -153,6 +153,78 @@ fun AuthScreen(
     var isLoading by remember { mutableStateOf(false) }
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
 
+    fun handleGoogleFirebaseUser(firebaseUser: com.google.firebase.auth.FirebaseUser) {
+        viewModel.completeGoogleSignInWithStatus(firebaseUser) { result, isNewAccount ->
+            viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
+            isLoading = false
+            if (result.isSuccess) {
+                val user = result.getOrNull()
+                if (isNewAccount && user != null) {
+                    signedInUserSnapshot = user
+                    fullNameInput = user.displayName
+                    selectedState = user.stateLocation
+                    generatedLinoId = user.linoId
+                    errorMessage = null
+                    val isOwnerBootstrap = user.username.equals("officialjaiby", ignoreCase = true)
+                    usernameInput = if (isOwnerBootstrap) user.username else ""
+                    suggestedUsernames = emptyList()
+                    isLoadingSuggestions = !isOwnerBootstrap
+                    isCheckingUsername = false
+                    usernameAvailabilityError = null
+                    usernameIsAvailable = isOwnerBootstrap
+                    currentStep = OnboardingStep.FINISH_PROFILE
+                    if (!isOwnerBootstrap) {
+                        viewModel.suggestAvailableUsernames(
+                            displayName = user.displayName,
+                            email = user.googleEmail.ifBlank { user.email },
+                            excludeUserId = user.userId,
+                            count = 2
+                        ) { list ->
+                            suggestedUsernames = list
+                            isLoadingSuggestions = false
+                        }
+                    }
+                } else {
+                    Toast.makeText(context, "Signed in with Google ✓", Toast.LENGTH_SHORT).show()
+                    onAuthSuccess()
+                }
+            } else {
+                errorMessage = result.exceptionOrNull()?.message ?: "Failed to complete Google sign-in."
+            }
+        }
+    }
+
+    fun launchBrowserGoogleSignIn() {
+        if (!com.example.util.NetworkUtils.isNetworkAvailable(context)) {
+            errorMessage = "No internet connection detected. Please connect to mobile data or Wi-Fi to continue with Google."
+            return
+        }
+        isLoading = true
+        errorMessage = null
+        viewModel.setInteractiveGoogleAuthActive(active = true, inAuthTransition = false)
+        com.example.util.GoogleAuthHelper.launchGoogleSignInViaBrowser(
+            context = context,
+            scope = coroutineScope,
+            onBeforeFirebaseSignIn = {
+                viewModel.setInteractiveGoogleAuthActive(active = true, inAuthTransition = true)
+            },
+            onSignInAborted = {
+                viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
+            },
+            onAuthSuccess = { firebaseUser -> handleGoogleFirebaseUser(firebaseUser) },
+            onAuthError = { errMsg ->
+                viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
+                isLoading = false
+                errorMessage = errMsg
+            },
+            onAuthCancelled = {
+                viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
+                isLoading = false
+                errorMessage = "Browser Google Sign-In was closed before finishing. Please try again."
+            }
+        )
+    }
+
     fun launchRealGoogleSignIn() {
         if (!com.example.util.NetworkUtils.isNetworkAvailable(context)) {
             errorMessage = "No internet connection detected. Please connect to mobile data or Wi-Fi to continue with Google."
@@ -170,46 +242,7 @@ fun AuthScreen(
             onSignInAborted = {
                 viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
             },
-            onAuthSuccess = { firebaseUser ->
-                viewModel.completeGoogleSignInWithStatus(firebaseUser) { result, isNewAccount ->
-                    viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
-                    isLoading = false
-                    if (result.isSuccess) {
-                        val user = result.getOrNull()
-                        if (isNewAccount && user != null) {
-                            signedInUserSnapshot = user
-                            fullNameInput = user.displayName
-                            selectedState = user.stateLocation
-                            generatedLinoId = user.linoId
-                            errorMessage = null
-                            val isOwnerBootstrap = user.username.equals("officialjaiby", ignoreCase = true)
-                            usernameInput = if (isOwnerBootstrap) user.username else ""
-                            suggestedUsernames = emptyList()
-                            isLoadingSuggestions = !isOwnerBootstrap
-                            isCheckingUsername = false
-                            usernameAvailabilityError = null
-                            usernameIsAvailable = isOwnerBootstrap
-                            currentStep = OnboardingStep.FINISH_PROFILE
-                            if (!isOwnerBootstrap) {
-                                viewModel.suggestAvailableUsernames(
-                                    displayName = user.displayName,
-                                    email = user.googleEmail.ifBlank { user.email },
-                                    excludeUserId = user.userId,
-                                    count = 2
-                                ) { list ->
-                                    suggestedUsernames = list
-                                    isLoadingSuggestions = false
-                                }
-                            }
-                        } else {
-                            Toast.makeText(context, "Signed in with Google ✓", Toast.LENGTH_SHORT).show()
-                            onAuthSuccess()
-                        }
-                    } else {
-                        errorMessage = result.exceptionOrNull()?.message ?: "Failed to complete Google sign-in."
-                    }
-                }
-            },
+            onAuthSuccess = { firebaseUser -> handleGoogleFirebaseUser(firebaseUser) },
             onAuthError = { errMsg ->
                 viewModel.setInteractiveGoogleAuthActive(active = false, inAuthTransition = false)
                 isLoading = false
@@ -221,9 +254,9 @@ fun AuthScreen(
             },
             onAuthCancelledWithReason = { reason ->
                 errorMessage = if (reason.isBlank()) {
-                    "Google Sign-In did not complete before returning. Please try again or use Password Log In."
+                    "Google's popup closed before finishing. Tap \"Sign in with Google in Browser\" below to continue."
                 } else {
-                    "Google Sign-In cancelled: $reason\n\nIf you tapped your account and it returned here, check that your Google account is up to date (and added as a Test User if the app's OAuth screen is still in Testing mode)."
+                    "Google's popup closed ($reason). Tap \"Sign in with Google in Browser\" below to continue."
                 }
             }
         )
@@ -1279,6 +1312,35 @@ fun AuthScreen(
                                     fontSize = 17.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White
+                                )
+                            }
+                        }
+
+                        if (errorMessage != null) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = { launchBrowserGoogleSignIn() },
+                                enabled = !isLoading,
+                                shape = RoundedCornerShape(18.dp),
+                                border = BorderStroke(1.dp, inputBorder),
+                                colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surface),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                                    .testTag("browser_google_signin_button")
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_google_g),
+                                    contentDescription = "Google",
+                                    tint = Color.Unspecified,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "Sign in with Google in Browser",
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = textPrimary
                                 )
                             }
                         }
